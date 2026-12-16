@@ -18,12 +18,11 @@ use crate::agent_llm::message::StreamChunk;
 use crate::agent_llm::provider::{Capabilities, Provider, StreamBox};
 use crate::agent_llm::request::GenerationRequest;
 use crate::agent_llm::wire::{
-    error_from_status, parse_completion, parse_retry_after, parse_stream_event, take_sse_line,
-    to_wire,
+    StreamDecoder, error_from_status, parse_completion, parse_retry_after, take_sse_line, to_wire,
 };
 
 /// 在何处、以何种方式连接服务器。
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct OpenAiConfig {
     /// 服务器根地址，不含 `/chat/completions` 后缀。
     pub base_url: String,
@@ -37,6 +36,15 @@ pub struct OpenAiConfig {
     pub timeout: Duration,
     /// 额外头部，例如网关部署用的 `api-version`。
     pub headers: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for OpenAiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenAiConfig")
+            .field("model", &self.model)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
 }
 
 impl OpenAiConfig {
@@ -127,6 +135,23 @@ impl OpenAiProvider {
             config: Arc::new(config),
             http,
         }
+    }
+
+    /// 固定到用户选择的服务，不跟随重定向。连接本机服务时可绕过系统代理。
+    pub fn fixed_endpoint(config: OpenAiConfig, bypass_proxy: bool) -> Result<Self, LlmError> {
+        let mut builder = reqwest::Client::builder()
+            .connect_timeout(config.timeout)
+            .redirect(reqwest::redirect::Policy::none());
+        if bypass_proxy {
+            builder = builder.no_proxy();
+        }
+        let http = builder
+            .build()
+            .map_err(|error| LlmError::config(error.to_string()))?;
+        Ok(Self {
+            config: Arc::new(config),
+            http,
+        })
     }
 
     /// 从环境构建提供方。
@@ -229,15 +254,19 @@ impl Provider for OpenAiProvider {
             let text = response.text().await.unwrap_or_default();
             return Err(error_from_status(status, text, retry_after));
         }
-        // SSE 读取器在自己的任务上运行：当消费者丢弃流时，
-        // 发送失败、任务停止读取，这也是取消如何传播到连接的方式。
+        // 在等待网络数据时也监听接收端关闭，取消时立即释放连接。
         let (sender, receiver) = mpsc::channel::<Result<StreamChunk, LlmError>>(32);
         let idle_timeout = self.config.timeout;
         let mut bytes = response.bytes_stream();
         tokio::spawn(async move {
-            let mut buffer = String::new();
+            let mut decoder = StreamDecoder::default();
+            let mut pending = Vec::new();
             loop {
-                let frame = match tokio::time::timeout(idle_timeout, bytes.next()).await {
+                let next = tokio::select! {
+                    _ = sender.closed() => return,
+                    next = tokio::time::timeout(idle_timeout, bytes.next()) => next,
+                };
+                let frame = match next {
                     Err(_) => {
                         let _ = sender
                             .send(Err(LlmError::Timeout {
@@ -246,7 +275,14 @@ impl Provider for OpenAiProvider {
                             .await;
                         return;
                     }
-                    Ok(None) => return,
+                    Ok(None) => {
+                        if decoder.has_pending_calls() {
+                            let _ = sender
+                                .send(Err(LlmError::decode("stream ended during a tool call")))
+                                .await;
+                        }
+                        return;
+                    }
                     Ok(Some(Err(error))) => {
                         let _ = sender
                             .send(Err(LlmError::transport(error.to_string())))
@@ -255,14 +291,22 @@ impl Provider for OpenAiProvider {
                     }
                     Ok(Some(Ok(chunk))) => chunk,
                 };
-                buffer.push_str(&String::from_utf8_lossy(&frame));
+                // HTTP 帧可在中文字符中间断开。按完整 SSE 行解码，保留未完成的字节。
+                let Some(end) = frame.iter().rposition(|&b| b == b'\n') else {
+                    pending.extend_from_slice(&frame);
+                    continue;
+                };
+                pending.extend_from_slice(&frame[..=end]);
+                let mut buffer = String::from_utf8_lossy(&pending).into_owned();
+                pending.clear();
+                pending.extend_from_slice(&frame[end + 1..]);
                 while let Some(line) = take_sse_line(&mut buffer) {
-                    if line == "[DONE]" {
+                    if line == "[DONE]" && !decoder.has_pending_calls() {
                         return;
                     }
-                    match parse_stream_event(&line) {
+                    match decoder.push(&line) {
                         Ok(Some(chunk)) => {
-                            if sender.send(Ok(chunk)).await.is_err() {
+                            if sender.send(Ok(chunk)).await.is_err() || line == "[DONE]" {
                                 return;
                             }
                         }

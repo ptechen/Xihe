@@ -27,13 +27,26 @@ fn harness() -> Harness {
     let state = TerminalState::new(80, 24, TermListener::new(session.writer()));
     let (block_tx, block_rx) = tokio::sync::watch::channel(Arc::new(Vec::new()));
     // 强制离线 mock，避免测试环境里的真实密钥。
-    let config = ModelConfig { api_key: String::new(), ..ModelConfig::default() };
+    let config = ModelConfig {
+        api_key: String::new(),
+        ..ModelConfig::default()
+    };
     let engine = engine::spawn(
         config,
         None,
-        TerminalLink { writer: session.writer(), blocks: block_rx },
+        TerminalLink {
+            writer: session.writer(),
+            blocks: block_rx,
+        },
     );
-    Harness { session, state, pty_rx: rx, block_tx, engine, events: Vec::new() }
+    Harness {
+        session,
+        state,
+        pty_rx: rx,
+        block_tx,
+        engine,
+        events: Vec::new(),
+    }
 }
 
 impl Harness {
@@ -43,7 +56,8 @@ impl Harness {
                 self.state.advance(&bytes);
             }
         }
-        self.block_tx.send_replace(Arc::new(self.state.blocks().to_vec()));
+        self.block_tx
+            .send_replace(Arc::new(self.state.blocks().to_vec()));
         while let Ok(event) = self.engine.events.try_recv() {
             self.events.push(event);
         }
@@ -71,11 +85,17 @@ impl Harness {
     }
 
     fn ask(&mut self, text: &str) {
-        self.engine.commands.send(UiCommand::Ask(text.into())).expect("ask");
+        self.engine
+            .commands
+            .send(UiCommand::Ask(text.into()))
+            .expect("ask");
     }
 
     fn decide(&mut self, id: u64, decision: Decision) {
-        self.engine.commands.send(UiCommand::Decide { id, decision }).expect("decide");
+        self.engine
+            .commands
+            .send(UiCommand::Decide { id, decision })
+            .expect("decide");
     }
 }
 
@@ -84,7 +104,9 @@ fn approved_command_runs_in_the_real_terminal() {
     let mut h = harness();
     h.ask("list the files");
     let approval = h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }));
-    let UiEvent::ApprovalNeeded { id, call, .. } = approval else { unreachable!() };
+    let UiEvent::ApprovalNeeded { id, call, .. } = approval else {
+        unreachable!()
+    };
     assert_eq!(call.name, "run_command");
     assert_eq!(call.arguments["command"], "ls");
 
@@ -99,7 +121,9 @@ fn approved_command_runs_in_the_real_terminal() {
         "the approved command must appear as a terminal block"
     );
     assert!(
-        h.events.iter().any(|e| matches!(e, UiEvent::ToolFinished { name, ok: true, .. } if name == "run_command")),
+        h.events.iter().any(
+            |e| matches!(e, UiEvent::ToolFinished { name, ok: true, .. } if name == "run_command")
+        ),
         "tool must report success with the block output"
     );
     assert!(h.events.iter().any(|e| matches!(e, UiEvent::Answer { .. })));
@@ -111,11 +135,15 @@ fn rejected_command_never_runs() {
     let mut h = harness();
     h.ask("list the files");
     let approval = h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }));
-    let UiEvent::ApprovalNeeded { id, .. } = approval else { unreachable!() };
+    let UiEvent::ApprovalNeeded { id, .. } = approval else {
+        unreachable!()
+    };
 
     h.decide(id, Decision::reject("no"));
     let done = h.wait_event(|e| matches!(e, UiEvent::EpisodeDone { .. }));
-    let UiEvent::EpisodeDone { snapshot, .. } = done else { unreachable!() };
+    let UiEvent::EpisodeDone { snapshot, .. } = done else {
+        unreachable!()
+    };
 
     assert!(
         !h.state
@@ -124,5 +152,165 @@ fn rejected_command_never_runs() {
             .any(|b| b.state == BlockState::Done && b.command.trim() == "ls"),
         "a rejected command must never reach the shell"
     );
-    assert!(snapshot.tool_refusals > 0, "rejection must be counted by the observer");
+    assert!(
+        snapshot.tool_refusals > 0,
+        "rejection must be counted by the observer"
+    );
+}
+#[test]
+fn cancelled_approval_is_invalid_and_the_next_turn_can_finish() {
+    let mut h = harness();
+    h.ask("first");
+    let UiEvent::ApprovalNeeded { id, .. } =
+        h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }))
+    else {
+        unreachable!()
+    };
+    h.engine.commands.send(UiCommand::Cancel).unwrap();
+    h.wait_event(|e| {
+        matches!(
+            e,
+            UiEvent::EpisodeDone {
+                reason: xihe::StopReason::Stopped { .. },
+                ..
+            }
+        )
+    });
+    assert!(
+        !h.events
+            .iter()
+            .any(|e| matches!(e, UiEvent::ToolStarted { .. } | UiEvent::Answer { .. }))
+    );
+    h.events.clear();
+    h.ask("second");
+    let UiEvent::ApprovalNeeded { id: next, .. } =
+        h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }))
+    else {
+        unreachable!()
+    };
+    assert_ne!(next, id);
+    h.decide(id, Decision::Approved);
+    h.decide(next, Decision::reject("decline second request"));
+    h.wait_event(|e| {
+        matches!(
+            e,
+            UiEvent::EpisodeDone {
+                reason: xihe::StopReason::Settled,
+                ..
+            }
+        )
+    });
+    assert!(h.events.iter().any(|e| matches!(e, UiEvent::Answer { .. })));
+    assert!(
+        !h.events
+            .iter()
+            .any(|e| matches!(e, UiEvent::ToolStarted { .. }))
+    );
+}
+
+#[test]
+fn shutdown_during_approval_closes_the_engine_without_a_decision() {
+    let mut h = harness();
+    h.ask("first");
+    h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }));
+    h.engine.commands.send(UiCommand::Shutdown).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !h.engine.events.is_closed() {
+        h.pump();
+        assert!(
+            Instant::now() < deadline,
+            "engine remained parked on approval"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.pump();
+    assert!(
+        !h.events
+            .iter()
+            .any(|e| matches!(e, UiEvent::ToolStarted { .. }))
+    );
+}
+
+impl Harness {
+    fn wait_block(&mut self, command: &str, state: BlockState) -> Block {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            self.pump();
+            if let Some(block) = self
+                .state
+                .blocks()
+                .iter()
+                .find(|b| b.state == state && b.command.trim() == command)
+            {
+                return block.clone();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "missing {command} {state:?}: {:?}, {:?}",
+                self.state.blocks(),
+                self.events
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn cancel_interrupts_the_approved_foreground_job_and_preserves_the_shell() {
+    let mut h = harness();
+    // 让离线模型固定请求的 ls 在本测试的临时 shell 中保持运行。
+    let setup = "function ls { sleep 15; }";
+    h.session
+        .write_input(format!("{setup}\n").as_bytes())
+        .unwrap();
+    h.wait_block(setup, BlockState::Done);
+    h.ask("list files");
+    let UiEvent::ApprovalNeeded { id, .. } =
+        h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }))
+    else {
+        unreachable!()
+    };
+    h.decide(id, Decision::Approved);
+    h.wait_block("ls", BlockState::Running);
+    h.engine.commands.send(UiCommand::Cancel).unwrap();
+    h.wait_event(|e| {
+        matches!(
+            e,
+            UiEvent::EpisodeDone {
+                reason: xihe::StopReason::Stopped { .. },
+                ..
+            }
+        )
+    });
+    assert!(h.events.iter().any(|e| matches!(e, UiEvent::ToolFinished { ok: false, output, .. } if output.contains("Ctrl+C sent"))));
+    let block = h.wait_block("ls", BlockState::Done);
+    assert_ne!(block.exit_code, Some(0));
+    h.session.write_input(b"echo still-alive\n").unwrap();
+    assert!(
+        h.wait_block("echo still-alive", BlockState::Done)
+            .output
+            .contains("still-alive")
+    );
+}
+
+#[test]
+fn approval_cannot_overwrite_a_real_shell_line_after_ctrl_a() {
+    let mut h = harness();
+    let prompt = h.wait_block("", BlockState::Input);
+    h.ask("list files");
+    let UiEvent::ApprovalNeeded { id, .. } =
+        h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }))
+    else {
+        unreachable!()
+    };
+    h.session.write_input(b";true\x01").unwrap();
+    h.decide(id, Decision::Approved);
+    let event =
+        h.wait_event(|e| matches!(e,UiEvent::ToolFinished { name, .. } if name == "run_command"));
+    assert!(
+        matches!(event,UiEvent::ToolFinished {ok:false,ref output,..} if output.contains("input changed")),
+        "{event:?}"
+    );
+    assert_eq!(h.state.blocks().last().unwrap().id, prompt.id);
+    h.session.write_input(b"\x03").unwrap();
 }

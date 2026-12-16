@@ -13,12 +13,12 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::{Arc, Mutex};
 
-use crate::ecs_core::{Entity, World};
 use crate::agent_llm::ChatClient;
 use crate::agent_memory::{
     AgentMemory, ConversationWindow, MemoryError, MemoryQuery, MemoryResult, MemoryStore,
     ScoredRecord, Summariser,
 };
+use crate::ecs_core::{Entity, World};
 use crate::ecs_schedule::SystemContext;
 use async_trait::async_trait;
 
@@ -66,7 +66,8 @@ impl MemoryService {
 
     /// 通过系统上下文读取服务。
     pub async fn read(ctx: &SystemContext) -> Option<Self> {
-        ctx.read_resource(|world| world.and_then(Self::from_world))
+        ctx.world
+            .with_resource::<Self, _>(|service| service.cloned())
             .await
     }
 

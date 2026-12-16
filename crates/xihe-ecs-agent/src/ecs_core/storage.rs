@@ -4,6 +4,10 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
 
+use super::{
+    Shard,
+    partition::{Part, Projection},
+};
 use crate::ecs_core::component::Component;
 use crate::ecs_core::entity::{Entities, Entity};
 
@@ -55,6 +59,7 @@ pub trait Storage: Any + Send + Sync {
 /// 插入/移除借助交换回填为 O(1)，迭代对缓存友好，
 /// 且按实体索引查找从不遍历整个存储。
 pub struct SparseSet<T> {
+    stride: usize,
     sparse: Vec<Option<u32>>,
     dense: Vec<(Entity, T)>,
 }
@@ -69,8 +74,17 @@ impl<T> SparseSet<T> {
     /// 创建一个空存储。
     pub fn new() -> Self {
         Self {
+            stride: 1,
             sparse: Vec::new(),
             dense: Vec::new(),
+        }
+    }
+
+    // 分片内无需为其余分片预留稀疏索引。
+    pub(crate) fn shard() -> Self {
+        Self {
+            stride: Shard::COUNT,
+            ..Self::new()
         }
     }
 
@@ -90,9 +104,10 @@ impl<T> SparseSet<T> {
     #[inline]
     fn position(&self, entity: Entity) -> Option<usize> {
         self.sparse
-            .get(entity.index() as usize)
+            .get(entity.index() as usize / self.stride)
             .and_then(|slot| *slot)
             .map(|pos| pos as usize)
+            .filter(|&pos| self.dense[pos].0 == entity)
     }
 
     /// `entity` 在此处有组件时为 `true`。
@@ -102,7 +117,7 @@ impl<T> SparseSet<T> {
     }
 
     fn grow(&mut self, entity: Entity) {
-        let needed = entity.index() as usize + 1;
+        let needed = entity.index() as usize / self.stride + 1;
         if self.sparse.len() < needed {
             self.sparse.resize(needed, None);
         }
@@ -111,10 +126,13 @@ impl<T> SparseSet<T> {
     /// 插入 `value`，返回先前为 `entity` 存储的组件。
     pub fn insert(&mut self, entity: Entity, value: T) -> Option<T> {
         self.grow(entity);
-        match self.position(entity) {
-            Some(pos) => Some(std::mem::replace(&mut self.dense[pos].1, value)),
+        match self.sparse[entity.index() as usize / self.stride] {
+            Some(pos) => {
+                let old = std::mem::replace(&mut self.dense[pos as usize], (entity, value));
+                (old.0 == entity).then_some(old.1)
+            }
             None => {
-                self.sparse[entity.index() as usize] = Some(self.dense.len() as u32);
+                self.sparse[entity.index() as usize / self.stride] = Some(self.dense.len() as u32);
                 self.dense.push((entity, value));
                 None
             }
@@ -146,11 +164,11 @@ impl<T> SparseSet<T> {
         let moved = self.dense.swap_remove(pos);
         if pos != last {
             let moved_entity = self.dense[pos].0;
-            self.sparse[moved_entity.index() as usize] = Some(pos as u32);
+            self.sparse[moved_entity.index() as usize / self.stride] = Some(pos as u32);
         }
         // `swap_remove` 返回了被请求的对；被挤出的对已移入 `pos`
         // 且现在可达，因此只清除被移除的槽位。
-        self.sparse[entity.index() as usize] = None;
+        self.sparse[entity.index() as usize / self.stride] = None;
         Some(moved.1)
     }
 
@@ -239,7 +257,8 @@ impl<T: fmt::Debug + Component> fmt::Debug for SparseSet<T> {
 /// 每个组件类型一个 [`SparseSet`] 的集合。
 #[derive(Default)]
 pub struct Storages {
-    map: HashMap<TypeId, Box<dyn Storage>>,
+    pub(crate) map: HashMap<TypeId, Part>,
+    pub(crate) projections: HashMap<TypeId, Projection>,
 }
 
 impl Storages {
@@ -251,18 +270,23 @@ impl Storages {
     /// 当前拥有存储的组件类型数量。
     #[inline]
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.map.len() + self.projections.len()
     }
 
     /// 尚未插入任何组件类型时为 `true`。
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.map.is_empty() && self.projections.is_empty()
     }
 
     /// 存在的组件类型 id，排序以得到确定性报告。
     pub fn types(&self) -> Vec<TypeId> {
-        let mut types: Vec<TypeId> = self.map.keys().copied().collect();
+        let mut types: Vec<TypeId> = self
+            .map
+            .keys()
+            .chain(self.projections.keys())
+            .copied()
+            .collect();
         types.sort();
         types
     }
@@ -283,7 +307,7 @@ impl Storages {
             })
     }
 
-    /// `T` 存在时的具体存储。
+    /// 独立的连续稀疏集。运行时分片后请用 `get` 或 `cursor_of` 访问跨分片数据。
     pub fn storage_of<T: Component>(&self) -> Option<&SparseSet<T>> {
         self.map
             .get(&TypeId::of::<T>())
@@ -293,31 +317,46 @@ impl Storages {
     /// `entity` 的共享组件。
     #[inline]
     pub fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
+        if let Some(view) = self.projections.get(&TypeId::of::<T>()) {
+            return view.get(entity);
+        }
         self.storage_of::<T>().and_then(|set| set.get(entity))
     }
 
     /// `entity` 的独占组件。
     #[inline]
     pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<&mut T> {
-        self.storage_of_mut::<T>().get_mut(entity)
+        if let Some(view) = self.projections.get_mut(&TypeId::of::<T>()) {
+            return view.get_mut(entity);
+        }
+        self.map
+            .get_mut(&TypeId::of::<T>())?
+            .as_any_mut()
+            .downcast_mut::<SparseSet<T>>()?
+            .get_mut(entity)
     }
 
     /// `entity` 持有 `T` 时为 `true`。
     #[inline]
     pub fn contains<T: Component>(&self, entity: Entity) -> bool {
-        self.storage_of::<T>()
-            .is_some_and(|set| set.contains(entity))
+        self.get::<T>(entity).is_some()
     }
 
     /// 插入 `value`，返回 `entity` 先前的组件。
     #[inline]
     pub fn insert<T: Component>(&mut self, entity: Entity, value: T) -> Option<T> {
+        if let Some(view) = self.projections.get_mut(&TypeId::of::<T>()) {
+            return view.insert(entity, value);
+        }
         self.storage_of_mut::<T>().insert(entity, value)
     }
 
     /// 移除 `entity` 的组件。
     #[inline]
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        if let Some(view) = self.projections.get_mut(&TypeId::of::<T>()) {
+            return view.remove(entity);
+        }
         self.map
             .get_mut(&TypeId::of::<T>())
             .and_then(|storage| storage.as_any_mut().downcast_mut::<SparseSet<T>>())
@@ -326,6 +365,9 @@ impl Storages {
 
     /// 从每个存储中移除 `entity`，despawn 时使用。
     pub fn remove_entity(&mut self, entity: Entity) {
+        for view in self.projections.values_mut() {
+            view.remove_entity(entity);
+        }
         for storage in self.map.values_mut() {
             storage.remove(entity);
         }
@@ -334,17 +376,29 @@ impl Storages {
     /// 持有 `T` 的实体数量。
     #[inline]
     pub fn count_of<T: Component>(&self) -> usize {
+        if let Some(view) = self.projections.get(&TypeId::of::<T>()) {
+            return view.count();
+        }
         self.storage_of::<T>().map_or(0, SparseSet::len)
     }
 
     /// 丢弃所有类型的全部组件。
     pub fn clear(&mut self) {
         self.map.clear();
+        self.projections.clear();
     }
 
     /// 跨所有类型的组件实例总数。
     pub fn total_components(&self) -> usize {
-        self.map.values().map(|storage| storage.len()).sum()
+        self.map
+            .values()
+            .map(|storage| storage.len())
+            .sum::<usize>()
+            + self
+                .projections
+                .values()
+                .map(Projection::count)
+                .sum::<usize>()
     }
 
     /// `(组件名, 实体数量)` 对，按名称排序。
@@ -354,19 +408,25 @@ impl Storages {
             .values()
             .map(|storage| (storage.component_name(), storage.len()))
             .collect();
+        counts.extend(
+            self.projections
+                .values()
+                .filter_map(|p| Some((p.parts.values().next()?.component_name(), p.count()))),
+        );
         counts.sort_by(|left, right| left.0.cmp(right.0));
         counts
     }
 
     /// `T` 存储的实体列表。
     pub fn snapshot_of<T: Component>(&self) -> Vec<Entity> {
-        self.storage_of::<T>()
-            .map(|set| set.entities().collect())
-            .unwrap_or_default()
+        self.cursor_of::<T>().collect()
     }
 
     /// 遍历 `T` 实体的游标，类型未知时为空。
     pub fn cursor_of<T: Component>(&self) -> EntityCursor<'_> {
+        if let Some(view) = self.projections.get(&TypeId::of::<T>()) {
+            return view.cursor();
+        }
         match self.storage_of::<T>() {
             Some(set) => Box::new(set.entities()),
             None => Box::new(std::iter::empty()),
@@ -376,6 +436,25 @@ impl Storages {
     /// 遍历世界中每个存活实体的游标。
     pub fn cursor_of_all<'w>(&'w self, entities: &'w Entities) -> EntityCursor<'w> {
         Box::new(entities.iter())
+    }
+
+    pub(crate) fn edit<T: Component>(&mut self, mut f: impl FnMut(Entity, &mut T, &Self)) {
+        let id = TypeId::of::<T>();
+        if let Some(mut view) = self.projections.remove(&id) {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                view.edit(|entity, value| f(entity, value, self));
+            }));
+            self.projections.insert(id, view);
+            if let Err(payload) = result {
+                std::panic::resume_unwind(payload);
+            }
+        } else {
+            self.with_taken::<T, _>(|set, others| {
+                for (entity, value) in set.iter_mut() {
+                    f(*entity, value, others);
+                }
+            });
+        }
     }
 
     /// 从映射中移除 `T` 的存储，将它与其余只读存储一起以可变方式交给 `f`，
@@ -390,7 +469,7 @@ impl Storages {
     ) -> Option<R> {
         struct Restore<'s, T: Component> {
             storages: &'s mut Storages,
-            taken: Option<Box<dyn Storage>>,
+            taken: Option<Part>,
             marker: std::marker::PhantomData<T>,
         }
 
@@ -420,7 +499,7 @@ impl Storages {
 impl fmt::Debug for Storages {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Storages")
-            .field("types", &self.map.len())
+            .field("types", &self.len())
             .finish()
     }
 }

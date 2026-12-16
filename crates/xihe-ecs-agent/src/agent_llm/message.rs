@@ -160,12 +160,12 @@ pub struct ToolDescriptor {
 }
 
 impl ToolDescriptor {
-    /// 带空参数对象 schema 的描述符。
+    /// 默认只允许通过构建器声明的字段。使用 with_parameters 可换成自定义 schema。
     pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             description: description.into(),
-            parameters: json!({ "type": "object", "properties": {} }),
+            parameters: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         }
     }
 
@@ -325,7 +325,7 @@ impl ToolCall {
 }
 
 /// 采样旋钮，对应常见的聊天补全参数。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GenerationParams {
     /// 采样温度；0.0 为贪心解码。
     ///
@@ -386,7 +386,7 @@ impl GenerationParams {
 }
 
 /// 运行时坚持要求工具调用的强度。
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum ToolChoice {
     #[default]
     /// 让模型决定。
@@ -593,6 +593,8 @@ impl GenerationStep {
 /// 流式生成的一个增量片段。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StreamChunk {
+    /// 提供方报告的模型。回放时保留原始模型，省略时沿用之前的值。
+    pub model: Option<String>,
     /// 自上一块以来新增的文本。
     pub text: String,
     /// 本块中完成的调用。
@@ -620,22 +622,27 @@ impl StreamChunk {
     /// 将流折叠为单个响应，例如提供方只支持流式时。
     pub fn reduce(chunks: impl IntoIterator<Item = Self>) -> GenerationResponse {
         let mut out = GenerationResponse::default();
-        let mut calls: Vec<ToolCall> = Vec::new();
         for chunk in chunks {
-            out.content.push_str(&chunk.text);
-            calls.extend(chunk.tool_calls);
-            if chunk.finish_reason.is_some() {
-                out.finish_reason = chunk.finish_reason;
-            }
-            if let Some(usage) = chunk.usage {
-                out.usage.accumulate(&usage);
-            }
-        }
-        if !calls.is_empty() {
-            out.tool_calls = calls;
-            out.finish_reason.get_or_insert(FinishReason::ToolCalls);
+            chunk.append_to(&mut out);
         }
         out
+    }
+
+    pub(crate) fn append_to(self, out: &mut GenerationResponse) {
+        if let Some(model) = self.model {
+            out.model = model;
+        }
+        out.content.push_str(&self.text);
+        out.tool_calls.extend(self.tool_calls);
+        if let Some(reason) = self.finish_reason {
+            out.finish_reason = Some(reason);
+        }
+        if let Some(usage) = self.usage {
+            out.usage.accumulate(&usage);
+        }
+        if !out.tool_calls.is_empty() {
+            out.finish_reason.get_or_insert(FinishReason::ToolCalls);
+        }
     }
 }
 
@@ -729,6 +736,7 @@ mod tests {
             StreamChunk::text("The answer"),
             StreamChunk::text(" is 42."),
             StreamChunk {
+                model: Some("recorded-model".into()),
                 text: String::new(),
                 tool_calls: Vec::new(),
                 finish_reason: Some(FinishReason::Stop),
@@ -736,6 +744,7 @@ mod tests {
             },
         ]);
         assert_eq!(response.content, "The answer is 42.");
+        assert_eq!(response.model, "recorded-model");
         assert_eq!(response.finish_reason, Some(FinishReason::Stop));
         assert_eq!(response.usage.total_tokens, 10);
     }

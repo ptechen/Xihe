@@ -16,7 +16,7 @@ pub struct Correlation {
 }
 
 /// 向模型请求下一轮所需的一切。
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GenerationRequest {
     /// 目标模型；为空表示使用客户端默认值。
     pub model: String,

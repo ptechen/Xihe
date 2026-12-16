@@ -69,9 +69,16 @@
 //! `/chat/completions` 方言。`OpenAiConfig::from_env()` 读取 `OPENAI_API_KEY`、
 //! `OPENAI_BASE_URL` 与 `XIHE_MODEL`。
 //!
-//! ```ignore
+//! ```no_run
+//! # #[cfg(feature = "openai")]
+//! # async fn example() -> Result<(), xihe::agent_llm::LlmError> {
+//! use xihe::agent_llm::{ChatClient, OpenAiProvider};
+//!
 //! let client = ChatClient::from_provider(OpenAiProvider::from_env()?);
 //! let answer = client.ask("You are concise.", "What is ECS?").await?;
+//! println!("{answer}");
+//! # Ok(())
+//! # }
 //! ```
 
 mod client;

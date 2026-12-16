@@ -11,9 +11,8 @@
 //! 已持有某请求工具结果的日志会回放它们；空日志则录制它们，
 //! 因此同一资源处理两个方向。一个在人工审批处挂起的轮次，
 //! 会在人工决定后把其结果记入日志，因此回放既不重新审批、
-//! 也不重新运行已批准的工具。要回放一次运行，把已填充的 [`Journal`]
-//! 安装为世界资源，并用共享它的 [`ReplayProvider`] 支撑
-//! [`LlmService`](crate::agent::LlmService)。
+//! 也不重新运行已批准的工具。回放时，[`ReplayProvider`] 直接从其持有的
+//! [`Journal`] 读取工具结果。结果缺失、未完成或与请求不符时，回放会停止。
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -36,18 +35,28 @@ pub struct Journal {
     pending: Arc<Mutex<HashMap<String, PendingApproval>>>,
 }
 
-/// 跟随一次模型响应的工具结果。
+/// 先占用工具轮再执行。任务被取消时保留未完成标记，绝不把它当成新调用。
+/// 已完成记录沿用原有的 JSON 对象格式，未完成记录写为 null。
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct ToolRecord {
-    results: Vec<(ToolCall, ToolOutcome)>,
-    refused: usize,
+#[serde(untagged)]
+enum ToolRecord {
+    Complete {
+        results: Vec<(ToolCall, ToolOutcome)>,
+        refused: usize,
+    },
+    Incomplete,
+}
+
+impl ToolRecord {
+    fn matches(&self, calls: &[ToolCall]) -> bool {
+        matches!(self, Self::Complete { results, .. } if results.iter().map(|(call,_)| call).eq(calls))
+    }
 }
 
 /// 一次运行中途挂起的审批：发起它的请求，加上已在手的
 /// 工具结果，保留以便恢复时能把整轮记入日志。
-/// 刻意不序列化：仍挂起时保存的日志是不完整的录制，
-/// 回放它会再次挂起，而非猜测。
-#[derive(Clone)]
+/// 仅任务检查点保留审批详情。普通回放日志仅为该轮保留未完成标记。
+#[derive(Clone, Serialize, Deserialize)]
 struct PendingApproval {
     request: GenerationRequest,
     done: Vec<(ToolCall, ToolOutcome)>,
@@ -58,7 +67,9 @@ struct PendingApproval {
 /// （独立于实时映射的哈希顺序），因此同一运行的两次录制
 /// 序列化完全相同，日志可被 diff 或审计。
 #[derive(Serialize, Deserialize)]
-struct JournalData {
+pub(crate) struct JournalData {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending: BTreeMap<String, PendingApproval>,
     entries: BTreeMap<String, GenerationResponse>,
     tools: BTreeMap<String, ToolRecord>,
 }
@@ -100,6 +111,32 @@ impl Journal {
             .cloned()
     }
 
+    // 对同一个指纹，只有首次录制者有权调用工具。回放连空槽位也不能认领。
+    pub(crate) fn begin_tools(
+        &self,
+        request: &GenerationRequest,
+        calls: &[ToolCall],
+        replay: bool,
+    ) -> Result<Option<(Vec<(ToolCall, ToolOutcome)>, usize)>, AgentError> {
+        use std::collections::hash_map::Entry;
+        let mut tools = self.tools.lock().expect("journal lock");
+        match tools.entry(fingerprint(request)) {
+            Entry::Vacant(slot) if !replay => {
+                slot.insert(ToolRecord::Incomplete);
+                return Ok(None);
+            }
+            Entry::Occupied(slot) if slot.get().matches(calls) => {
+                if let ToolRecord::Complete { results, refused } = slot.get() {
+                    return Ok(Some((results.clone(), *refused)));
+                }
+            }
+            _ => {}
+        }
+        Err(AgentError::config(
+            "incomplete tool round: refusing to re-execute tools",
+        ))
+    }
+
     /// 存储跟随 `request` 的工具结果。
     ///
     /// 与 [`Journal::record`] 同一守卫：同一指纹已录有*不同*工具结果时
@@ -113,9 +150,9 @@ impl Journal {
         refused: usize,
     ) -> Result<(), AgentError> {
         let key = fingerprint(request);
-        let record = ToolRecord { results, refused };
+        let record = ToolRecord::Complete { results, refused };
         let mut tools = self.tools.lock().expect("journal lock");
-        if let Some(existing) = tools.get(&key)
+        if let Some(existing @ ToolRecord::Complete { .. }) = tools.get(&key)
             && existing != &record
         {
             return Err(collision_error(request, "tool result"));
@@ -133,7 +170,10 @@ impl Journal {
             .lock()
             .expect("journal lock")
             .get(&fingerprint(request))
-            .map(|record| (record.results.clone(), record.refused))
+            .and_then(|record| match record {
+                ToolRecord::Complete { results, refused } => Some((results.clone(), *refused)),
+                ToolRecord::Incomplete => None,
+            })
     }
 
     /// 有多少个不同请求拥有已录制的模型响应。
@@ -150,6 +190,20 @@ impl Journal {
     /// 另一进程中回放。字节是自包含的：指纹键随响应一起传输，
     /// 因此 [`Journal::from_bytes`] 无需其他东西即可回放该运行。
     pub fn to_bytes(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(&self.data(false))
+    }
+
+    pub(crate) fn data(&self, include_pending: bool) -> JournalData {
+        let pending = if include_pending {
+            self.pending
+                .lock()
+                .expect("journal lock")
+                .clone()
+                .into_iter()
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let entries: BTreeMap<String, GenerationResponse> = self
             .entries
             .lock()
@@ -164,19 +218,26 @@ impl Journal {
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        serde_json::to_vec(&JournalData { entries, tools })
+        JournalData {
+            entries,
+            tools,
+            pending,
+        }
     }
 
     /// 从 [`Journal::to_bytes`] 的输出重建一个日志。结果与产出
     /// 这些字节的日志不共享任何状态，正如第二个进程从磁盘
     /// 加载该录制一样。
     pub fn from_bytes(bytes: &[u8]) -> serde_json::Result<Self> {
-        let data: JournalData = serde_json::from_slice(bytes)?;
-        Ok(Self {
+        Ok(Self::from_data(serde_json::from_slice(bytes)?))
+    }
+
+    pub(crate) fn from_data(data: JournalData) -> Self {
+        Self {
             entries: Arc::new(Mutex::new(data.entries.into_iter().collect())),
             tools: Arc::new(Mutex::new(data.tools.into_iter().collect())),
-            pending: Arc::new(Mutex::new(HashMap::new())),
-        })
+            pending: Arc::new(Mutex::new(data.pending.into_iter().collect())),
+        }
     }
 
     /// 把日志持久化到文件，使一次录制可在另一进程中回放。
@@ -276,6 +337,13 @@ impl ReplayProvider {
     pub fn new(journal: Journal) -> Self {
         Self { journal }
     }
+
+    /// 工具结果必须来自实际回放源。调用方可以没有安装 World 日志。
+    pub(crate) fn source(provider: &dyn Provider) -> Option<&Journal> {
+        (provider as &dyn std::any::Any)
+            .downcast_ref::<Self>()
+            .map(|replay| &replay.journal)
+    }
 }
 
 #[async_trait]
@@ -289,9 +357,24 @@ impl Provider for ReplayProvider {
     }
 
     async fn generate(&self, request: &GenerationRequest) -> Result<GenerationResponse, LlmError> {
-        self.journal.lookup(request).ok_or_else(|| {
+        let response = self.journal.lookup(request).ok_or_else(|| {
             LlmError::unsupported("replay", "generate: no recorded response for this request")
-        })
+        })?;
+        if !response.tool_calls.is_empty()
+            && !self
+                .journal
+                .tools
+                .lock()
+                .expect("journal lock")
+                .get(&fingerprint(request))
+                .is_some_and(|record| record.matches(&response.tool_calls))
+        {
+            return Err(LlmError::unsupported(
+                "replay",
+                "incomplete tool round: missing or mismatched results",
+            ));
+        }
+        Ok(response)
     }
 }
 
@@ -420,6 +503,27 @@ mod tests {
         journal
             .record_tools(&req, results, 0)
             .expect("identical re-record");
+    }
+
+    #[tokio::test]
+    async fn replay_refuses_missing_and_mismatched_tool_results() {
+        let journal = Journal::new();
+        let req = request("deploy");
+        let call = ToolCall::new("c1", "deploy", serde_json::json!({}));
+        journal
+            .record(
+                &req,
+                &GenerationResponse::default().with_tool_calls(vec![call]),
+            )
+            .unwrap();
+        let replay = ReplayProvider::new(journal.clone());
+        assert!(replay.generate(&req).await.is_err());
+
+        let other = ToolCall::new("c2", "deploy", serde_json::json!({}));
+        journal
+            .record_tools(&req, vec![(other, ToolOutcome::text("done"))], 0)
+            .unwrap();
+        assert!(replay.generate(&req).await.is_err());
     }
 
     #[test]

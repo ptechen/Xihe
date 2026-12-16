@@ -1,5 +1,7 @@
 //! eframe 界面：Warp 式块转录（命令卡片 + 退出码徽标）+ 活体终端网格。
 
+mod settings;
+
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -23,6 +25,20 @@ const DEFAULT_FG: Color32 = Color32::from_rgb(0xd8, 0xde, 0xe9);
 const DEFAULT_BG: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x26);
 const CARD_BG: Color32 = Color32::from_rgb(0x24, 0x28, 0x3b);
 
+#[derive(PartialEq, Eq)]
+enum TaskState {
+    Idle,
+    Running,
+    Cancelling,
+}
+
+enum ApprovalState {
+    Pending,
+    Approved,
+    Rejected,
+    Cancelled,
+}
+
 /// agent 面板里的一条记录。
 enum AgentEntry {
     /// 用户提问。
@@ -32,9 +48,19 @@ enum AgentEntry {
     /// 最终回答。
     Answer(String),
     /// 一次工具调用的结果。
-    Tool { name: String, ok: bool, output: String },
+    Tool {
+        name: String,
+        ok: bool,
+        output: String,
+    },
     /// 一次待决/已决的审批。
-    Approval { id: u64, command: String, decided: Option<bool> },
+    Approval {
+        id: u64,
+        command: String,
+        decided: ApprovalState,
+    },
+    Cancelled,
+    ModelChanged,
     /// 错误。
     Error(String),
 }
@@ -48,8 +74,10 @@ pub struct XiheApp {
     exited: bool,
     focus_id: egui::Id,
     engine: EngineHandle,
-    block_tx: tokio::sync::watch::Sender<Arc<Vec<Block>>>,
-    block_sig: Option<(usize, BlockState, Option<i32>, usize, usize)>,
+    model_config: ModelConfig,
+    editor: Option<settings::ModelEditor>,
+    block_tx: Option<tokio::sync::watch::Sender<Arc<Vec<Block>>>>,
+    task: TaskState,
     agent_open: bool,
     agent_input: String,
     agent_log: Vec<AgentEntry>,
@@ -66,10 +94,14 @@ impl XiheApp {
         let listener = TermListener::new(session.writer());
         let state = TerminalState::new(80, ROWS, listener.clone());
         let (block_tx, block_rx) = tokio::sync::watch::channel(Arc::new(Vec::new()));
+        let model_config = ModelConfig::load();
         let engine = engine::spawn(
-            ModelConfig::load(),
+            model_config.clone(),
             Some(ctx.clone()),
-            TerminalLink { writer: session.writer(), blocks: block_rx },
+            TerminalLink {
+                writer: session.writer(),
+                blocks: block_rx,
+            },
         );
         Self {
             session,
@@ -79,8 +111,10 @@ impl XiheApp {
             exited: false,
             focus_id: egui::Id::new("terminal"),
             engine,
-            block_tx,
-            block_sig: None,
+            model_config,
+            editor: None,
+            block_tx: Some(block_tx),
+            task: TaskState::Idle,
             agent_open: false,
             agent_input: String::new(),
             agent_log: Vec::new(),
@@ -106,13 +140,61 @@ impl XiheApp {
     }
 
     fn publish_blocks(&mut self) {
+        let Some(tx) = self.block_tx.as_ref() else {
+            return;
+        };
         let blocks = self.state.blocks();
-        let sig = blocks.last().map(|b| {
-            (blocks.len(), b.state, b.exit_code, b.output.len(), b.command.len())
+        let partial = self.state.partial_input();
+        tx.send_if_modified(|snapshot| {
+            match (blocks.last(), snapshot.last()) {
+                (Some(now), Some(old)) if now.id == old.id && now.state == old.state => {
+                    // 工具只在结束时读取输出。编辑命令时复用所有已完成块和当前字符串。
+                    if now.state != BlockState::Input
+                        || old.command.strip_prefix(&now.command) == Some(partial)
+                    {
+                        return false;
+                    }
+                    let current = Arc::make_mut(snapshot).last_mut().expect("an input block");
+                    current.command.clear();
+                    current.command.push_str(&now.command);
+                    current.command.push_str(partial);
+                    return true;
+                }
+                (None, None) => return false,
+                _ => {}
+            }
+            // Blocks 只会追加块或修改末块。一次刷新可能跨过命令结束和下一条提示符。
+            let published = Arc::make_mut(snapshot);
+            if published
+                .last()
+                .is_some_and(|last| last.state != BlockState::Done)
+            {
+                published.pop();
+            }
+            published.truncate(blocks.len());
+            published.extend_from_slice(&blocks[published.len()..]);
+            if let Some(last) = published.last_mut() {
+                last.command.push_str(partial);
+            }
+            true
         });
-        if sig != self.block_sig {
-            self.block_sig = sig;
-            self.block_tx.send_replace(Arc::new(blocks.to_vec()));
+        if self.exited {
+            self.block_tx.take();
+        }
+    }
+
+    fn finish_task(&mut self) {
+        self.task = TaskState::Idle;
+        for entry in self.agent_log.iter_mut().rev() {
+            match entry {
+                AgentEntry::User(_) => break,
+                AgentEntry::Approval { decided, .. }
+                    if matches!(decided, ApprovalState::Pending) =>
+                {
+                    *decided = ApprovalState::Cancelled;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -132,7 +214,9 @@ impl XiheApp {
                     }
                     self.agent_log.push(AgentEntry::Answer(text));
                 }
-                UiEvent::ToolFinished { name, ok, output, .. } => {
+                UiEvent::ToolFinished {
+                    name, ok, output, ..
+                } => {
                     self.agent_log.push(AgentEntry::Tool { name, ok, output });
                 }
                 UiEvent::ApprovalNeeded { id, call, .. } => {
@@ -142,9 +226,22 @@ impl XiheApp {
                         .and_then(|v| v.as_str())
                         .unwrap_or("(unknown)")
                         .to_string();
-                    self.agent_log.push(AgentEntry::Approval { id, command, decided: None });
+                    self.agent_log.push(AgentEntry::Approval {
+                        id,
+                        command,
+                        decided: ApprovalState::Pending,
+                    });
                 }
-                UiEvent::Error(text) => self.agent_log.push(AgentEntry::Error(text)),
+                UiEvent::EpisodeDone { reason, .. } => {
+                    self.finish_task();
+                    if matches!(reason, xihe::StopReason::Stopped { .. }) {
+                        self.agent_log.push(AgentEntry::Cancelled);
+                    }
+                }
+                UiEvent::Error(text) => {
+                    self.finish_task();
+                    self.agent_log.push(AgentEntry::Error(text));
+                }
                 _ => {}
             }
         }
@@ -159,16 +256,39 @@ impl XiheApp {
             .default_width(340.0)
             .show(ctx, |ui| {
                 ui.add_space(4.0);
-                ui.heading("Agent");
+                ui.horizontal(|ui| {
+                    ui.heading("Agent");
+                    match self.task {
+                        TaskState::Idle => {}
+                        TaskState::Running => {
+                            ui.spinner();
+                            if ui.button("Cancel").clicked()
+                                && self.engine.commands.send(UiCommand::Cancel).is_ok()
+                            {
+                                self.task = TaskState::Cancelling;
+                            }
+                        }
+                        TaskState::Cancelling => {
+                            ui.weak("Cancelling…");
+                        }
+                    }
+                });
+                if self.model_bar(ui) {
+                    return;
+                }
                 ui.separator();
                 let mut ask = None;
                 egui::ScrollArea::vertical()
+                    .max_height((ui.available_height() - 40.0).max(0.0))
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         for entry in &mut self.agent_log {
                             match entry {
                                 AgentEntry::User(text) => {
-                                    ui.colored_label(Color32::from_rgb(0x7a, 0xa2, 0xf7), format!("you: {text}"));
+                                    ui.colored_label(
+                                        Color32::from_rgb(0x7a, 0xa2, 0xf7),
+                                        format!("you: {text}"),
+                                    );
                                 }
                                 AgentEntry::Stream(text) | AgentEntry::Answer(text) => {
                                     ui.label(text.as_str());
@@ -186,7 +306,11 @@ impl XiheApp {
                                             .size(FONT_SIZE - 2.0),
                                     );
                                 }
-                                AgentEntry::Approval { id, command, decided } => {
+                                AgentEntry::Approval {
+                                    id,
+                                    command,
+                                    decided,
+                                } => {
                                     egui::Frame::new()
                                         .fill(CARD_BG)
                                         .corner_radius(6.0)
@@ -198,7 +322,9 @@ impl XiheApp {
                                                     .strong(),
                                             );
                                             match decided {
-                                                None => {
+                                                ApprovalState::Pending
+                                                    if self.task == TaskState::Running =>
+                                                {
                                                     ui.horizontal(|ui| {
                                                         if ui.button("Approve").clicked() {
                                                             let _ = self.engine.commands.send(
@@ -207,30 +333,52 @@ impl XiheApp {
                                                                     decision: Decision::Approved,
                                                                 },
                                                             );
-                                                            *decided = Some(true);
+                                                            *decided = ApprovalState::Approved;
                                                         }
                                                         if ui.button("Reject").clicked() {
                                                             let _ = self.engine.commands.send(
                                                                 UiCommand::Decide {
                                                                     id: *id,
-                                                                    decision: Decision::reject("rejected in terminal"),
+                                                                    decision: Decision::reject(
+                                                                        "rejected in terminal",
+                                                                    ),
                                                                 },
                                                             );
-                                                            *decided = Some(false);
+                                                            *decided = ApprovalState::Rejected;
                                                         }
                                                     });
                                                 }
-                                                Some(true) => {
-                                                    ui.colored_label(Color32::from_rgb(0x9e, 0xce, 0x6a), "approved");
+                                                ApprovalState::Pending
+                                                | ApprovalState::Cancelled => {
+                                                    ui.weak("cancelled");
                                                 }
-                                                Some(false) => {
-                                                    ui.colored_label(Color32::from_rgb(0xf7, 0x76, 0x8e), "rejected");
+                                                ApprovalState::Approved => {
+                                                    ui.colored_label(
+                                                        Color32::from_rgb(0x9e, 0xce, 0x6a),
+                                                        "approved",
+                                                    );
+                                                }
+                                                ApprovalState::Rejected => {
+                                                    ui.colored_label(
+                                                        Color32::from_rgb(0xf7, 0x76, 0x8e),
+                                                        "rejected",
+                                                    );
                                                 }
                                             }
                                         });
                                 }
+                                AgentEntry::ModelChanged => {
+                                    ui.separator();
+                                    ui.weak("Model settings changed · New conversation");
+                                }
+                                AgentEntry::Cancelled => {
+                                    ui.weak("Task cancelled");
+                                }
                                 AgentEntry::Error(text) => {
-                                    ui.colored_label(Color32::from_rgb(0xf7, 0x76, 0x8e), text.as_str());
+                                    ui.colored_label(
+                                        Color32::from_rgb(0xf7, 0x76, 0x8e),
+                                        text.as_str(),
+                                    );
                                 }
                             }
                             ui.add_space(4.0);
@@ -239,11 +387,17 @@ impl XiheApp {
                 ui.separator();
                 ui.horizontal(|ui| {
                     let edit = egui::TextEdit::singleline(&mut self.agent_input)
+                        .desired_width((ui.available_width() - 55.0).max(50.0))
                         .hint_text("Ask the agent…")
                         .show(ui);
                     let enter = edit.response.lost_focus()
                         && ctx.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button("Send").clicked() || enter {
+                    let ready = self.task == TaskState::Idle
+                        && !self.agent_input.trim().is_empty()
+                        && self.model_config.validated().is_ok();
+                    if ui.add_enabled(ready, egui::Button::new("Send")).clicked()
+                        || (ready && enter)
+                    {
                         ask = Some(std::mem::take(&mut self.agent_input));
                     }
                 });
@@ -251,7 +405,12 @@ impl XiheApp {
                     && !text.trim().is_empty()
                 {
                     self.agent_log.push(AgentEntry::User(text.clone()));
-                    let _ = self.engine.commands.send(UiCommand::Ask(text));
+                    if self.engine.commands.send(UiCommand::Ask(text)).is_ok() {
+                        self.task = TaskState::Running;
+                    } else {
+                        self.agent_log
+                            .push(AgentEntry::Error("Agent engine offline".into()));
+                    }
                 }
             });
     }
@@ -298,7 +457,12 @@ impl XiheApp {
                         bytes.extend_from_slice(text.as_bytes());
                     }
                 }
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
                     if modifiers.shift && key == egui::Key::PageUp {
                         self.state.scroll(Scroll::PageUp);
                         continue;
@@ -342,7 +506,10 @@ impl XiheApp {
                 continue;
             }
             let cell = &indexed.cell;
-            if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
                 continue;
             }
             if cell.flags.contains(Flags::HIDDEN) {
@@ -360,7 +527,11 @@ impl XiheApp {
             if cell.flags.contains(Flags::DIM) {
                 fg = fg.gamma_multiply(0.6);
             }
-            let wide = if cell.flags.contains(Flags::WIDE_CHAR) { 2.0 } else { 1.0 };
+            let wide = if cell.flags.contains(Flags::WIDE_CHAR) {
+                2.0
+            } else {
+                1.0
+            };
             let pos = rect.min + vec2(indexed.point.column.0 as f32 * cw, row as f32 * ch);
             if bg != DEFAULT_BG {
                 painter.rect_filled(Rect::from_min_size(pos, vec2(cw * wide, ch)), 0.0, bg);
@@ -378,7 +549,11 @@ impl XiheApp {
                 let cell = self.state.term().grid()[point].clone();
                 match content.cursor.shape {
                     CursorShape::Beam => {
-                        painter.rect_filled(Rect::from_min_size(pos, vec2(2.0, ch)), 0.0, DEFAULT_FG);
+                        painter.rect_filled(
+                            Rect::from_min_size(pos, vec2(2.0, ch)),
+                            0.0,
+                            DEFAULT_FG,
+                        );
                     }
                     CursorShape::Underline => {
                         painter.rect_filled(
@@ -388,9 +563,19 @@ impl XiheApp {
                         );
                     }
                     _ => {
-                        painter.rect_filled(Rect::from_min_size(pos, vec2(cw, ch)), 0.0, DEFAULT_FG);
+                        painter.rect_filled(
+                            Rect::from_min_size(pos, vec2(cw, ch)),
+                            0.0,
+                            DEFAULT_FG,
+                        );
                         if cell.c != ' ' {
-                            painter.text(pos, Align2::LEFT_TOP, cell.c.to_string(), font, DEFAULT_BG);
+                            painter.text(
+                                pos,
+                                Align2::LEFT_TOP,
+                                cell.c.to_string(),
+                                font,
+                                DEFAULT_BG,
+                            );
                         }
                     }
                 }
@@ -402,9 +587,10 @@ impl XiheApp {
 impl eframe::App for XiheApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let got = self.drain();
-        self.publish_blocks();
+        if got {
+            self.publish_blocks();
+        }
         self.drain_engine();
-        self.sync_width(ctx);
         self.handle_input(ctx);
 
         egui::TopBottomPanel::top("bar").show(ctx, |ui| {
@@ -432,6 +618,7 @@ impl eframe::App for XiheApp {
         });
 
         self.draw_agent_panel(ctx);
+        self.sync_width(ctx);
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(DEFAULT_BG).inner_margin(12.0))
@@ -512,7 +699,9 @@ fn encode_key(key: egui::Key, mods: egui::Modifiers, app_cursor: bool) -> Option
         };
     }
     let mut out = Vec::new();
-    if mods.alt && let Some(c) = letter(key) {
+    if mods.alt
+        && let Some(c) = letter(key)
+    {
         out.push(0x1b);
         out.push(c as u8);
         return Some(out);
@@ -559,10 +748,32 @@ fn encode_key(key: egui::Key, mods: egui::Modifiers, app_cursor: bool) -> Option
 fn letter(key: egui::Key) -> Option<char> {
     use egui::Key::*;
     Some(match key {
-        A => 'a', B => 'b', C => 'c', D => 'd', E => 'e', F => 'f', G => 'g', H => 'h',
-        I => 'i', J => 'j', K => 'k', L => 'l', M => 'm', N => 'n', O => 'o', P => 'p',
-        Q => 'q', R => 'r', S => 's', T => 't', U => 'u', V => 'v', W => 'w', X => 'x',
-        Y => 'y', Z => 'z',
+        A => 'a',
+        B => 'b',
+        C => 'c',
+        D => 'd',
+        E => 'e',
+        F => 'f',
+        G => 'g',
+        H => 'h',
+        I => 'i',
+        J => 'j',
+        K => 'k',
+        L => 'l',
+        M => 'm',
+        N => 'n',
+        O => 'o',
+        P => 'p',
+        Q => 'q',
+        R => 'r',
+        S => 's',
+        T => 't',
+        U => 'u',
+        V => 'v',
+        W => 'w',
+        X => 'x',
+        Y => 'y',
+        Z => 'z',
         _ => return None,
     })
 }
@@ -604,7 +815,11 @@ fn indexed_rgb(i: u8) -> (u8, u8, u8) {
         0..=15 => ANSI_16[i as usize],
         16..=231 => {
             let i = i - 16;
-            (LEVELS[(i / 36) as usize], LEVELS[((i % 36) / 6) as usize], LEVELS[(i % 6) as usize])
+            (
+                LEVELS[(i / 36) as usize],
+                LEVELS[((i % 36) / 6) as usize],
+                LEVELS[(i % 6) as usize],
+            )
         }
         _ => {
             let gray = 8 + (i - 232) * 10;
@@ -614,10 +829,22 @@ fn indexed_rgb(i: u8) -> (u8, u8, u8) {
 }
 
 const ANSI_16: [(u8, u8, u8); 16] = [
-    (0x15, 0x16, 0x1e), (0xf7, 0x76, 0x8e), (0x9e, 0xce, 0x6a), (0xe0, 0xaf, 0x68),
-    (0x7a, 0xa2, 0xf7), (0xbb, 0x9a, 0xf7), (0x7d, 0xcf, 0xff), (0xa9, 0xb1, 0xd6),
-    (0x41, 0x48, 0x68), (0xf7, 0x76, 0x8e), (0x9e, 0xce, 0x6a), (0xe0, 0xaf, 0x68),
-    (0x7a, 0xa2, 0xf7), (0xbb, 0x9a, 0xf7), (0x7d, 0xcf, 0xff), (0xc0, 0xca, 0xf5),
+    (0x15, 0x16, 0x1e),
+    (0xf7, 0x76, 0x8e),
+    (0x9e, 0xce, 0x6a),
+    (0xe0, 0xaf, 0x68),
+    (0x7a, 0xa2, 0xf7),
+    (0xbb, 0x9a, 0xf7),
+    (0x7d, 0xcf, 0xff),
+    (0xa9, 0xb1, 0xd6),
+    (0x41, 0x48, 0x68),
+    (0xf7, 0x76, 0x8e),
+    (0x9e, 0xce, 0x6a),
+    (0xe0, 0xaf, 0x68),
+    (0x7a, 0xa2, 0xf7),
+    (0xbb, 0x9a, 0xf7),
+    (0x7d, 0xcf, 0xff),
+    (0xc0, 0xca, 0xf5),
 ];
 
 #[cfg(test)]
@@ -639,9 +866,11 @@ mod tests {
                 Ok(PtyMessage::Exit) => break,
                 Err(_) => {}
             }
-            found = app.state.blocks().iter().any(|b| {
-                b.state == BlockState::Done && b.output.contains("render-test")
-            });
+            found = app
+                .state
+                .blocks()
+                .iter()
+                .any(|b| b.state == BlockState::Done && b.output.contains("render-test"));
         }
         assert!(found, "block should finish");
 
@@ -667,24 +896,265 @@ mod tests {
             "block card header missing; texts: {texts:?}"
         );
         assert!(
-            texts.iter().any(|t| t.contains("render-test") && !t.starts_with('$')),
+            texts
+                .iter()
+                .any(|t| t.contains("render-test") && !t.starts_with('$')),
             "block output missing"
         );
-        assert!(texts.iter().any(|t| t.contains("exit 0")), "exit badge missing");
+        assert!(
+            texts.iter().any(|t| t.contains("exit 0")),
+            "exit badge missing"
+        );
+    }
+
+    fn render_panel(
+        ctx: &egui::Context,
+        app: &mut XiheApp,
+        events: Vec<egui::Event>,
+    ) -> std::collections::HashMap<String, egui::Pos2> {
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0))),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.draw_agent_panel(ctx),
+        );
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect().center(),
+                )),
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    }
+    fn click_panel(ctx: &egui::Context, app: &mut XiheApp, pos: egui::Pos2) {
+        for pressed in [true, false] {
+            render_panel(
+                ctx,
+                app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    },
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn settings_panel_switches_to_local_without_sending_an_old_key() {
+        use crate::config::ModelMode;
+        let ctx = egui::Context::default();
+        let mut app = XiheApp::new(ctx.clone());
+        let (_tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let (commands, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.engine = EngineHandle { commands, events };
+        app.agent_open = true;
+        app.model_config = ModelConfig {
+            mode: ModelMode::Remote,
+            api_key: "test-key".into(),
+            ..Default::default()
+        };
+        let _ = render_panel(&ctx, &mut app, vec![]);
+        for label in ["Settings", "Local"] {
+            let labels = render_panel(&ctx, &mut app, vec![]);
+            assert!(!labels.contains_key("test-key"));
+            click_panel(&ctx, &mut app, labels[label]);
+        }
+        let labels = render_panel(&ctx, &mut app, vec![]);
+        assert!(labels.contains_key("API key (optional)"));
+        assert!(labels.contains_key("Enter a model ID."));
+        click_panel(&ctx, &mut app, labels["Model name on the server"]);
+        render_panel(&ctx, &mut app, vec![egui::Event::Text("my-model".into())]);
+        let labels = render_panel(&ctx, &mut app, vec![]);
+        click_panel(&ctx, &mut app, labels["Apply"]);
+        let UiCommand::Reconfigure(config) = rx.try_recv().unwrap() else {
+            panic!("expected settings")
+        };
+        assert_eq!(config.mode, ModelMode::Local);
+        assert_eq!(config.model, "my-model");
+        assert!(config.api_key.is_empty());
+        assert!(app.editor.is_none());
+    }
+
+    #[test]
+    fn cancelling_from_the_panel_retires_approval_buttons_and_allows_another_turn() {
+        let ctx = egui::Context::default();
+        let mut app = XiheApp::new(ctx.clone());
+        let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let (commands, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.engine = EngineHandle { commands, events };
+        app.agent_open = true;
+        app.task = TaskState::Running;
+        app.agent_log.push(AgentEntry::Approval {
+            id: 7,
+            command: "ls".into(),
+            decided: ApprovalState::Pending,
+        });
+
+        let _ = render_panel(&ctx, &mut app, vec![]);
+        let labels = render_panel(&ctx, &mut app, vec![]);
+        assert!(labels.contains_key("Approve"));
+        click_panel(&ctx, &mut app, labels["Cancel"]);
+        assert!(matches!(rx.try_recv(), Ok(UiCommand::Cancel)));
+        assert!(app.task == TaskState::Cancelling);
+        tx.send(UiEvent::EpisodeDone {
+            reason: xihe::StopReason::Stopped {
+                reason: "cancelled by user".into(),
+            },
+            snapshot: Default::default(),
+        })
+        .unwrap();
+        app.drain_engine();
+        let labels = render_panel(&ctx, &mut app, vec![]);
+        assert!(labels.contains_key("Task cancelled"));
+        assert!(!labels.contains_key("Approve") && !labels.contains_key("Reject"));
+        assert!(app.task == TaskState::Idle);
+    }
+
+    #[test]
+    fn redrawing_a_prompt_does_not_publish_its_text_as_input() {
+        let mut app = XiheApp::new(egui::Context::default());
+        let writer = crate::pty::PtyWriter::new(Box::new(std::io::sink()));
+        app.state = TerminalState::new(80, ROWS, TermListener::new(writer.clone()));
+        app.state.advance(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        app.publish_blocks();
+        let id = app.state.blocks().last().unwrap().id;
+        app.state.resize(48, ROWS);
+        // zsh 的重绘和 B 标记可能在两次 UI 刷新之间分开到达。
+        app.state.advance(b"\r\r\x1b[K$ ");
+        app.publish_blocks();
+        app.state.advance(b"\x1b]133;B\x07");
+        app.publish_blocks();
+        let snapshot = app.block_tx.as_ref().unwrap().borrow();
+        let prompt = snapshot.last().unwrap();
+        assert_eq!(prompt.id, id);
+        assert_eq!(prompt.state, BlockState::Input);
+        assert!(prompt.command.is_empty(), "{prompt:?}");
+        writer.submit(id, "echo ok").unwrap();
+    }
+
+    #[test]
+    fn tool_snapshots_skip_intermediate_output_and_include_the_final_block() {
+        let mut app = XiheApp::new(egui::Context::default());
+        app.state.advance(b"\x1b]133;A\x07$ \x1b]133;B\x07ls");
+        app.publish_blocks();
+        let mut snapshots = app.block_tx.as_ref().unwrap().subscribe();
+        app.state.advance(b"\r$ \x1b]133;B\x07id");
+        app.publish_blocks();
+        assert_eq!(snapshots.borrow_and_update().last().unwrap().command, "id");
+        app.state.advance(b"\r\n\x1b]133;C;xihe=id\x07");
+        app.publish_blocks();
+        assert_eq!(
+            snapshots.borrow_and_update().last().unwrap().state,
+            BlockState::Running
+        );
+        app.state.advance(b"first\r\nsecond\r\n");
+        app.publish_blocks();
+        assert!(!snapshots.has_changed().unwrap());
+        app.state.advance(b"last\x1b]133;D;0\x07\x1b]133;A\x07");
+        app.publish_blocks();
+        let snapshot = snapshots.borrow_and_update();
+        assert_eq!(snapshot[0].output, "first\nsecond\nlast\n");
+        assert_eq!(snapshot[0].exit_code, Some(0));
+    }
+
+    #[test]
+    fn editing_input_reuses_completed_outputs_and_keeps_the_submitted_command() {
+        let mut app = XiheApp::new(egui::Context::default());
+        app.state
+            .advance(b"\x1b]133;A\x07\x1b]133;B\x07ls\x1b]133;C\x07");
+        app.state.advance(&b"large output\r\n".repeat(2048));
+        app.state
+            .advance(b"\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07");
+        app.publish_blocks();
+        let mut snapshots = app.block_tx.as_ref().unwrap().subscribe();
+        let output = snapshots.borrow()[0].output.as_ptr();
+        assert!(snapshots.borrow()[0].output.len() > 16_384);
+        let submitted = snapshots.borrow()[1].id;
+        for (input, expected) in [(b"i", "i"), (b"d", "id")] {
+            app.state.advance(input);
+            app.publish_blocks();
+            let snapshot = snapshots.borrow_and_update();
+            assert_eq!(snapshot[0].output.as_ptr(), output);
+            assert_eq!(snapshot[1].command, expected);
+        }
+        app.state
+            .advance(b"\x1b]133;C\x07result\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07x");
+        app.publish_blocks();
+        let snapshot = snapshots.borrow_and_update();
+        assert_eq!(snapshot[0].output.as_ptr(), output);
+        let completed = snapshot.iter().find(|block| block.id == submitted).unwrap();
+        assert_eq!(completed.output, "result\n");
+        assert_eq!(completed.exit_code, Some(0));
+        assert_eq!(snapshot.last().unwrap().command, "x");
+    }
+
+    #[test]
+    fn unsubmitted_input_is_visible_to_the_command_guard() {
+        let mut app = XiheApp::new(egui::Context::default());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut sent = false;
+        while Instant::now() < deadline {
+            if let Ok(PtyMessage::Bytes(bytes)) = app.rx.recv_timeout(Duration::from_millis(100)) {
+                app.state.advance(&bytes);
+                app.publish_blocks();
+                let blocks = app.block_tx.as_ref().unwrap().borrow();
+                if let Some(prompt) = blocks.last().filter(|b| b.state == BlockState::Input) {
+                    if !sent {
+                        assert!(
+                            prompt.command.is_empty(),
+                            "unexpected input: {:?}",
+                            prompt.command
+                        );
+                        app.session.write_input(b"echo unfinished").unwrap();
+                        sent = true;
+                    } else if prompt.command.contains("unfinished") {
+                        assert!(app.state.blocks().last().unwrap().command.is_empty());
+                        return;
+                    }
+                }
+            }
+        }
+        panic!("no unsubmitted command in the published snapshot");
     }
 
     #[test]
     fn ctrl_c_encodes_as_etx() {
-        let mods = egui::Modifiers { ctrl: true, ..Default::default() };
+        let mods = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
         assert_eq!(encode_key(egui::Key::C, mods, false), Some(vec![3]));
     }
 
     #[test]
     fn arrows_follow_application_cursor_mode() {
         let none = egui::Modifiers::default();
-        assert_eq!(encode_key(egui::Key::ArrowUp, none, false), Some(b"\x1b[A".to_vec()));
-        assert_eq!(encode_key(egui::Key::ArrowUp, none, true), Some(b"\x1bOA".to_vec()));
-        let shift = egui::Modifiers { shift: true, ..Default::default() };
-        assert_eq!(encode_key(egui::Key::ArrowUp, shift, false), Some(b"\x1b[1;2A".to_vec()));
+        assert_eq!(
+            encode_key(egui::Key::ArrowUp, none, false),
+            Some(b"\x1b[A".to_vec())
+        );
+        assert_eq!(
+            encode_key(egui::Key::ArrowUp, none, true),
+            Some(b"\x1bOA".to_vec())
+        );
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            encode_key(egui::Key::ArrowUp, shift, false),
+            Some(b"\x1b[1;2A".to_vec())
+        );
     }
 }

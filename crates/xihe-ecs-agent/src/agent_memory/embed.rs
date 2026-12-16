@@ -109,7 +109,7 @@ impl Embedding {
 
 /// 把文本变成向量。
 #[async_trait]
-pub trait Embedder: Send + Sync + 'static {
+pub trait Embedder: Send + Sync + std::any::Any {
     /// 此嵌入器总是产出的向量宽度。
     fn dimensions(&self) -> usize;
 
@@ -140,6 +140,7 @@ pub trait Embedder: Send + Sync + 'static {
 /// 它不是语义的："buy milk" 与 "purchase dairy" 不会匹配。
 /// 真实智能体应换入一个模型。
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub struct HashingEmbedder {
     dimensions: usize,
     /// 字符三元组相对于整词的权重。
@@ -159,6 +160,11 @@ impl HashingEmbedder {
             dimensions: dimensions.max(8),
             trigram_weight: 0.25,
         }
+    }
+
+    #[cfg(feature = "persist")]
+    pub(crate) fn has_finite_weights(&self) -> bool {
+        self.trigram_weight.is_finite()
     }
 
     /// 混入多少字符三元组信号，`0.0` 表示禁用。

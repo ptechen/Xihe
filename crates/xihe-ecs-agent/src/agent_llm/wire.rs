@@ -232,72 +232,155 @@ pub fn take_sse_line(buffer: &mut String) -> Option<String> {
     }
 }
 
-/// 解码一个流式事件。`Ok(None)` 表示“此帧无内容”。
+/// 解码独立事件。多帧工具调用请使用同一个 [`StreamDecoder`]。
 pub fn parse_stream_event(data: &str) -> Result<Option<StreamChunk>, LlmError> {
-    if data.is_empty() {
-        return Ok(None);
-    }
-    if data == "[DONE]" {
-        return Ok(Some(StreamChunk {
-            finish_reason: Some(FinishReason::Stop),
-            ..StreamChunk::default()
-        }));
-    }
-    let value: Value = serde_json::from_str(data)
-        .map_err(|error| LlmError::decode(format!("stream frame is not json: {error}")))?;
-    if let Some(error) = value.get("error") {
-        let status = error
-            .get("status")
-            .or_else(|| error.get("code"))
-            .and_then(Value::as_u64)
-            .filter(|code| (100..600).contains(code))
-            .map_or(500, |code| code as u16);
-        return Err(LlmError::api(status, error.to_string()));
-    }
-    let mut chunk = StreamChunk {
-        usage: parse_usage(&value),
-        ..StreamChunk::default()
-    };
-    let choice = value
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first());
-    let Some(choice) = choice else {
-        return Ok(chunk.usage.map(|_| chunk));
-    };
-    if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
-        chunk.finish_reason = Some(FinishReason::parse(reason));
-    }
-    let delta = choice.get("delta").or_else(|| choice.get("message"));
-    if let Some(delta) = delta {
-        chunk.text = delta
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-            for call in calls {
-                let function = call.get("function");
-                let name = function
-                    .and_then(|f| f.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if name.is_empty() {
-                    // 属于较早一帧的参数片段；需要完整参数的调用者
-                    // 应改用 `generate`。
-                    continue;
-                }
-                let arguments = function
-                    .and_then(|f| f.get("arguments"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("{}");
-                let id = call.get("id").and_then(Value::as_str).unwrap_or("");
-                let (decoded, _) = ToolCall::from_json_text(id, name, arguments);
-                chunk.tool_calls.push(decoded);
-            }
+    let mut decoder = StreamDecoder::default();
+    let mut chunk = decoder.push(data)?;
+    if let Some(chunk) = &mut chunk {
+        // 保留单帧 API：无工具名的参数片段本身不构成一次调用。
+        for part in decoder
+            .calls
+            .into_values()
+            .filter(|part| !part.name.is_empty())
+        {
+            chunk.tool_calls.push(part.decode(false)?);
         }
     }
-    Ok(Some(chunk))
+    Ok(chunk)
+}
+
+#[derive(Default)]
+struct CallParts {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+impl CallParts {
+    fn decode(self, strict: bool) -> Result<ToolCall, LlmError> {
+        if self.name.is_empty() {
+            return Err(LlmError::decode("streamed tool call is missing its name"));
+        }
+        let args = if self.arguments.is_empty() {
+            "{}"
+        } else {
+            &self.arguments
+        };
+        let (call, problem) = ToolCall::from_json_text(self.id, self.name, args);
+        if strict && problem.is_some() {
+            return Err(LlmError::decode(
+                "incomplete JSON in streamed tool arguments",
+            ));
+        }
+        Ok(call)
+    }
+}
+
+/// 逐行解码单个响应，按工具索引累积交错的参数片段。
+#[derive(Default)]
+pub struct StreamDecoder {
+    calls: std::collections::BTreeMap<u64, CallParts>,
+}
+
+impl StreamDecoder {
+    /// 是否仍有等待结束标志的工具调用。
+    pub fn has_pending_calls(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
+    /// 接收一行已移除 data 前缀的 SSE 数据。在结束标记处才交付完整工具调用。
+    pub fn push(&mut self, data: &str) -> Result<Option<StreamChunk>, LlmError> {
+        let Some(mut chunk) = self.parse(data)? else {
+            return Ok(None);
+        };
+        if let Some(reason) = chunk.finish_reason
+            && self.has_pending_calls()
+        {
+            if !matches!(reason, FinishReason::ToolCalls | FinishReason::Stop) {
+                return Err(LlmError::decode(
+                    "provider interrupted a streamed tool call",
+                ));
+            }
+            for part in std::mem::take(&mut self.calls).into_values() {
+                chunk.tool_calls.push(part.decode(true)?);
+            }
+            chunk.finish_reason = Some(FinishReason::ToolCalls);
+        }
+        Ok(Some(chunk))
+    }
+
+    fn parse(&mut self, data: &str) -> Result<Option<StreamChunk>, LlmError> {
+        if data.is_empty() {
+            return Ok(None);
+        }
+        if data == "[DONE]" {
+            return Ok(Some(StreamChunk {
+                finish_reason: Some(FinishReason::Stop),
+                ..StreamChunk::default()
+            }));
+        }
+        let value: Value = serde_json::from_str(data)
+            .map_err(|error| LlmError::decode(format!("stream frame is not json: {error}")))?;
+        if let Some(error) = value.get("error") {
+            let status = error
+                .get("status")
+                .or_else(|| error.get("code"))
+                .and_then(Value::as_u64)
+                .filter(|code| (100..600).contains(code))
+                .map_or(500, |code| code as u16);
+            return Err(LlmError::api(status, error.to_string()));
+        }
+        let mut chunk = StreamChunk {
+            model: value
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            usage: parse_usage(&value),
+            ..StreamChunk::default()
+        };
+        let choice = value
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|choices| choices.first());
+        let Some(choice) = choice else {
+            return Ok(chunk.usage.map(|_| chunk));
+        };
+        if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+            chunk.finish_reason = Some(FinishReason::parse(reason));
+        }
+        let delta = choice.get("delta").or_else(|| choice.get("message"));
+        if let Some(delta) = delta {
+            chunk.text = delta
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                for (position, call) in calls.iter().enumerate() {
+                    let index = call["index"].as_u64().unwrap_or(position as u64);
+                    let part = self.calls.entry(index).or_default();
+                    if let Some(id) = call["id"].as_str().filter(|id| !id.is_empty()) {
+                        if !part.id.is_empty() && part.id != id {
+                            return Err(LlmError::decode("conflicting streamed tool call IDs"));
+                        }
+                        part.id = id.to_owned();
+                    }
+                    let function = &call["function"];
+                    if let Some(name) = function["name"].as_str()
+                        && part.name != name
+                    {
+                        part.name.push_str(name);
+                    }
+                    match &function["arguments"] {
+                        Value::String(args) => part.arguments.push_str(args),
+                        Value::Null => {}
+                        args => part.arguments.push_str(&args.to_string()),
+                    }
+                }
+            }
+        }
+        Ok(Some(chunk))
+    }
 }
 
 /// 对一个非成功的 HTTP 应答分类。
@@ -504,7 +587,10 @@ mod tests {
         assert_eq!(response.tool_calls.len(), 1);
         assert_eq!(response.tool_calls[0].id, "call_1");
         assert_eq!(response.tool_calls[0].string_argument("q"), Some("tokio"));
-        assert_eq!(response.step(), crate::agent_llm::GenerationStep::ExecuteTools);
+        assert_eq!(
+            response.step(),
+            crate::agent_llm::GenerationStep::ExecuteTools
+        );
     }
 
     #[test]
@@ -632,6 +718,51 @@ mod tests {
             fragment.tool_calls.is_empty(),
             "a fragment with no name is not a new call"
         );
+    }
+
+    #[test]
+    fn interleaved_calls_are_only_delivered_once_with_complete_arguments() {
+        let mut decoder = StreamDecoder::default();
+        let frames = [
+            json!([{"index":1,"id":"b","function":{"name":"read_file","arguments":"{\"path\":\""}}]),
+            json!([{"index":0,"id":"a","function":{"name":"run_command","arguments":"{\"command\":"}}]),
+            json!([{"index":1,"function":{"arguments":"项目\"}"}},{"index":0,"function":{"arguments":"\"ls\"}"}}]),
+        ];
+        for calls in frames {
+            let event = json!({"choices":[{"delta":{"tool_calls":calls}}]});
+            assert!(
+                decoder
+                    .push(&event.to_string())
+                    .unwrap()
+                    .unwrap()
+                    .tool_calls
+                    .is_empty()
+            );
+        }
+        let result = decoder
+            .push(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.tool_calls.len(), 2);
+        assert_eq!(result.tool_calls[0].id, "a");
+        assert_eq!(result.tool_calls[0].string_argument("command"), Some("ls"));
+        assert_eq!(result.tool_calls[1].id, "b");
+        assert_eq!(result.tool_calls[1].string_argument("path"), Some("项目"));
+        assert!(
+            decoder
+                .push("[DONE]")
+                .unwrap()
+                .unwrap()
+                .tool_calls
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn incomplete_calls_fail_instead_of_running_with_empty_arguments() {
+        let mut decoder = StreamDecoder::default();
+        decoder.push(r#"{"choices":[{"delta":{"tool_calls":[{"function":{"name":"list_dir","arguments":"{"}}]}}]}"#).unwrap();
+        assert!(decoder.push("[DONE]").is_err());
     }
 
     #[test]

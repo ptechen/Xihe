@@ -4,10 +4,11 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use super::{CommandBuffer, SysResult, WorldView, compute};
 use crate::ecs_schedule::access::Access;
 use crate::ecs_schedule::context::SystemContext;
 use crate::ecs_schedule::error::{ScheduleError, SystemError};
-use crate::ecs_schedule::system::{Period, System, SystemFuture, run_guarded};
+use crate::ecs_schedule::system::{Period, System, run_guarded};
 use crate::ecs_schedule::work::Work;
 
 /// 一个系统加上调度器所需的元数据。
@@ -23,6 +24,25 @@ pub struct SystemSpec {
 }
 
 impl SystemSpec {
+    /// 在 Tokio 阻塞线程池中运行同步计算。并行阶段内不冲突的计算可占用不同 CPU 核。
+    /// 闭包只收到声明的列和结构命令缓冲区。已开始的同步闭包会运行到返回才释放列。
+    /// 原地修改在释放视图后可见。纯计算批次按注册顺序提交结构命令。
+    /// 默认丢弃失败批次尚未提交的命令，启用错误隔离时保留成功成员的命令。
+    pub fn compute<F>(label: impl Into<Cow<'static, str>>, access: Access, compute: F) -> Self
+    where
+        F: Fn(&mut WorldView, &CommandBuffer) -> SysResult + Send + Sync + 'static,
+    {
+        let label = label.into();
+        Self::new(
+            label.clone(),
+            compute::Compute {
+                label,
+                access,
+                task: std::sync::Arc::new(compute),
+            },
+        )
+    }
+
     /// 接受任意具体系统，读取它自己的名称与访问权限。
     pub fn new<S: System + 'static>(label: impl Into<Cow<'static, str>>, system: S) -> Self {
         let access = system.access();
@@ -176,13 +196,21 @@ impl Stage {
 /// 各阶段按顺序运行；在 [`Stage::Parallel`] 内部，成员用 `join_all`
 /// 一起轮询，因此等待 LLM 响应的智能体不会拖住其他智能体。
 /// 调度器在每个阶段后应用命令队列，这是延迟写入变得可见的唯一时刻。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Schedule {
     stages: Vec<Stage>,
+    // 编排时确定每个并行阶段的访问并集，仅在部分系统到期时临时缩小。
+    batch_access: HashMap<usize, Access>,
     last_run: HashMap<Cow<'static, str>, tokio::time::Instant>,
     flush_commands: bool,
     isolate: bool,
     failed: HashSet<String>,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Schedule {
@@ -190,6 +218,7 @@ impl Schedule {
     pub fn new() -> Self {
         Self {
             stages: Vec::new(),
+            batch_access: HashMap::new(),
             last_run: HashMap::new(),
             flush_commands: true,
             isolate: false,
@@ -220,12 +249,10 @@ impl Schedule {
 
     /// 向当前顺序阶段追加一个系统。
     pub fn add(&mut self, spec: SystemSpec) -> &mut Self {
-        let label = spec.label.clone();
         match self.stages.last_mut() {
             Some(Stage::Sequential(specs)) => specs.push(spec),
             _ => self.stages.push(Stage::Sequential(vec![spec])),
         }
-        let _ = label;
         self
     }
 
@@ -236,6 +263,44 @@ impl Schedule {
             self.stages.push(stage);
         }
         self
+    }
+
+    /// 按注册顺序将相邻、互不冲突的同步计算编为一个并发阶段。
+    /// 遇到读写冲突或异步系统就划分阶段，阶段结束后按配置提交结构命令。
+    /// 需要额外顺序约束时，分开调用本方法即可建立阶段边界。
+    pub fn plan(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        specs: impl IntoIterator<Item = SystemSpec>,
+    ) -> &mut Self {
+        let name = name.into();
+        let mut group = Vec::new();
+        let mut union = Access::empty();
+        for spec in specs {
+            let dynamic = spec.system.compute_task().is_none();
+            if !group.is_empty() && (dynamic || union.conflicts(&spec.access)) {
+                self.push_batch(
+                    name.clone(),
+                    std::mem::take(&mut group),
+                    std::mem::take(&mut union),
+                );
+            }
+            if dynamic {
+                self.stages.push(Stage::Sequential(vec![spec]));
+            } else {
+                union = union.merged(&spec.access);
+                group.push(spec);
+            }
+        }
+        if !group.is_empty() {
+            self.push_batch(name, group, union);
+        }
+        self
+    }
+
+    fn push_batch(&mut self, name: Cow<'static, str>, systems: Vec<SystemSpec>, union: Access) {
+        self.batch_access.insert(self.stages.len(), union);
+        self.stages.push(Stage::parallel(name, systems));
     }
 
     /// 追加一个并发阶段，拒绝冲突的访问权限声明。
@@ -262,7 +327,10 @@ impl Schedule {
                 }
             }
         }
-        self.stages.push(Stage::parallel(name, systems));
+        let union = systems
+            .iter()
+            .fold(Access::empty(), |union, spec| union.merged(&spec.access));
+        self.push_batch(name, systems, union);
         Ok(self)
     }
 
@@ -273,8 +341,7 @@ impl Schedule {
         spec: SystemSpec,
     ) -> Result<&mut Self, ScheduleError> {
         let (stage, offset) = self.locate(label)?;
-        self.stages[stage].systems_mut().insert(offset, spec);
-        Ok(self)
+        self.insert_at(stage, offset, spec)
     }
 
     /// 在 `label` 正后方插入一个系统。
@@ -284,7 +351,33 @@ impl Schedule {
         spec: SystemSpec,
     ) -> Result<&mut Self, ScheduleError> {
         let (stage, offset) = self.locate(label)?;
-        self.stages[stage].systems_mut().insert(offset + 1, spec);
+        self.insert_at(stage, offset + 1, spec)
+    }
+
+    fn insert_at(
+        &mut self,
+        stage: usize,
+        offset: usize,
+        spec: SystemSpec,
+    ) -> Result<&mut Self, ScheduleError> {
+        if let Stage::Parallel { name, systems } = &self.stages[stage] {
+            if let Some(other) = systems
+                .iter()
+                .find(|other| other.access.conflicts(&spec.access))
+            {
+                return Err(ScheduleError::Conflict {
+                    stage: name.to_string(),
+                    left: other.label.to_string(),
+                    right: spec.label.to_string(),
+                });
+            }
+            let union = self
+                .batch_access
+                .get_mut(&stage)
+                .expect("compiled parallel stage");
+            *union = std::mem::take(union).merged(&spec.access);
+        }
+        self.stages[stage].systems_mut().insert(offset, spec);
         Ok(self)
     }
 
@@ -330,6 +423,13 @@ impl Schedule {
 
     /// 追加 `other` 的每个阶段。
     pub fn merge(&mut self, other: Schedule) -> &mut Self {
+        let offset = self.stages.len();
+        self.batch_access.extend(
+            other
+                .batch_access
+                .into_iter()
+                .map(|(idx, union)| (offset + idx, union)),
+        );
         self.stages.extend(other.stages);
         self
     }
@@ -337,6 +437,7 @@ impl Schedule {
     /// 移除每个阶段与节奏时间戳。
     pub fn clear(&mut self) -> &mut Self {
         self.stages.clear();
+        self.batch_access.clear();
         self.last_run.clear();
         self
     }
@@ -377,10 +478,21 @@ impl Schedule {
 
     /// 运行每个到期的系统，然后刷新排队的命令。
     pub async fn execute(&mut self, ctx: &SystemContext) -> Result<(), SystemError> {
+        #[cfg(feature = "persist")]
+        let ctx = &{
+            let mut scoped = ctx.clone();
+            scoped.effect_barriers = self
+                .stages
+                .iter()
+                .flat_map(Stage::systems)
+                .filter_map(|spec| spec.system.effect_barrier())
+                .collect();
+            scoped
+        };
         let frame = ctx.frame_number();
         tracing::debug!(frame, stages = self.stages.len(), "executing schedule");
         let mut newly_failed: Vec<String> = Vec::new();
-        for stage in &mut self.stages {
+        for (index, stage) in self.stages.iter_mut().enumerate() {
             match stage {
                 Stage::Sequential(specs) => {
                     let flags = cadence(&mut self.last_run, specs, frame);
@@ -389,7 +501,8 @@ impl Schedule {
                             continue;
                         }
                         if let Err(error) =
-                            run_guarded(&spec.label, spec.system.run(ctx.clone())).await
+                            run_guarded(&spec.label, spec.system.run(ctx.for_system(&spec.access)))
+                                .await
                         {
                             if self.isolate {
                                 tracing::warn!(system = %spec.label, %error, "system failed; isolated");
@@ -400,39 +513,38 @@ impl Schedule {
                             }
                         }
                         if ctx.is_stopping() {
-                            self.failed.extend(newly_failed);
-                            return Ok(());
+                            break;
                         }
                     }
                 }
                 Stage::Parallel { systems, .. } => {
-                    // 到期检查先运行，使下面每个系统借用都是每元素一个
-                    // 不相交的 `&mut`，这正是让各 future 能在一个
-                    // `join_all` 中共存的原因。
+                    let count = systems.len();
                     let flags = cadence(&mut self.last_run, systems, frame);
-                    let mut pending: Vec<SystemFuture<'_>> = Vec::new();
-                    let mut labels: Vec<Cow<'static, str>> = Vec::new();
-                    let mut owners: Vec<String> = Vec::new();
-                    for (spec, is_due) in systems.iter_mut().zip(flags) {
-                        if is_due && !self.failed.contains(spec.label.as_ref()) {
-                            labels.push(spec.label.clone());
-                            owners.push(spec.system.name().to_string());
-                            pending.push(Box::pin(run_guarded(
-                                &spec.label,
-                                spec.system.run(ctx.clone()),
-                            )));
-                        }
-                    }
-                    for ((label, owner), result) in labels
-                        .into_iter()
-                        .zip(owners)
-                        .zip(futures::future::join_all(pending).await)
-                    {
+                    let mut due: Vec<_> = systems
+                        .iter_mut()
+                        .zip(flags)
+                        .filter_map(|(spec, flag)| {
+                            (flag && !self.failed.contains(spec.label.as_ref())).then_some(spec)
+                        })
+                        .collect();
+                    let subset;
+                    let access = if due.len() == count {
+                        &self.batch_access[&index]
+                    } else {
+                        subset = due
+                            .iter()
+                            .fold(Access::empty(), |union, spec| union.merged(&spec.access));
+                        &subset
+                    };
+                    let results = compute::run_parallel(&mut due, ctx, access, self.isolate).await;
+                    for (spec, result) in due.into_iter().zip(results) {
+                        let label = &spec.label;
+                        let owner = spec.system.name();
                         if let Err(error) = result {
                             if self.isolate {
                                 tracing::warn!(system = %label, %error, "system failed; isolated");
                                 newly_failed.push(label.to_string());
-                                release_work(ctx, &owner).await;
+                                release_work(ctx, owner).await;
                             } else {
                                 return Err(error);
                             }
@@ -458,7 +570,8 @@ impl Schedule {
 /// 保持唤醒直到帧预算耗尽。所有者是系统的 `name()`，即生产者声明的
 /// 那个名字，它可能与注册标签不同。
 async fn release_work(ctx: &SystemContext, owner: &str) {
-    ctx.with_world_mut(|world| Work::ensure(world).release_owner(owner))
+    ctx.world
+        .with_resource_or_default::<Work, _>(|work| work.release_owner(owner))
         .await;
 }
 

@@ -384,6 +384,7 @@ impl Provider for MockProvider {
             .map(|piece| Ok(StreamChunk::text(piece)))
             .collect();
         chunks.push(Ok(StreamChunk {
+            model: Some(response.model),
             text: String::new(),
             tool_calls: response.tool_calls,
             finish_reason: response.finish_reason,

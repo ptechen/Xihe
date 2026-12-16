@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use crate::ecs_core::World;
+use crate::ecs_core::{Bundle, Component, Entity, World};
 
 /// 一个装箱闭包，在调度器为它拿到写锁后变更世界。
 ///
@@ -55,6 +55,9 @@ pub struct CommandQueue {
     inner: Arc<Mutex<Vec<Command>>>,
 }
 
+/// 结构性变更缓冲区。与已有 CommandQueue 使用同一份实现。
+pub type CommandBuffer = CommandQueue;
+
 impl CommandQueue {
     /// 一个空队列。
     pub fn new() -> Self {
@@ -70,12 +73,49 @@ impl CommandQueue {
             .push(command);
     }
 
+    pub(crate) fn append(&self, commands: Vec<Command>) {
+        if !commands.is_empty() {
+            self.inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend(commands);
+        }
+    }
+
     /// 直接将一个闭包入队。
     pub fn enqueue<F>(&self, action: F)
     where
         F: FnOnce(&mut World) + Send + 'static,
     {
         self.push(Command::new(action));
+    }
+
+    /// 在阶段边界分配实体并插入组件。
+    pub fn spawn<B: Bundle + 'static>(&self, bundle: B) {
+        self.enqueue(move |world| {
+            world.spawn_with(bundle);
+        });
+    }
+
+    /// 在阶段边界回收实体，忽略已过期的句柄。
+    pub fn despawn(&self, entity: Entity) {
+        self.enqueue(move |world| {
+            world.despawn(entity);
+        });
+    }
+
+    /// 在阶段边界为仍然存活的实体新增或替换组件。
+    pub fn insert<T: Component>(&self, entity: Entity, value: T) {
+        self.enqueue(move |world| {
+            world.insert(entity, value);
+        });
+    }
+
+    /// 在阶段边界移除组件。
+    pub fn remove<T: Component>(&self, entity: Entity) {
+        self.enqueue(move |world| {
+            world.remove::<T>(entity);
+        });
     }
 
     /// 移除每个排队的命令。

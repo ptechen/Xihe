@@ -13,7 +13,7 @@ use crate::agent_llm::ChatMessage;
 use crate::agent::AgentError;
 
 /// 应如何读取智能体的最终回答。
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub enum ResponseFormat {
     /// 散文即回答；无需解析。
     #[default]

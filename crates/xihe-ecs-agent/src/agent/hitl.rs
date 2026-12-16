@@ -13,8 +13,8 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::ecs_core::Entity;
 use crate::agent_llm::ToolCall;
+use crate::ecs_core::Entity;
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -22,7 +22,7 @@ use serde_json::Value;
 ///
 /// 它携带整个调用，而非仅其名字，使审查者能看到模型选择的
 /// 参数；它还记得排在其后的调用——批准第一个不会静默批准其余。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct ApprovalRequest {
     /// 想要运行该工具的智能体。
     pub agent: Entity,

@@ -12,7 +12,15 @@ __xihe_precmd() {
   printf '\033]133;A\007'
 }
 __xihe_preexec() {
-  printf '\033]133;C\007'
+  # ZLE 折行或重绘会覆盖回显。只传递原始单行输入，避免控制字符进入 OSC。
+  emulate -L zsh
+  unsetopt MULTIBYTE
+  # 按字节测量长度时只匹配 ASCII 控制字节，避免把 UTF-8 续字节误当成控制字符。
+  if [[ -n $1 && ${#1} -le 131072 && $1 != *[$'\x00'-$'\x1f'$'\x7f']* ]]; then
+    builtin printf '\033]133;C;xihe=%s\007' "$1"
+  else
+    builtin printf '\033]133;C\007'
+  fi
 }
 autoload -Uz add-zsh-hook
 add-zsh-hook preexec __xihe_preexec

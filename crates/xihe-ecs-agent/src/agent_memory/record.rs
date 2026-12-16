@@ -452,8 +452,16 @@ impl RetentionPolicy {
 
     /// 决定丢弃哪些记录；纯函数，因此排序可测试。
     pub fn plan_evictions(&self, records: &[MemoryRecord], at: Timestamp) -> Vec<MemoryId> {
+        self.plan_evictions_from(records.iter(), at)
+    }
+
+    pub(crate) fn plan_evictions_from<'a>(
+        &self,
+        records: impl ExactSizeIterator<Item = &'a MemoryRecord> + Clone,
+        at: Timestamp,
+    ) -> Vec<MemoryId> {
         let mut stale: Vec<MemoryId> = records
-            .iter()
+            .clone()
             .filter(|record| {
                 record.is_expired(at)
                     || (self.max_age_ms > 0 && record.age_ms(at) > self.max_age_ms)
@@ -463,7 +471,6 @@ impl RetentionPolicy {
             .collect();
         if records.len() - stale.len() > self.max_records {
             let mut survivors: Vec<(f64, MemoryId)> = records
-                .iter()
                 .filter(|record| !stale.contains(&record.id))
                 .map(|record| (self.value(record, at), record.id))
                 .collect();

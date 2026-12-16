@@ -61,6 +61,8 @@
 
 pub mod ecs_core;
 pub mod ecs_schedule;
+#[cfg(feature = "persist")]
+mod effects;
 
 pub mod agent;
 pub mod agent_llm;
@@ -69,20 +71,26 @@ pub mod agent_observer;
 pub mod agent_orchestrator;
 pub mod agent_runtime;
 
-pub use crate::ecs_core::{Entity, World};
-pub use crate::ecs_schedule::{Schedule, System, SystemContext, SystemSpec, Work, WorldHandle};
+pub use crate::ecs_core::{Entity, Shard, World};
+pub use crate::ecs_schedule::{
+    Access, CommandBuffer, Schedule, System, SystemContext, SystemSpec, Work, WorldHandle,
+    WorldView,
+};
 
+#[cfg(feature = "persist")]
+pub use crate::agent::react::snapshot::SqliteCheckpoint;
 pub use crate::agent::{
-    AgentError, AgentStatus, EchoTool, FnTool, Guardrails, Journal, LlmService, LookupTool,
-    MemoryService, React, ReactAgent, ReplayProvider, ResponseFormat, Tool, ToolContext,
-    ToolOutcome, ToolRegistry,
+    AgentError, AgentStatus, EchoTool, ExecutionPool, FnTool, Guardrails, Journal, LlmService,
+    LookupTool, MemoryService, React, ReactAgent, ReplayProvider, ResponseFormat, Tool,
+    ToolContext, ToolOutcome, ToolRegistry,
 };
 pub use crate::agent_llm::{ChatClient, MockProvider, Reply, StreamChunk};
 pub use crate::agent_memory::{ConversationWindow, InMemoryStore, MemoryKind};
 pub use crate::agent_observer::{EventKind, Observer, Snapshot};
 pub use crate::agent_orchestrator::{
-    Blackboard, FanOut, FanOutResult, FanOutTask, Handoff, HandoffWhenFinished, Roster, RouteTask,
-    Router, Supervisor, SupervisorAssign,
+    Blackboard, FanOut, FanOutResult, FanOutTask, GraphDriver, GraphTask, Handoff,
+    HandoffWhenFinished, Roster, RouteTask, Router, SemanticRouter, Supervisor, SupervisorAssign,
+    TaskGraph, TaskState,
 };
 pub use crate::agent_runtime::{
     App, Driver, LlmPlugin, ObserverPlugin, Plugin, ReactPlugin, StopReason, ToolsPlugin,
@@ -91,8 +99,8 @@ pub use crate::agent_runtime::{
 /// demo 或二进制通常希望引入作用域的名字。
 pub mod prelude {
     pub use crate::{
-        App, Driver, EchoTool, Entity, LlmPlugin, LlmService, Observer, ObserverPlugin, React,
-        ReactAgent, ReactPlugin, StopReason, StreamChunk, System, SystemContext, SystemSpec,
-        ToolContext, ToolRegistry, ToolsPlugin, Work, World,
+        Access, App, CommandBuffer, Driver, EchoTool, Entity, LlmPlugin, LlmService, Observer,
+        ObserverPlugin, React, ReactAgent, ReactPlugin, Shard, StopReason, StreamChunk, System,
+        SystemContext, SystemSpec, ToolContext, ToolRegistry, ToolsPlugin, Work, World, WorldView,
     };
 }

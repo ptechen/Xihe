@@ -26,7 +26,7 @@ use crate::agent::AgentError;
 ///
 /// 计数器只增不减。[`crate::agent::ReactAgent`] 在新任务开始时把它们清零，
 /// 因此预算总是“针对本任务”，而非“针对本进程”。
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Spend {
     /// 已做的模型调用。
     pub turns: usize,
@@ -68,7 +68,7 @@ impl Spend {
 ///
 /// 默认每个字段为 `0`/`None` 表示“无限额”，唯独 [`Guardrails::max_turns`]
 /// 默认为 [`Guardrails::DEFAULT_TURNS`]：失控的循环正是默认值得防范的失败模式。
-#[derive(Clone, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Eq, PartialEq)]
 pub struct Guardrails {
     /// 每任务允许的模型调用。`0` 表示无限。
     pub max_turns: usize,
@@ -78,6 +78,9 @@ pub struct Guardrails {
     pub max_tokens: u64,
     /// 每任务允许的墙钟秒数。`0` 表示无限。
     pub max_seconds: u64,
+    /// 墙钟上限不足一秒的部分，由 with_time_limit 设置。
+    #[serde(default)]
+    pub subsec_nanos: u32,
     /// 单个工具结果保留在转录中的字符数。`0` 表示
     /// 无限。约束提示词，防止一个工具倾倒巨量载荷。
     pub max_tool_output_chars: usize,
@@ -104,6 +107,7 @@ impl Guardrails {
             max_tool_calls: Self::DEFAULT_TOOL_CALLS,
             max_tokens: 0,
             max_seconds: 0,
+            subsec_nanos: 0,
             max_tool_output_chars: Self::DEFAULT_TOOL_OUTPUT_CHARS,
             allowed_tools: None,
         }
@@ -116,6 +120,7 @@ impl Guardrails {
             max_tool_calls: 0,
             max_tokens: 0,
             max_seconds: 0,
+            subsec_nanos: 0,
             max_tool_output_chars: 0,
             allowed_tools: None,
         }
@@ -142,6 +147,7 @@ impl Guardrails {
     /// 允许 `limit` 的墙钟时间，零表示无限。
     pub fn with_time_limit(mut self, limit: Duration) -> Self {
         self.max_seconds = limit.as_secs();
+        self.subsec_nanos = limit.subsec_nanos();
         self
     }
 
@@ -172,7 +178,7 @@ impl Guardrails {
 
     /// 丢弃允许列表所隐藏的描述符。
     ///
-    /// 模型无法调用它看不到的东西，这比要求它守规矩是更强的保证。
+    /// 执行前还须检查返回的工具名。
     pub fn filter_tools(&self, tools: Vec<ToolDescriptor>) -> Vec<ToolDescriptor> {
         let Some(allowed) = &self.allowed_tools else {
             return tools;
@@ -203,19 +209,25 @@ impl Guardrails {
         check("max_tokens", spend.total_tokens(), self.max_tokens)
     }
 
-    /// 这一轮仍适配墙钟上限。
+    /// 任务墙钟上限，零表示无限。
+    pub fn time_limit(&self) -> Option<Duration> {
+        let limit = Duration::from_secs(self.max_seconds)
+            .saturating_add(Duration::from_nanos(self.subsec_nanos.into()));
+        (!limit.is_zero()).then_some(limit)
+    }
+
+    /// 当前任务的墙钟预算。
     pub fn check_time(&self, elapsed: Duration) -> Result<(), AgentError> {
-        if self.max_seconds == 0 {
-            return Ok(());
+        if let Some(limit) = self.time_limit()
+            && elapsed >= limit
+        {
+            return Err(AgentError::budget(
+                "time_ms",
+                elapsed.as_millis() as u64,
+                limit.as_millis() as u64,
+            ));
         }
-        if elapsed.as_secs() < self.max_seconds {
-            return Ok(());
-        }
-        Err(AgentError::budget(
-            "max_seconds",
-            elapsed.as_secs(),
-            self.max_seconds,
-        ))
+        Ok(())
     }
 
     /// `name` 在允许列表上。

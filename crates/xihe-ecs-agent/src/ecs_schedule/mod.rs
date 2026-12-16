@@ -6,51 +6,52 @@
 //!
 //! ## 并发如何工作
 //!
-//! 一个 [`World`](crate::ecs_core::World) 置于一把 `tokio::sync::RwLock` 之后。每个
-//! 系统自行请求守卫，调度器用声明的 [`Access`] 来决定谁可以在同一个
-//! [`Stage::Parallel`] 组中运行：
+//! [`Schedule::plan`] 按声明顺序将相邻、无冲突的同步计算分批，遇到异步系统
+//! 或数据冲突就建立阶段边界。[`Schedule::parallel`] 仍可手动指定并发组。
 //!
-//! * 只读系统被一起轮询，因此等待 LLM 响应的智能体不会阻塞它的邻居；
-//! * 写入组件或资源的系统单独运行；
-//! * `&mut World` 绝不跨越 `.await`，因此除非系统刻意选择
-//!   `world.read().await`，否则不会跨挂起持有任何锁守卫。
-//!
-//! 两条规则保证无死锁：系统不得升级它已持有的读守卫
-//! （那会等待它自己），任何需要在读取时写入的操作都应改为
-//! [`SystemContext::enqueue`] 一个 [`Command`]。
+//! * [`Shard::of`] 根据实体槽位选取分片，同一组件类型的不同分片可同时写入。
+//!   整列声明覆盖所有分片。资源与同类型组件可分别声明。
+//! * 同步计算批次开始时一次移交所需数据。写者独占，读者共享。
+//!   [`SystemSpec::compute`] 的闭包在线程池中执行，期间无需申请组件或资源锁。
+//! * 异步系统用 [`SystemContext::with_view`] 在同步闭包内访问声明的数据。
+//!   等待外部 I/O 或再次借用前须释放 [`SystemContext::view`] 返回的视图。
+//! * 数据交接时短暂同步目录，所有视图共享结构读守卫。通过 [`CommandBuffer`]
+//!   将结构变更推迟到阶段结束。首次注册资源和 [`SystemContext::with_world_mut`]
+//!   仍然需要独占结构访问。
 //!
 //! ```
-//! use xihe::ecs_schedule::{system, SystemContext, Schedule, SystemSpec};
-//! use xihe::access;
+//! use xihe::{Access, Schedule, Shard, SystemContext, SystemSpec, World, WorldHandle};
 //!
-//! #[derive(Default)]
-//! struct InboxCount(usize);
-//! #[derive(Default)]
-//! struct Clock(u64);
+//! #[derive(Debug)]
+//! struct Position(i32);
+//! struct Velocity(i32);
 //!
+//! # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+//! let mut world = World::new();
+//! let entity = world.spawn_with((Position(1), Velocity(2)));
+//! world.insert_resource(0_u64);
+//! let ctx = SystemContext::new(WorldHandle::new(world));
 //! let mut schedule = Schedule::new();
-//! schedule.add(SystemSpec::new(
-//!     "tick",
-//!     system("tick", |ctx: SystemContext| async move {
-//!         ctx.with_world_mut(|world| world.init_resource::<Clock>().0 += 1).await;
+//! let updates = Shard::all().map(|shard| {
+//!     SystemSpec::compute(format!("move-{}", shard.index()), Access::write_shard::<Position>(shard)
+//!         .and_read_shard::<Velocity>(shard), |view, _| {
+//!         view.edit_with::<Position, _>(|e, p, other| {
+//!             if let Some(v) = other.get::<Velocity>(e) { p.0 += v.0; }
+//!         });
 //!         Ok(())
 //!     })
-//!     .with_access(access!(writes = [Clock])),
-//! ));
-//! schedule
-//!     .add(SystemSpec::new(
-//!         "observe",
-//!         system("observe", |ctx: SystemContext| async move {
-//!             let ticks = ctx.with_world(|world| world.resource::<Clock>().map(|c| c.0)).await;
-//!             assert!(ticks >= Some(1));
-//!             Ok(())
-//!         })
-//!         .with_access(access!(reads = [Clock])),
-//!     ));
-//!
-//! # futures::executor::block_on(async {
-//! let ctx = SystemContext::new(xihe::ecs_schedule::WorldHandle::empty());
+//! });
+//! let count = SystemSpec::compute("count", Access::read_component::<Position>()
+//!     .and_write_resource::<u64>(), |view, _| {
+//!         *view.resource_mut::<u64>().unwrap() = view.count::<Position>() as u64;
+//!         Ok(())
+//!     });
+//! schedule.plan("update", updates.chain([count]));
+//! assert_eq!(schedule.stages().len(), 2);
 //! schedule.execute(&ctx).await.unwrap();
+//! let world = ctx.world.read().await;
+//! assert_eq!(world.get::<Position>(entity).unwrap().0, 3);
+//! assert_eq!(world.resource::<u64>(), Some(&1));
 //! # });
 //! ```
 
@@ -60,19 +61,26 @@
 pub mod access;
 pub mod bus;
 pub mod command;
+mod compute;
 pub mod context;
+mod directory;
 pub mod error;
 pub mod schedule;
 pub mod system;
 pub mod work;
+mod world;
+pub use world::{WorldReadGuard, WorldView, WorldWriteGuard};
 
+pub use crate::ecs_core::Shard;
 pub use access::Access;
 pub use bus::{BusHandle, BusStats, DEFAULT_CAPACITY, Inbox, MessageBus};
-pub use command::{Command, CommandQueue};
+pub use command::{Command, CommandBuffer, CommandQueue};
 pub use context::{StopToken, SystemContext, WorldHandle};
 pub use error::{ScheduleError, SystemError};
 pub use schedule::{Schedule, Stage, SystemSpec, one_shot};
-pub use system::{FnSystem, Period, SysResult, System, SystemFuture, boxed, run_guarded, system};
+pub use system::{
+    ComputeTask, FnSystem, Period, SysResult, System, SystemFuture, boxed, run_guarded, system,
+};
 pub use work::Work;
 
 /// 为一个系统声明世界访问权限。
@@ -130,7 +138,7 @@ macro_rules! access {
 ///     writes = [Steps],
 ///     every = 2,
 ///     {
-///         ctx.with_world_mut(|world| world.init_resource::<Steps>().0 += 1).await;
+///         ctx.world.with_resource_or_default::<Steps, _>(|steps| steps.0 += 1).await;
 ///         Ok(())
 ///     }
 /// );
@@ -163,9 +171,9 @@ macro_rules! system {
 /// 用户通常一次性导入的全部内容。
 pub mod prelude {
     pub use super::{
-        Access, BusHandle, Command, CommandQueue, Inbox, MessageBus, Period, Schedule, Stage,
-        StopToken, SysResult, System, SystemContext, SystemError, SystemSpec, Work, WorldHandle,
-        access, boxed, one_shot, system,
+        Access, BusHandle, Command, CommandBuffer, CommandQueue, Inbox, MessageBus, Period,
+        Schedule, Shard, Stage, StopToken, SysResult, System, SystemContext, SystemError,
+        SystemSpec, Work, WorldHandle, WorldView, access, boxed, one_shot, system,
     };
 }
 

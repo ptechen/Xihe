@@ -145,6 +145,11 @@ impl ChatClient {
         Self::new(arc, model)
     }
 
+    pub(crate) fn with_default_model(mut self, model: String) -> Self {
+        self.model = model;
+        self
+    }
+
     /// 替换重试策略。
     pub fn with_policy(mut self, policy: RetryPolicy) -> Self {
         self.policy = policy;

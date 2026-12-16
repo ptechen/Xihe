@@ -15,6 +15,13 @@ use crate::ecs_schedule::error::SystemError;
 /// 一次系统运行的结果。
 pub type SysResult<T = ()> = Result<T, SystemError>;
 
+/// 同步计算只接收预分配的视图和自己的命令缓冲区。
+pub type ComputeTask =
+    std::sync::Arc<dyn Fn(&mut super::WorldView, &super::CommandBuffer) -> SysResult + Send + Sync>;
+
+#[cfg(feature = "persist")]
+pub use crate::effects::{EffectBarrier, EffectSink};
+
 /// 装箱系统返回的装箱 `Send` future。
 pub type SystemFuture<'a> = Pin<Box<dyn Future<Output = SysResult> + Send + 'a>>;
 
@@ -53,13 +60,10 @@ impl Period {
 /// struct Ticks(u64);
 ///
 /// let counter = system("tick", |ctx: SystemContext| async move {
-///     ctx.with_world_mut(|world| {
-///         world.init_resource::<Ticks>().0 += 1;
-///     })
-///     .await;
+///     ctx.world.with_resource_or_default::<Ticks, _>(|ticks| ticks.0 += 1).await;
 ///     Ok(())
 /// })
-/// .reads::<u32>();
+/// .with_access(Access::write_resource::<Ticks>());
 /// assert!(!counter.access().conflicts(&Access::empty()));
 /// ```
 #[async_trait]
@@ -77,6 +81,17 @@ pub trait System: Send + Sync {
 
     /// 供调度器使用的可选节奏覆盖。
     fn period(&self) -> Option<Period> {
+        None
+    }
+
+    /// 提供可由调度器提前分配数据的同步计算。普通异步系统保留原来的运行方式。
+    fn compute_task(&self) -> Option<ComputeTask> {
+        None
+    }
+
+    /// 供同一调度器的系统在执行外部副作用之前调用，独立于帧末系统的节奏。
+    #[cfg(feature = "persist")]
+    fn effect_barrier(&self) -> Option<EffectBarrier> {
         None
     }
 
@@ -180,7 +195,7 @@ impl FnSystem {
 
     /// 借用装箱的动作，供不能移动系统的驱动器使用。
     pub fn call(&mut self, ctx: SystemContext) -> SystemFuture<'_> {
-        (self.action)(ctx)
+        (self.action)(ctx.with_default_access(&self.access))
     }
 }
 
@@ -199,7 +214,7 @@ impl System for FnSystem {
     }
 
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
-        (self.action)(ctx).await
+        self.call(ctx).await
     }
 }
 

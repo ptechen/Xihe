@@ -9,8 +9,8 @@ use std::fmt::{self, Display, Formatter};
 use std::time::Duration;
 
 use crate::agent::{LlmService, React, ToolRegistry};
-use crate::ecs_core::World;
 use crate::agent_observer::Observer;
+use crate::ecs_core::World;
 use crate::ecs_schedule::{
     Schedule, StopToken, System, SystemContext, SystemError, SystemSpec, Work, WorldHandle,
 };
@@ -56,6 +56,7 @@ pub trait Plugin: Send + Sync {
 /// 组装好的应用。
 pub struct App {
     world: World,
+    pending: Option<WorldHandle>,
     schedule: Schedule,
     stop: StopToken,
     installed: Vec<String>,
@@ -66,19 +67,35 @@ impl App {
     pub fn new() -> Self {
         Self {
             world: World::new(),
+            pending: None,
             schedule: Schedule::new(),
             stop: StopToken::new(),
             installed: Vec::new(),
         }
     }
 
+    /// 外部任务在驱动器被丢弃时仍持锁，则先等待它释放。下一次 run 也会自动恢复。
+    pub async fn recover_world(&mut self) {
+        if let Some(handle) = &self.pending {
+            self.world = take_world(handle).await;
+            self.pending = None;
+        }
+    }
+
+    /// 是否需要先调用 recover_world 才能同步访问世界。
+    pub fn needs_recovery(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// 世界，用于在驱动器启动前播下实体。
     pub fn world(&self) -> &World {
+        assert!(!self.needs_recovery(), "call recover_world().await first");
         &self.world
     }
 
     /// 世界，可变。
     pub fn world_mut(&mut self) -> &mut World {
+        assert!(!self.needs_recovery(), "call recover_world().await first");
         &mut self.world
     }
 
@@ -92,6 +109,12 @@ impl App {
         &self.stop
     }
 
+    /// 为后续运行换用新的停止令牌，旧句柄不会影响新任务。
+    /// 保留世界、系统和插件的状态。
+    pub fn reset_stop_token(&mut self) {
+        self.stop = StopToken::new();
+    }
+
     /// 已安装的插件，按顺序。
     pub fn installed(&self) -> &[String] {
         &self.installed
@@ -99,6 +122,7 @@ impl App {
 
     /// 安装 `plugin`，记录其名字。
     pub async fn add<P: Plugin>(&mut self, plugin: P) -> Result<(), SystemError> {
+        self.recover_world().await;
         let name = plugin.name().to_string();
         plugin.install(self).await?;
         self.installed.push(name);
@@ -107,7 +131,7 @@ impl App {
 
     /// 插入一个资源。
     pub fn insert_resource<R: crate::ecs_core::Resource>(&mut self, value: R) -> &mut Self {
-        self.world.insert_resource(value);
+        self.world_mut().insert_resource(value);
         self
     }
 
@@ -119,7 +143,7 @@ impl App {
 
     /// 是否有系统报告了未完成的工作量。
     pub fn busy(&self) -> bool {
-        self.world
+        self.world()
             .resource::<Work>()
             .map(|work| work.is_busy())
             .unwrap_or(false)
@@ -132,6 +156,7 @@ impl App {
 
     /// 取出世界，留下一个空的。
     pub fn into_world(self) -> World {
+        assert!(!self.needs_recovery(), "call recover_world().await first");
         self.world
     }
 }
@@ -175,10 +200,16 @@ impl Driver {
 
     /// 驱动 `app` 直到一个 [`StopReason`]。
     pub async fn drive(&self, app: &mut App) -> Result<StopReason, SystemError> {
+        app.recover_world().await;
         app.schedule
             .validate()
             .map_err(|error| SystemError::new("schedule", error.to_string()))?;
         let handle = WorldHandle::new(std::mem::replace(&mut app.world, World::new()));
+        let lease = WorldLease {
+            dest: &mut app.world,
+            pending: &mut app.pending,
+            handle: Some(handle.clone()),
+        };
         let ctx = SystemContext::new(handle.clone()).with_stop_token(app.stop.clone());
         let mut frames = 0u64;
         let mut reported: HashSet<String> = HashSet::new();
@@ -195,10 +226,11 @@ impl Driver {
             ctx.advance_frame();
             if self.observe {
                 let frame = ctx.frame_number();
-                ctx.with_world_mut(|world| {
-                    Observer::ensure(world).frame(frame);
-                })
-                .await;
+                ctx.world
+                    .with_resource_or_default::<Observer, _>(|observer| {
+                        observer.frame(frame);
+                    })
+                    .await;
             }
             let started = std::time::Instant::now();
             if let Err(error) = app.schedule.execute(&ctx).await {
@@ -206,14 +238,14 @@ impl Driver {
                     let elapsed = started.elapsed();
                     let message = error.to_string();
                     let name = error.name.clone();
-                    ctx.with_world_mut(|world| {
-                        let observer = Observer::ensure(world);
-                        observer.system(name, true, elapsed);
-                        observer.note("driver", message);
-                    })
-                    .await;
+                    ctx.world
+                        .with_resource_or_default::<Observer, _>(|observer| {
+                            observer.system(name, true, elapsed);
+                            observer.note("driver", message);
+                        })
+                        .await;
                 }
-                app.world = take_world(&handle).await;
+                lease.restore().await;
                 return Err(error);
             }
             if self.observe {
@@ -222,24 +254,24 @@ impl Driver {
                 // 在此浮现每个新失败的系统，使一个被容纳的失败
                 // 仍在日志中可见，各一次。
                 let failed = app.schedule.failed_labels();
-                ctx.with_world_mut(|world| {
-                    let observer = Observer::ensure(world);
-                    observer.system("schedule", false, elapsed);
-                    for label in failed {
-                        if reported.insert(label.clone()) {
-                            observer.system(label, true, Duration::ZERO);
+                ctx.world
+                    .with_resource_or_default::<Observer, _>(|observer| {
+                        observer.system("schedule", false, elapsed);
+                        for label in failed {
+                            if reported.insert(label.clone()) {
+                                observer.system(label, true, Duration::ZERO);
+                            }
                         }
-                    }
-                })
-                .await;
+                    })
+                    .await;
+            }
+            // 帧内响应停止的系统可能已经清空 Work，停止原因优先于落定和帧预算。
+            if app.stop.is_stopped() {
+                continue;
             }
             let busy = ctx
-                .with_world(|world| {
-                    world
-                        .resource::<Work>()
-                        .map(|work| work.is_busy())
-                        .unwrap_or(false)
-                })
+                .world
+                .with_resource::<Work, _>(|work| work.is_some_and(Work::is_busy))
                 .await;
             if !busy {
                 break StopReason::Settled;
@@ -248,8 +280,35 @@ impl Driver {
                 break StopReason::FrameBudget { frames };
             }
         };
-        app.world = take_world(&handle).await;
+        lease.restore().await;
         Ok(reason)
+    }
+}
+
+// 不在 Drop 中阻塞 Tokio 线程。正常结束与取消均保留唯一的 World。
+struct WorldLease<'a> {
+    dest: &'a mut World,
+    pending: &'a mut Option<WorldHandle>,
+    handle: Option<WorldHandle>,
+}
+
+impl WorldLease<'_> {
+    async fn restore(mut self) {
+        *self.dest = take_world(self.handle.as_ref().expect("active lease")).await;
+        self.handle = None;
+    }
+}
+
+impl Drop for WorldLease<'_> {
+    fn drop(&mut self) {
+        let Some(handle) = self.handle.take() else {
+            return;
+        };
+        if let Some(mut guard) = handle.try_write() {
+            *self.dest = std::mem::replace(&mut *guard, World::new());
+            return;
+        }
+        *self.pending = Some(handle);
     }
 }
 
@@ -691,8 +750,18 @@ mod tests {
             stop.stop("halt");
         });
 
-        app.run(4).await.expect("ran");
+        let reason = app.run(4).await.expect("ran");
         signaller.await.expect("signaller");
+        assert_eq!(
+            reason,
+            StopReason::Stopped {
+                reason: "halt".into()
+            }
+        );
+        let previous = app.stop_token().clone();
+        app.reset_stop_token();
+        assert!(previous.is_stopped());
+        assert_eq!(app.run(1).await.unwrap(), StopReason::Settled);
 
         let world = app.world();
         let agent = world.query::<&ReactAgent>().next().expect("an agent");
