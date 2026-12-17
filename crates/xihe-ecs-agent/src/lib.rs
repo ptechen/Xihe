@@ -59,22 +59,30 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "cluster")]
+pub mod agent_cluster;
 pub mod ecs_core;
 pub mod ecs_schedule;
 #[cfg(feature = "persist")]
 mod effects;
+#[cfg(feature = "persist")]
+mod sql_worker;
 
 pub mod agent;
+pub mod agent_evaluation;
+pub mod agent_evolution;
+pub mod agent_learning;
 pub mod agent_llm;
 pub mod agent_memory;
 pub mod agent_observer;
 pub mod agent_orchestrator;
 pub mod agent_runtime;
+pub mod agent_skill;
 
 pub use crate::ecs_core::{Entity, Shard, World};
 pub use crate::ecs_schedule::{
-    Access, CommandBuffer, Schedule, System, SystemContext, SystemSpec, Work, WorldHandle,
-    WorldView,
+    Access, CommandBuffer, Schedule, System, SystemContext, SystemSpec, WakeQueue, Work,
+    WorldHandle, WorldView,
 };
 
 #[cfg(feature = "persist")]
@@ -84,23 +92,32 @@ pub use crate::agent::{
     LookupTool, MemoryService, React, ReactAgent, ReplayProvider, ResponseFormat, Tool,
     ToolContext, ToolOutcome, ToolRegistry,
 };
+pub use crate::agent_evaluation::{Benchmark, Case, Comparison, Competition, Measurement, Report};
+pub use crate::agent_evolution::{Candidate, EvolutionHistory, Strategy};
+pub use crate::agent_learning::{
+    AnswerStyle, EvolutionSystem, Experience, ExperienceId, Fact, Feedback, Learning,
+    LearningPolicy, LearningSystem, Procedure, Reflection, WorkingMemory,
+};
 pub use crate::agent_llm::{ChatClient, MockProvider, Reply, StreamChunk};
 pub use crate::agent_memory::{ConversationWindow, InMemoryStore, MemoryKind};
 pub use crate::agent_observer::{EventKind, Observer, Snapshot};
 pub use crate::agent_orchestrator::{
     Blackboard, FanOut, FanOutResult, FanOutTask, GraphDriver, GraphTask, Handoff,
     HandoffWhenFinished, Roster, RouteTask, Router, SemanticRouter, Supervisor, SupervisorAssign,
-    TaskGraph, TaskState,
+    TaskGraph, TaskState, WorkerProfile,
 };
 pub use crate::agent_runtime::{
     App, Driver, LlmPlugin, ObserverPlugin, Plugin, ReactPlugin, StopReason, ToolsPlugin,
+    WorldSnapshot,
 };
+pub use crate::agent_skill::{Skill, SkillPlan};
 
 /// demo 或二进制通常希望引入作用域的名字。
 pub mod prelude {
     pub use crate::{
-        Access, App, CommandBuffer, Driver, EchoTool, Entity, LlmPlugin, LlmService, Observer,
-        ObserverPlugin, React, ReactAgent, ReactPlugin, Shard, StopReason, StreamChunk, System,
-        SystemContext, SystemSpec, ToolContext, ToolRegistry, ToolsPlugin, Work, World, WorldView,
+        Access, App, CommandBuffer, Driver, EchoTool, Entity, Feedback, Learning, LearningPolicy,
+        LearningSystem, LlmPlugin, LlmService, Observer, ObserverPlugin, React, ReactAgent,
+        ReactPlugin, Shard, StopReason, StreamChunk, System, SystemContext, SystemSpec,
+        ToolContext, ToolRegistry, ToolsPlugin, Work, World, WorldSnapshot, WorldView,
     };
 }

@@ -12,7 +12,7 @@
 
 mod graph;
 mod semantic;
-pub use graph::{GraphDriver, GraphTask, TaskGraph, TaskState};
+pub use graph::{GraphDriver, GraphTask, TaskGraph, TaskState, WorkerProfile};
 pub use semantic::SemanticRouter;
 
 use std::fmt::{self, Display, Formatter};

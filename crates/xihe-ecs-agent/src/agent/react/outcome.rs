@@ -1,10 +1,11 @@
 use super::*;
 pub(super) async fn apply(
-    ctx: SystemContext,
+    ctx: &ReactFrame,
     task: TaskKey,
     outcome: Outcome,
     timeout: Option<Duration>,
     partial: Option<BatchProgress>,
+    replay: Option<bool>,
 ) -> bool {
     let expected_turn = match &outcome {
         Outcome::Answered { turn, .. }
@@ -14,22 +15,17 @@ pub(super) async fn apply(
         Outcome::Failed { .. } => usize::MAX,
     };
     let entity = outcome_entity(&outcome);
+    let access = agent_access(entity);
+    let commits_tools = matches!(outcome, Outcome::Acted { .. } | Outcome::Observed { .. });
+    let access = if commits_tools {
+        &access.commit_effect
+    } else {
+        &access.writeback
+    };
     ctx.world
-        .with_access(&agent_access(entity).writeback, move |world| {
-            let world_service = world
-                .get::<ReactAgent>(entity)
-                .and_then(|agent| {
-                    world
-                        .resource::<ExecutionPool>()?
-                        .service(agent.model.as_deref())
-                })
-                .or_else(|| LlmService::from_world(world));
-            let journal = if matches!(outcome, Outcome::Failed { .. }) {
-                world.resource::<Journal>().cloned()
-            } else {
-                None
-            };
-            let Some(agent) = world.get_mut::<ReactAgent>(entity) else {
+        .with_existing(access, move |world| {
+            let journal = world.resource::<Journal>().cloned();
+            let Some(agent) = world.get::<ReactAgent>(entity) else {
                 tracing::debug!(%entity, "the agent the step was planned for is gone");
                 return false;
             };
@@ -58,7 +54,34 @@ pub(super) async fn apply(
                 );
                 return false;
             }
-            let service = agent.service.clone().or(world_service);
+            if let Some(journal) = &journal {
+                journal.finish_generation(entity, task.id);
+            }
+            // 与组件一起提交审批结果，避免快照取到尚未推进的审批和已经删除的日志。
+            let outcome = if let Outcome::Observed {
+                results,
+                refused,
+                parked,
+                ..
+            } = &outcome
+                && let Some(journal) = &journal
+                && let Some(request) = agent.awaiting()
+                && let Err(error) = commit_approval(
+                    journal,
+                    &agent.correlation_name(),
+                    request,
+                    results,
+                    *refused,
+                    parked.as_ref().map(|pending| &pending.request),
+                ) {
+                Outcome::Failed { entity, error }
+            } else {
+                outcome
+            };
+            let service = agent.service_for(
+                world.resource::<ExecutionPool>(),
+                world.resource::<LlmService>(),
+            );
             let provider = service
                 .as_ref()
                 .map(|service| service.provider_id())
@@ -68,14 +91,35 @@ pub(super) async fn apply(
                 .map(|service| service.model())
                 .unwrap_or_default();
             let old_status = agent.status;
+            let valid = match &outcome {
+                Outcome::Observed { .. } => old_status == AgentStatus::AwaitingApproval,
+                Outcome::Failed { .. } => old_status.is_open() && old_status != AgentStatus::Idle,
+                _ => agent.awaits_model(),
+            };
+            if !valid {
+                return false;
+            }
+            if let Some(learning) = world.get_mut::<Learning>(entity) {
+                let results = match &outcome {
+                    Outcome::Acted { results, .. } | Outcome::Observed { results, .. } => {
+                        results.as_slice()
+                    }
+                    _ => &[],
+                };
+                let reused = matches!(outcome, Outcome::Acted { reused: true, .. });
+                // 排队期间可能切换服务。没有执行到生成或审批时，按写回时的路由判断。
+                let replay =
+                    replay.unwrap_or_else(|| service.as_ref().is_some_and(LlmService::is_replay));
+                learning.observe(task.id, replay || reused, results);
+            }
+            let agent = world
+                .get_mut::<ReactAgent>(entity)
+                .expect("validated agent");
             let mut events = Vec::new();
-            let wrote = match outcome {
+            match outcome {
                 Outcome::Answered {
                     response, parsed, ..
                 } => {
-                    if !agent.awaits_model() {
-                        return false;
-                    }
                     agent.record_response(&response);
                     events.push(model_event(&provider, &response, false));
                     let content = answer_text(&response);
@@ -83,19 +127,14 @@ pub(super) async fn apply(
                         Some(value) => agent.finish_parsed(content, value),
                         None => agent.finish_text(content),
                     }
-                    true
                 }
                 Outcome::Repaired {
                     response, repair, ..
                 } => {
-                    if !agent.awaits_model() {
-                        return false;
-                    }
                     agent.record_response(&response);
                     events.push(model_event(&provider, &response, false));
                     agent.repairs_left = agent.repairs_left.saturating_sub(1);
                     agent.conversation.push_user(repair);
-                    true
                 }
                 Outcome::Acted {
                     response,
@@ -104,9 +143,6 @@ pub(super) async fn apply(
                     parked,
                     ..
                 } => {
-                    if !agent.awaits_model() {
-                        return false;
-                    }
                     agent.record_response(&response);
                     events.push(model_event(&provider, &response, false));
                     agent.spend.denied += refused;
@@ -116,7 +152,6 @@ pub(super) async fn apply(
                     if let Some(request) = parked {
                         agent.park(request);
                     }
-                    true
                 }
                 Outcome::Observed {
                     results,
@@ -124,9 +159,6 @@ pub(super) async fn apply(
                     parked,
                     ..
                 } => {
-                    if agent.status != AgentStatus::AwaitingApproval {
-                        return false;
-                    }
                     agent.spend.denied += refused;
                     for (call, outcome) in &results {
                         record_tool(agent, &mut events, call, outcome);
@@ -137,15 +169,13 @@ pub(super) async fn apply(
                             agent.status = AgentStatus::Working;
                             agent.awaiting = None;
                             agent.decision = None;
+                            agent.flush_input();
                         }
                     }
-                    true
                 }
                 Outcome::Failed { error, .. } => {
-                    if !agent.status.is_open() || agent.status == AgentStatus::Idle {
-                        return false;
-                    }
-                    if error.kind() == "provider" {
+                    let provider_failed = error.kind() == "provider";
+                    if provider_failed && partial.is_none() {
                         events.push(EventKind::Model {
                             provider: provider.clone(),
                             model: agent.model.clone().unwrap_or(default_model),
@@ -156,28 +186,62 @@ pub(super) async fn apply(
                     }
                     agent.discard_pending(journal.as_ref());
                     if let Some(batch) = partial {
-                        record_partial(agent, &mut events, &provider, batch);
+                        record_partial(agent, &mut events, &provider, batch, provider_failed);
                     }
                     agent.fail(&error);
-                    true
                 }
+            }
+            // 失败和取消不解除任务图的保护，组件可能在下一次采集前已被回收。
+            let completed = if commits_tools && agent.effect_pending {
+                agent.graph_node.clone()
+            } else {
+                None
             };
             agent.effect_pending = false;
-            if wrote && agent.status != old_status {
+            if agent.status != old_status {
                 events.push(EventKind::Agent {
                     name: agent.name().to_string(),
                     status: agent.status.as_str().to_string(),
                 });
             }
             let again = agent.awaits_model() || agent.has_decision();
-            if let Some(observer) = world.resource_mut::<Observer>() {
-                for event in events {
-                    observer.record(event);
-                }
+            if let Some(node) = completed
+                && let Some(graph) = world.resource::<TaskGraph>()
+            {
+                graph.set_effect_pending(&node, entity, task.id, false);
             }
-            wrote && again
+            ctx.emit(events);
+            again
         })
         .await
+}
+
+fn commit_approval(
+    journal: &Journal,
+    session: &str,
+    approval: &ApprovalRequest,
+    results: &[(ToolCall, ToolOutcome)],
+    refused: usize,
+    parked: Option<&ApprovalRequest>,
+) -> Result<(), AgentError> {
+    let turn = approval.turn as usize;
+    let key = approval_key(session, turn, &approval.call.id);
+    let Some((request, mut done, base_refused)) = journal.take_pending(&key) else {
+        return Ok(());
+    };
+    done.extend_from_slice(results);
+    let total = base_refused + refused;
+    if let Some(next) = parked {
+        journal.record_pending(
+            approval_key(session, turn, &next.call.id),
+            request,
+            done,
+            total,
+        );
+        Ok(())
+    } else {
+        journal.record_tools(&request, done, total)
+    }
 }
 
 fn record_tool(
@@ -206,14 +270,19 @@ fn record_partial(
     events: &mut Vec<EventKind>,
     provider: &str,
     batch: BatchProgress,
+    provider_failed: bool,
 ) {
     let calls = if let Some(response) = batch.response {
         agent.record_response(&response);
-        events.push(model_event(provider, &response, false));
+        events.push(model_event(provider, &response, provider_failed));
         response.tool_calls
     } else {
         // 恢复审批时，模型响应和此前已完成的调用已经在挂起时入账。
-        let pending = agent.awaiting.take().expect("verified pending approval");
+        let pending = agent
+            .awaiting
+            .take()
+            .expect("verified pending approval")
+            .request;
         std::iter::once(pending.call)
             .chain(pending.remaining)
             .collect()

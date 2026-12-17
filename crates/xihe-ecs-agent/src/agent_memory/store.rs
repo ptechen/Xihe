@@ -1,5 +1,7 @@
 //! 记忆存储：检索 trait 与一个内存向量索引。
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ecs_core::Entity;
@@ -166,9 +168,46 @@ struct Counters {
 
 // 每次插入或覆盖都分配新版本；单纯的访问计数更新保留版本。
 // 版本只在本存储实例的并发读写期间有意义，不跨快照传递。
+#[derive(Clone)]
 struct StoredRecord {
-    record: MemoryRecord,
+    record: Arc<MemoryRecord>,
     version: u64,
+}
+
+// 查询只复制一个快照句柄。并发写入按需复制行索引，向量和正文继续共享。
+#[derive(Default)]
+struct RecordIndex {
+    rows: Arc<Vec<StoredRecord>>,
+    positions: HashMap<MemoryId, usize>,
+}
+
+impl RecordIndex {
+    fn put(&mut self, record: MemoryRecord, version: u64) {
+        let id = record.id;
+        let item = StoredRecord {
+            record: Arc::new(record),
+            version,
+        };
+        let rows = Arc::make_mut(&mut self.rows);
+        if let Some(&index) = self.positions.get(&id) {
+            rows[index] = item;
+        } else {
+            self.positions.insert(id, rows.len());
+            rows.push(item);
+        }
+    }
+
+    fn retain(&mut self, keep: impl Fn(&MemoryRecord) -> bool) -> usize {
+        let rows = Arc::make_mut(&mut self.rows);
+        let before = rows.len();
+        rows.retain(|row| keep(&row.record));
+        if rows.len() != before {
+            self.positions.clear();
+            self.positions
+                .extend(rows.iter().enumerate().map(|(i, r)| (r.record.id, i)));
+        }
+        before - rows.len()
+    }
 }
 
 /// 一个暴力向量索引。
@@ -178,7 +217,7 @@ struct StoredRecord {
 /// 只调整被调用它们的那个句柄。
 #[derive(Clone)]
 pub struct InMemoryStore {
-    records: std::sync::Arc<RwLock<Vec<StoredRecord>>>,
+    records: Arc<RwLock<RecordIndex>>,
     embedder: Option<std::sync::Arc<dyn Embedder>>,
     dimensions: usize,
     next_id: std::sync::Arc<AtomicU64>,
@@ -213,7 +252,7 @@ impl InMemoryStore {
     pub fn with_embedder<E: Embedder>(embedder: E) -> Self {
         let dimensions = embedder.dimensions();
         Self {
-            records: std::sync::Arc::new(RwLock::new(Vec::new())),
+            records: Arc::default(),
             embedder: Some(std::sync::Arc::new(embedder)),
             dimensions,
             next_id: std::sync::Arc::new(AtomicU64::new(1)),
@@ -226,7 +265,7 @@ impl InMemoryStore {
     /// 无嵌入器的存储：调用者自备向量。
     pub fn bare(dimensions: usize) -> Self {
         Self {
-            records: std::sync::Arc::new(RwLock::new(Vec::new())),
+            records: Arc::default(),
             embedder: None,
             dimensions,
             next_id: std::sync::Arc::new(AtomicU64::new(1)),
@@ -246,11 +285,11 @@ impl InMemoryStore {
     ) -> Self {
         let mut store = Self::bare(dimensions);
         store.embedder = embedder;
-        let restored = records
-            .into_iter()
-            .map(|record| StoredRecord { record, version: 0 })
-            .collect();
-        store.records = std::sync::Arc::new(RwLock::new(restored));
+        let mut restored = RecordIndex::default();
+        for record in records {
+            restored.put(record, 0);
+        }
+        store.records = Arc::new(RwLock::new(restored));
         store.next_id.store(next_id, Ordering::Relaxed);
         store
     }
@@ -426,12 +465,7 @@ impl MemoryStore for InMemoryStore {
             .inserts
             .fetch_add(1, Ordering::Relaxed)
             .wrapping_add(1);
-        let inserted = StoredRecord { record, version };
-        if let Some(existing) = records.iter_mut().find(|stored| stored.record.id == id) {
-            *existing = inserted;
-        } else {
-            records.push(inserted);
-        }
+        records.put(record, version);
         Ok(id)
     }
 
@@ -459,8 +493,11 @@ impl MemoryStore for InMemoryStore {
                 vector.dimensions(),
             ));
         }
+        let top_k = query.top_k;
+        if top_k == 0 {
+            return Ok(Vec::new());
+        }
         let at = now_ms();
-        let top_k = query.top_k.max(1);
         let window = if self.options.mmf_lambda > 0.0 {
             top_k.saturating_mul(self.options.candidate_multiplier.max(1))
         } else {
@@ -468,7 +505,7 @@ impl MemoryStore for InMemoryStore {
         };
         // 只对借用的候选做线性分区，仅排序和复制进入候选窗口的记录。
         let (mut candidates, indices) = {
-            let records = self.records.read().await;
+            let records = self.records.read().await.rows.clone();
             let mut ranked: Vec<_> = records
                 .iter()
                 .enumerate()
@@ -490,9 +527,9 @@ impl MemoryStore for InMemoryStore {
                 .into_iter()
                 .map(|(i, score)| {
                     if self.options.reinforce_hits {
-                        indices.insert(records[i].record.id, (i, records[i].version));
+                        indices.insert(records[i].record.id, records[i].version);
                     }
-                    ScoredRecord::new(records[i].record.clone(), score)
+                    ScoredRecord::new((*records[i].record).clone(), score)
                 })
                 .collect::<Vec<_>>();
             (candidates, indices)
@@ -504,15 +541,11 @@ impl MemoryStore for InMemoryStore {
             let mut records = self.records.write().await;
             for hit in &candidates {
                 let id = hit.record.id;
-                let (slot, version) = indices[&id];
-                // 删除会使位置变化。覆盖或删除后重插则必须跳过旧命中。
-                let current = if records.get(slot).is_some_and(|r| r.record.id == id) {
-                    records.get_mut(slot)
-                } else {
-                    records.iter_mut().find(|r| r.record.id == id)
-                };
-                if let Some(stored) = current.filter(|r| r.version == version) {
-                    stored.record.touch(now_ms());
+                if let Some(&slot) = records.positions.get(&id)
+                    && records.rows[slot].version == indices[&id]
+                {
+                    let row = &mut Arc::make_mut(&mut records.rows)[slot];
+                    Arc::make_mut(&mut row.record).touch(now_ms());
                 }
             }
         }
@@ -521,20 +554,19 @@ impl MemoryStore for InMemoryStore {
     }
 
     async fn get(&self, id: MemoryId) -> MemoryResult<Option<MemoryRecord>> {
-        Ok(self
-            .records
-            .read()
-            .await
-            .iter()
-            .find(|r| r.record.id == id)
-            .map(|r| r.record.clone()))
+        let record = {
+            let index = self.records.read().await;
+            index
+                .positions
+                .get(&id)
+                .map(|&i| index.rows[i].record.clone())
+        };
+        Ok(record.map(|r| (*r).clone()))
     }
 
     async fn remove(&self, id: MemoryId) -> MemoryResult<bool> {
         let mut records = self.records.write().await;
-        let before = records.len();
-        records.retain(|r| r.record.id != id);
-        let removed = records.len() != before;
+        let removed = records.positions.contains_key(&id) && records.retain(|r| r.id != id) > 0;
         if removed {
             self.bump(Counter::Evictions);
         }
@@ -543,36 +575,44 @@ impl MemoryStore for InMemoryStore {
 
     async fn forget_entity(&self, owner: Entity) -> MemoryResult<usize> {
         let mut records = self.records.write().await;
-        let before = records.len();
-        records.retain(|r| r.record.owner != Some(owner));
-        let removed = before - records.len();
+        let removed = records.retain(|r| r.owner != Some(owner));
         self.bump_by(Counter::Evictions, removed);
         Ok(removed)
     }
 
     async fn consolidate(&self, policy: &RetentionPolicy) -> MemoryResult<usize> {
         let at = now_ms();
+        let plan = |rows: &[StoredRecord]| {
+            policy
+                .plan_evictions_from(rows.iter().map(|r| r.record.as_ref()), at)
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>()
+        };
+        let snapshot = self.records.read().await.rows.clone();
+        let mut evicted = plan(&snapshot);
+        if evicted.is_empty() {
+            return Ok(0);
+        }
         let mut records = self.records.write().await;
-        let evicted = policy.plan_evictions_from(records.iter().map(|r| &r.record), at);
-        let count = evicted.len();
-        records.retain(|r| !evicted.contains(&r.record.id));
+        // 有并发替换、命中或新增时，基于当前版本重新选择，避免误删同 ID 的新记录。
+        if !Arc::ptr_eq(&records.rows, &snapshot) {
+            evicted = plan(&records.rows);
+        }
+        drop(snapshot);
+        let count = records.retain(|r| !evicted.contains(&r.id));
         drop(records);
         self.bump_by(Counter::Evictions, count);
         Ok(count)
     }
 
     async fn snapshot(&self) -> Vec<MemoryRecord> {
-        self.records
-            .read()
-            .await
-            .iter()
-            .map(|r| r.record.clone())
-            .collect()
+        let snapshot = self.records.read().await.rows.clone();
+        snapshot.iter().map(|r| (*r.record).clone()).collect()
     }
 
     async fn stats(&self) -> MemoryStats {
         MemoryStats {
-            records: self.records.read().await.len(),
+            records: self.records.read().await.rows.len(),
             inserts: self.counters.inserts.load(Ordering::Relaxed),
             hits: self.counters.hits.load(Ordering::Relaxed),
             evictions: self.counters.evictions.load(Ordering::Relaxed),
@@ -608,6 +648,27 @@ mod tests {
     /// 仅由其索引标识的实体；测试不需要世代。
     fn entity(index: u32) -> Entity {
         Entity::from_raw(index, 1)
+    }
+
+    #[tokio::test]
+    async fn active_search_snapshots_keep_their_own_rows_and_metadata() {
+        let store = InMemoryStore::bare(1);
+        let vector = Embedding::new(vec![1.0]);
+        let fact = |text: &str| MemoryRecord::new(MemoryKind::Fact, text, vector.clone());
+        let first = store.insert(fact("first")).await.unwrap();
+        let second = store.insert(fact("second")).await.unwrap();
+        let snapshot = store.records.read().await.rows.clone();
+        store.remove(first).await.unwrap();
+        store
+            .search(&MemoryQuery::vector(vector.clone()))
+            .await
+            .unwrap();
+        assert_eq!(store.get(second).await.unwrap().unwrap().access_count, 1);
+        store.insert(fact("changed").with_id(second)).await.unwrap();
+        assert_eq!(snapshot[0].record.id, first);
+        assert_eq!(snapshot[1].record.text, "second");
+        assert_eq!(snapshot[1].record.access_count, 0);
+        assert_eq!(store.get(second).await.unwrap().unwrap().text, "changed");
     }
 
     #[tokio::test]
@@ -845,6 +906,26 @@ mod tests {
         let id = store.remember(MemoryKind::Fact, "read only").await.unwrap();
         store.search(&MemoryQuery::text("read")).await.unwrap();
         assert_eq!(store.get(id).await.unwrap().unwrap().access_count, 0);
+    }
+
+    #[tokio::test]
+    async fn zero_top_k_does_not_return_or_reinforce_candidates() {
+        for lambda in [0.6, 0.0] {
+            let store = store().with_options(SearchOptions::default().with_diversity(lambda));
+            let id = store
+                .remember(MemoryKind::Fact, "remember me")
+                .await
+                .unwrap();
+            let hits = store
+                .search(&MemoryQuery::text("remember").with_top_k(0))
+                .await
+                .unwrap();
+            assert!(hits.is_empty());
+            let record = store.get(id).await.unwrap().unwrap();
+            assert_eq!(record.access_count, 0);
+            assert!(record.accessed_at_ms.is_none());
+            assert_eq!(store.stats().await.hits, 0);
+        }
     }
 
     #[tokio::test]

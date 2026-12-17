@@ -10,8 +10,9 @@
 //! - [`recall_context`]——智能体关于某主题已知之事，渲染为循环
 //!   可置于模型面前的一条系统消息。
 
+use arc_swap::ArcSwapOption;
 use std::fmt::{self, Debug, Formatter};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::agent_llm::ChatClient;
 use crate::agent_memory::{
@@ -116,7 +117,7 @@ pub struct FoldCall {
 /// [`crate::agent::React`] 取出后为每次折叠调用记一条 Observer 模型事件。
 #[derive(Clone, Default)]
 pub struct FoldReport {
-    call: Arc<Mutex<Option<FoldCall>>>,
+    call: Arc<ArcSwapOption<FoldCall>>,
 }
 
 impl FoldReport {
@@ -126,12 +127,12 @@ impl FoldReport {
     }
 
     fn set(&self, call: FoldCall) {
-        *self.call.lock().expect("fold report lock") = Some(call);
+        self.call.store(Some(Arc::new(call)));
     }
 
     /// 取出最近一次折叠调用（若有），取出后清空。
     pub fn take(&self) -> Option<FoldCall> {
-        self.call.lock().expect("fold report lock").take()
+        self.call.swap(None).map(|call| *call)
     }
 }
 

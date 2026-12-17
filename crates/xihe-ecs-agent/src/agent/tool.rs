@@ -401,7 +401,7 @@ fn matches_parameter(schema: &Value, value: &Value) -> bool {
     if let Some(allowed) = schema.as_bool() {
         return allowed;
     }
-    let valid = match schema.get("type").and_then(Value::as_str) {
+    let matches_type = |kind: &Value| match kind.as_str() {
         Some("string") => value.is_string(),
         Some("integer") => value.is_i64() || value.is_u64(),
         Some("number") => value.is_number(),
@@ -409,7 +409,12 @@ fn matches_parameter(schema: &Value, value: &Value) -> bool {
         Some("object") => value.is_object(),
         Some("array") => value.is_array(),
         Some("null") => value.is_null(),
-        _ => true,
+        _ => false,
+    };
+    let valid = match schema.get("type") {
+        None => true,
+        Some(Value::Array(types)) => types.iter().any(matches_type),
+        Some(kind) => matches_type(kind),
     };
     if !valid
         || schema
@@ -592,7 +597,7 @@ impl Clock for SystemClock {
 
 /// 读取一个值、每次调用前进 `step` 的时钟，用于必须可复现的提示词。
 pub struct FixedClock {
-    value: std::sync::Mutex<i64>,
+    value: std::sync::atomic::AtomicI64,
     step: i64,
 }
 
@@ -600,7 +605,7 @@ impl FixedClock {
     /// 把时钟起始于 `value`。
     pub fn new(value: i64) -> Self {
         Self {
-            value: std::sync::Mutex::new(value),
+            value: std::sync::atomic::AtomicI64::new(value),
             step: 1,
         }
     }
@@ -620,13 +625,8 @@ impl Default for FixedClock {
 
 impl Clock for FixedClock {
     fn now(&self) -> i64 {
-        let mut guard = self
-            .value
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let current = *guard;
-        *guard += self.step;
-        current
+        self.value
+            .fetch_add(self.step, std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -924,6 +924,33 @@ mod tests {
         assert!(valid("nested", json!({"point": {"x": 2}})));
         assert!(!valid("nested", json!({"point": {"x": 2, "y": 1}})));
         assert!(!valid("nested", json!({"point": {}})));
+    }
+
+    #[test]
+    fn union_types_validate_named_and_additional_fields() {
+        let mut registry = ToolRegistry::new();
+        registry.register(
+            FnTool::new("nullable", "", |_, _| ToolOutcome::text("ok")).with_parameters(json!({
+                "properties": {"named": {"type": ["string", "null"]}},
+                "additionalProperties": {"type": ["string", "null"]}
+            })),
+        );
+        for key in ["named", "extra"] {
+            for value in [json!(null), json!("ok")] {
+                assert!(
+                    registry
+                        .validate(&call("nullable", json!({(key): value})))
+                        .is_empty()
+                );
+            }
+            for value in [json!(42), json!({}), json!(true), json!([])] {
+                assert!(
+                    !registry
+                        .validate(&call("nullable", json!({(key): value})))
+                        .is_empty()
+                );
+            }
+        }
     }
 
     #[test]

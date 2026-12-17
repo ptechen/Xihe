@@ -64,9 +64,29 @@ impl Calls {
     // 工具名额和组件分片访问都可能排队。以即将执行时的状态和墙钟为准。
     fn recheck(
         &self,
-        agent: &ReactAgent,
+        world: &crate::World,
+        call: &ToolCall,
         approval: Option<&ApprovalRequest>,
+        require_intent: bool,
     ) -> Result<Option<ToolOutcome>, AgentError> {
+        let Some(agent) = world.get::<ReactAgent>(self.ctx.agent) else {
+            return Ok(Some(ToolOutcome::refused("agent no longer exists")));
+        };
+        if require_intent && !agent.effect_pending {
+            return Ok(Some(ToolOutcome::refused("tool intent no longer current")));
+        }
+        // 名称和描述符相同也可能是新实现。排队和落盘期间的撤销必须对本次调用生效。
+        let current = world
+            .resource::<ToolRegistry>()
+            .and_then(|tools| tools.get(&call.name));
+        if !self
+            .registry
+            .get(&call.name)
+            .zip(current)
+            .is_some_and(|(planned, live)| Arc::ptr_eq(planned, live))
+        {
+            return Ok(Some(ToolOutcome::refused("tool was removed or replaced")));
+        }
         if agent.task_id != self.task_id
             || agent.turns() as u64 != self.ctx.turn
             || !(agent.awaits_model() || agent.has_decision())
@@ -77,8 +97,17 @@ impl Calls {
             )));
         }
         if let Some(expected) = approval {
-            if agent.awaiting.as_ref() != Some(expected) {
+            if agent.awaiting() != Some(expected) {
                 return Ok(Some(ToolOutcome::refused("pending tool call changed")));
+            }
+            let original = agent.awaiting.as_ref().and_then(ParkedApproval::tool);
+            if !original
+                .zip(current)
+                .is_some_and(|(original, live)| original.ptr_eq(&Arc::downgrade(live)))
+            {
+                return Ok(Some(ToolOutcome::refused(
+                    "tool was replaced during approval",
+                )));
             }
             match &agent.decision {
                 Some(Decision::Approved) => {}
@@ -98,28 +127,33 @@ impl Calls {
         approval: Option<&ApprovalRequest>,
     ) -> Result<ToolOutcome, AgentError> {
         let _slot = self.pool.tool().await;
+        let access = agent_access(self.ctx.agent);
         let guard_effect = approval.is_some()
             || self.registry.requires_approval(&call.name)
             || !self.registry.is_readonly(&call.name);
         let denied = if guard_effect {
             self.world
-                .with_component_mut::<ReactAgent, _>(self.ctx.agent, |agent| {
-                    let Some(agent) = agent else {
-                        return Ok(Some(ToolOutcome::refused("agent no longer exists")));
-                    };
-                    let denied = self.recheck(agent, approval)?;
+                .with_existing(&access.begin_effect, |world| {
+                    let denied = self.recheck(world, call, approval, false)?;
                     if denied.is_none() {
                         // 复核和锁定决定在同一次组件写入内完成。
+                        let agent = world
+                            .get_mut::<ReactAgent>(self.ctx.agent)
+                            .expect("verified agent");
                         agent.effect_pending = true;
+                        if let Some(node) = agent.graph_node.clone()
+                            && let Some(graph) = world.resource::<TaskGraph>()
+                        {
+                            graph.set_effect_pending(&node, self.ctx.agent, self.task_id, true);
+                        }
                     }
                     Ok::<_, AgentError>(denied)
                 })
                 .await?
         } else {
             self.world
-                .with_component::<ReactAgent, _>(self.ctx.agent, |agent| match agent {
-                    Some(agent) => self.recheck(agent, None),
-                    None => Ok(Some(ToolOutcome::refused("agent no longer exists"))),
+                .with_access(&access.check_tool, |world| {
+                    self.recheck(world, call, None, false)
                 })
                 .await?
         };
@@ -142,9 +176,8 @@ impl Calls {
             // 写盘可以跨越超时、撤销或实体回收，重新检查调用条件。
             let denied = self
                 .world
-                .with_component::<ReactAgent, _>(self.ctx.agent, |agent| match agent {
-                    Some(agent) if agent.effect_pending => self.recheck(agent, approval),
-                    _ => Ok(Some(ToolOutcome::refused("tool intent no longer current"))),
+                .with_access(&access.check_tool, |world| {
+                    self.recheck(world, call, approval, true)
                 })
                 .await?;
             if let Some(denied) = denied {
@@ -164,9 +197,9 @@ impl Calls {
         &self,
         turn: usize,
         calls: &[ToolCall],
-        decision: Option<(&ApprovalRequest, &Decision)>,
+        decision: Option<(&ParkedApproval, &Decision)>,
         outcomes: &mut [Option<ToolOutcome>],
-    ) -> Result<Option<ApprovalRequest>, AgentError> {
+    ) -> Result<Option<ParkedApproval>, AgentError> {
         let room = match self.limits.max_tool_calls {
             0 => usize::MAX,
             limit => limit.saturating_sub(self.spent),
@@ -196,6 +229,11 @@ impl Calls {
                     "`{}` was not run: this task has used its tool-call budget",
                     call.name
                 ))
+            } else if index > 0
+                && decision
+                    .is_some_and(|(pending, _)| !pending.matches_tool(&self.registry, &call.name))
+            {
+                Some("tool was removed or replaced during approval".to_owned())
             } else {
                 self.check(call).err()
             };
@@ -212,7 +250,11 @@ impl Calls {
                         calls[index + 1..].to_vec(),
                     );
                     let Some(approver) = &self.approver else {
-                        return Ok(Some(request));
+                        return Ok(Some(ParkedApproval::new(
+                            request,
+                            &self.registry,
+                            decision.map(|(prior, _)| prior),
+                        )));
                     };
                     let d = approver.decide(&request).await;
                     if !d.is_approved() {
@@ -224,7 +266,7 @@ impl Calls {
                 ToolOutcome::refused(reason)
             } else {
                 let outcome = self
-                    .invoke(call, manual.map(|(request, _)| request))
+                    .invoke(call, manual.map(|(pending, _)| &pending.request))
                     .await?;
                 if !outcome.is_refused() {
                     ran += 1;

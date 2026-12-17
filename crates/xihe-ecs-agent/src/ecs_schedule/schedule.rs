@@ -2,11 +2,12 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::{CommandBuffer, SysResult, WorldView, compute};
-use crate::ecs_schedule::access::Access;
-use crate::ecs_schedule::context::SystemContext;
+use crate::ecs_schedule::access::{Access, BatchAccess};
+use crate::ecs_schedule::context::{Boundary, SystemContext};
 use crate::ecs_schedule::error::{ScheduleError, SystemError};
 use crate::ecs_schedule::system::{Period, System, run_guarded};
 use crate::ecs_schedule::work::Work;
@@ -191,18 +192,26 @@ impl Stage {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Flush {
+    Frame,
+    Stage,
+    Manual,
+}
+
 /// 有序的系统，由驱动器每帧执行一次。
 ///
 /// 各阶段按顺序运行；在 [`Stage::Parallel`] 内部，成员用 `join_all`
 /// 一起轮询，因此等待 LLM 响应的智能体不会拖住其他智能体。
-/// 调度器在每个阶段后应用命令队列，这是延迟写入变得可见的唯一时刻。
+/// 默认在帧末统一提交命令。后续阶段声明了对待修改组件分片的访问时，
+/// 在该阶段开始前先提交已有命令。其他同帧依赖可显式调用 SystemContext::apply_commands。
 #[derive(Debug)]
 pub struct Schedule {
     stages: Vec<Stage>,
     // 编排时确定每个并行阶段的访问并集，仅在部分系统到期时临时缩小。
-    batch_access: HashMap<usize, Access>,
+    batch_access: HashMap<usize, BatchAccess>,
     last_run: HashMap<Cow<'static, str>, tokio::time::Instant>,
-    flush_commands: bool,
+    flush: Flush,
     isolate: bool,
     failed: HashSet<String>,
 }
@@ -214,13 +223,13 @@ impl Default for Schedule {
 }
 
 impl Schedule {
-    /// 在每个阶段后刷新命令的空调度器。
+    /// 默认在帧末刷新命令的空调度器。
     pub fn new() -> Self {
         Self {
             stages: Vec::new(),
             batch_access: HashMap::new(),
             last_run: HashMap::new(),
-            flush_commands: true,
+            flush: Flush::Frame,
             isolate: false,
             failed: HashSet::new(),
         }
@@ -241,9 +250,15 @@ impl Schedule {
         labels
     }
 
-    /// 禁用在阶段边界的自动命令刷新（此后由驱动器负责该步骤）。
+    /// 兼容需要每个阶段后立即看到新实体或任意闭包写入的流水线。
+    pub fn with_stage_command_flush(mut self) -> Self {
+        self.flush = Flush::Stage;
+        self
+    }
+
+    /// 禁用自动命令刷新，由调用方负责提交。
     pub fn without_command_flush(mut self) -> Self {
-        self.flush_commands = false;
+        self.flush = Flush::Manual;
         self
     }
 
@@ -266,8 +281,8 @@ impl Schedule {
     }
 
     /// 按注册顺序将相邻、互不冲突的同步计算编为一个并发阶段。
-    /// 遇到读写冲突或异步系统就划分阶段，阶段结束后按配置提交结构命令。
-    /// 需要额外顺序约束时，分开调用本方法即可建立阶段边界。
+    /// 遇到读写冲突或异步系统就划分阶段。结构命令默认跨独立阶段累积到帧末。
+    /// 未声明的同帧结构依赖需要显式提交或逐阶段提交模式。
     pub fn plan(
         &mut self,
         name: impl Into<Cow<'static, str>>,
@@ -299,7 +314,8 @@ impl Schedule {
     }
 
     fn push_batch(&mut self, name: Cow<'static, str>, systems: Vec<SystemSpec>, union: Access) {
-        self.batch_access.insert(self.stages.len(), union);
+        let batch = BatchAccess::new(union, systems.iter().map(|s| &s.access));
+        self.batch_access.insert(self.stages.len(), batch);
         self.stages.push(Stage::parallel(name, systems));
     }
 
@@ -360,24 +376,23 @@ impl Schedule {
         offset: usize,
         spec: SystemSpec,
     ) -> Result<&mut Self, ScheduleError> {
-        if let Stage::Parallel { name, systems } = &self.stages[stage] {
-            if let Some(other) = systems
+        if let Stage::Parallel { name, systems } = &self.stages[stage]
+            && let Some(other) = systems
                 .iter()
                 .find(|other| other.access.conflicts(&spec.access))
-            {
-                return Err(ScheduleError::Conflict {
-                    stage: name.to_string(),
-                    left: other.label.to_string(),
-                    right: spec.label.to_string(),
-                });
-            }
-            let union = self
-                .batch_access
-                .get_mut(&stage)
-                .expect("compiled parallel stage");
-            *union = std::mem::take(union).merged(&spec.access);
+        {
+            return Err(ScheduleError::Conflict {
+                stage: name.to_string(),
+                left: other.label.to_string(),
+                right: spec.label.to_string(),
+            });
         }
         self.stages[stage].systems_mut().insert(offset, spec);
+        if let Some(batch) = self.batch_access.get_mut(&stage) {
+            let systems = self.stages[stage].systems();
+            let union = std::mem::take(&mut batch.union).merged(&systems[offset].access);
+            *batch = BatchAccess::new(union, systems.iter().map(|s| &s.access));
+        }
         Ok(self)
     }
 
@@ -481,28 +496,43 @@ impl Schedule {
         #[cfg(feature = "persist")]
         let ctx = &{
             let mut scoped = ctx.clone();
-            scoped.effect_barriers = self
-                .stages
-                .iter()
-                .flat_map(Stage::systems)
-                .filter_map(|spec| spec.system.effect_barrier())
-                .collect();
+            scoped.extend_effect_barriers(
+                self.stages
+                    .iter()
+                    .flat_map(Stage::systems)
+                    .filter_map(|spec| spec.system.effect_barrier()),
+            );
             scoped
         };
         let frame = ctx.frame_number();
         tracing::debug!(frame, stages = self.stages.len(), "executing schedule");
         let mut newly_failed: Vec<String> = Vec::new();
+        let mut boundary = Arc::<Boundary>::default();
         for (index, stage) in self.stages.iter_mut().enumerate() {
             match stage {
                 Stage::Sequential(specs) => {
                     let flags = cadence(&mut self.last_run, specs, frame);
+                    if index > 0
+                        && self.flush == Flush::Frame
+                        && specs.iter().zip(&flags).any(|(spec, due)| {
+                            *due && !self.failed.contains(spec.label.as_ref())
+                                && ctx.commands.required_by(&spec.access)
+                        })
+                    {
+                        Boundary::commit(&mut boundary, ctx).await?;
+                    }
                     for (spec, is_due) in specs.iter_mut().zip(flags) {
                         if !is_due || self.failed.contains(spec.label.as_ref()) {
                             continue;
                         }
-                        if let Err(error) =
-                            run_guarded(&spec.label, spec.system.run(ctx.for_system(&spec.access)))
-                                .await
+                        let mut scoped = ctx.for_system(&spec.access);
+                        if self.flush == Flush::Frame && !self.isolate {
+                            if boundary.required_by(&spec.access) {
+                                Boundary::commit(&mut boundary, ctx).await?;
+                            }
+                            scoped.boundary = Arc::downgrade(&boundary);
+                        }
+                        if let Err(error) = run_guarded(&spec.label, spec.system.run(scoped)).await
                         {
                             if self.isolate {
                                 tracing::warn!(system = %spec.label, %error, "system failed; isolated");
@@ -528,15 +558,23 @@ impl Schedule {
                         })
                         .collect();
                     let subset;
-                    let access = if due.len() == count {
+                    let batch = if due.len() == count {
                         &self.batch_access[&index]
                     } else {
-                        subset = due
+                        let union = due
                             .iter()
                             .fold(Access::empty(), |union, spec| union.merged(&spec.access));
+                        subset = BatchAccess::new(union, due.iter().map(|s| &s.access));
                         &subset
                     };
-                    let results = compute::run_parallel(&mut due, ctx, access, self.isolate).await;
+                    let access = &batch.union;
+                    if self.flush == Flush::Frame
+                        && (boundary.required_by(access)
+                            || index > 0 && ctx.commands.required_by(access))
+                    {
+                        Boundary::commit(&mut boundary, ctx).await?;
+                    }
+                    let results = compute::run_parallel(&mut due, ctx, batch, self.isolate).await;
                     for (spec, result) in due.into_iter().zip(results) {
                         let label = &spec.label;
                         let owner = spec.system.name();
@@ -552,13 +590,15 @@ impl Schedule {
                     }
                 }
             }
-            if self.flush_commands {
+            if self.flush == Flush::Stage {
                 ctx.apply_commands().await;
             }
             if ctx.is_stopping() {
-                self.failed.extend(newly_failed);
-                return Ok(());
+                break;
             }
+        }
+        if self.flush == Flush::Frame {
+            Boundary::commit(&mut boundary, ctx).await?;
         }
         self.failed.extend(newly_failed);
         Ok(())

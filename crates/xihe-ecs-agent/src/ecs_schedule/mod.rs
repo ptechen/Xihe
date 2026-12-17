@@ -15,9 +15,13 @@
 //!   [`SystemSpec::compute`] 的闭包在线程池中执行，期间无需申请组件或资源锁。
 //! * 异步系统用 [`SystemContext::with_view`] 在同步闭包内访问声明的数据。
 //!   等待外部 I/O 或再次借用前须释放 [`SystemContext::view`] 返回的视图。
-//! * 数据交接时短暂同步目录，所有视图共享结构读守卫。通过 [`CommandBuffer`]
-//!   将结构变更推迟到阶段结束。首次注册资源和 [`SystemContext::with_world_mut`]
-//!   仍然需要独占结构访问。
+//! * 数据交接只锁定涉及的组件分片和资源，所有视图引用当前发布的列目录。
+//!   [`CommandBuffer`] 的结构变更在帧末统一提交，有已声明依赖的后续阶段会先提交。
+//!   自定义命令有同帧依赖时可调用 [`SystemContext::apply_commands`]，或使用
+//!   [`Schedule::with_stage_command_flush`]。
+//! * 已知目标的结构命令只移交涉及的分片，首次注册资源可直接发布新目录。
+//!   任意闭包、自定义 Bundle、重复争用后的回退和 [`SystemContext::with_world_mut`]
+//!   需要等待全部旧视图归还。并行成员的延迟命令在阶段结束时按注册顺序合并。
 //!
 //! ```
 //! use xihe::{Access, Schedule, Shard, SystemContext, SystemSpec, World, WorldHandle};
@@ -65,10 +69,16 @@ mod compute;
 pub mod context;
 mod directory;
 pub mod error;
+mod owner;
+mod publication;
+pub(crate) use owner::WorldOwner;
 pub mod schedule;
 pub mod system;
+mod wake;
+pub use wake::WakeQueue;
 pub mod work;
 mod world;
+pub(crate) use world::WorldEdit;
 pub use world::{WorldReadGuard, WorldView, WorldWriteGuard};
 
 pub use crate::ecs_core::Shard;

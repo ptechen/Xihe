@@ -24,6 +24,12 @@ pub(super) async fn plan_one(
                 });
             }
             let journal = world.resource::<Journal>().cloned();
+            // 已执行的写入在上方由 effect_pending 拦截。人工审批已提交，必须保留。
+            if agent.awaits_model()
+                && let Some(journal) = &journal
+            {
+                journal.discard_cancelled(entity, task.id);
+            }
             let calls = Calls {
                 world: ctx.world.clone(),
                 task_id: task.id,
@@ -41,21 +47,50 @@ pub(super) async fn plan_one(
                 pool: pool.clone(),
                 approver,
             };
-            if let (Some(request), Some(decision)) = (&agent.awaiting, &agent.decision) {
+            let service = agent.resolve_service(world, pool);
+            if let (Some(approval), Some(decision)) = (&agent.awaiting, &agent.decision) {
+                let request = &approval.request;
+                if request.agent != entity {
+                    return Some(Step::Fail {
+                        entity,
+                        error: AgentError::config("approval belongs to a different entity"),
+                    });
+                }
+                // 恢复时可以重新绑定服务。即使审批发生在切换前，回放也绝不能调用真实工具。
+                let replay = service.as_ref().and_then(|service| {
+                    crate::agent::ReplayProvider::source(service.shared().provider().as_ref())
+                        .cloned()
+                });
+                let replay = if let Some(source) = replay {
+                    let key = approval_key(
+                        &agent.correlation_name(),
+                        request.turn as usize,
+                        &request.call.id,
+                    );
+                    let Some(pending) = journal.as_ref().and_then(|j| j.pending_approval(&key))
+                    else {
+                        return Some(Step::Fail {
+                            entity,
+                            error: AgentError::config("missing pending request for replay"),
+                        });
+                    };
+                    Some((source, pending))
+                } else {
+                    None
+                };
                 return Some(Step::Resume(Box::new(Resume {
                     entity,
-                    correlation_name: agent.correlation_name(),
                     turn,
-                    request: request.clone(),
+                    pending: approval.clone(),
                     decision: decision.clone(),
+                    replay,
                     calls,
-                    journal,
                 })));
             }
             if let Err(error) = agent.guardrails.check(&agent.spend, agent.elapsed()) {
                 return Some(Step::Fail { entity, error });
             }
-            let Some(service) = agent.resolve_service(world, pool) else {
+            let Some(service) = service else {
                 return Some(Step::Fail {
                     entity,
                     error: AgentError::config(
@@ -64,13 +99,33 @@ pub(super) async fn plan_one(
                 });
             };
             let descriptors = agent.guardrails.filter_tools(calls.registry.descriptors());
+            let mut request = agent
+                .build_request(descriptors)
+                .with_correlation(agent.correlation_name(), turn);
+            let mut guidance = None;
+            if let Some(learning) = world.get::<Learning>(entity)
+                && let Some(sequence) = learning.sequence(task.id)
+            {
+                if let Some(source) =
+                    crate::agent::ReplayProvider::source(service.client().provider().as_ref())
+                {
+                    // 回放不产生验收证据，因此逐轮使用实际录下的提示，不根据当前状态猜测。
+                    if let Some(text) = source.guidance(&request, sequence) {
+                        Learning::apply_advice(&mut request, &text);
+                    }
+                } else if let Some(text) = learning.advice(turn, &request) {
+                    guidance = journal.as_ref().map(|_| {
+                        crate::agent::replay::Guidance::new(&request, sequence, text.clone())
+                    });
+                    Learning::apply_advice(&mut request, &text);
+                }
+            }
             Some(Step::Generate(Box::new(Generation {
                 entity,
                 turn,
                 client: service.shared(),
-                request: agent
-                    .build_request(descriptors)
-                    .with_correlation(agent.correlation_name(), turn),
+                request,
+                guidance,
                 calls,
                 format: agent.format.clone(),
                 repairs_left: agent.repairs_left,

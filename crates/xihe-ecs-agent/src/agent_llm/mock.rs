@@ -119,7 +119,7 @@ impl MockProvider {
         Self::with_script(Vec::new())
     }
 
-    /// 按顺序取用的答案；一旦耗尽，由 [`MockProvider::exhausted`] 决定。
+    /// 按顺序返回答案。脚本用完后默认重复最后一个答案，可用 [`MockProvider::with_exhausted`] 调整。
     pub fn with_script(script: impl IntoIterator<Item = Reply>) -> Self {
         Self {
             state: Arc::new(Mutex::new(MockState {

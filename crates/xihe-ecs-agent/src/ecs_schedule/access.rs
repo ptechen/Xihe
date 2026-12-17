@@ -12,6 +12,45 @@ pub(crate) enum Key {
     Resource(TypeId),
 }
 
+// 固定批次在编排时确定每个槽位交给谁。一个写者或多个读者由冲突检查保证。
+// 仅保存声明，实际存在的分片由每一代目录决定。
+pub(super) type Owners = BTreeMap<(Key, Option<Shard>), Vec<usize>>;
+
+#[derive(Debug)]
+pub(super) struct BatchAccess {
+    pub union: Access,
+    pub owners: Option<Owners>,
+}
+
+impl BatchAccess {
+    pub fn new<'a>(union: Access, requests: impl ExactSizeIterator<Item = &'a Access>) -> Self {
+        if requests.len() <= 1 || union.all_read || union.is_exclusive() {
+            return Self {
+                union,
+                owners: None,
+            };
+        }
+        let mut owners = Owners::new();
+        for (index, access) in requests.enumerate() {
+            for (&key, modes) in access.columns() {
+                match key {
+                    Key::Component(_) => {
+                        for shard in Shard::all().filter(|shard| modes.selected & shard.bit() != 0)
+                        {
+                            owners.entry((key, Some(shard))).or_default().push(index);
+                        }
+                    }
+                    Key::Resource(_) => owners.entry((key, None)).or_default().push(index),
+                }
+            }
+        }
+        Self {
+            union,
+            owners: Some(owners),
+        }
+    }
+}
+
 /// [`System`](crate::ecs_schedule::System) 声明的世界访问权限。
 ///
 /// 该声明同时决定并行阶段的兼容性和系统视图能获取的列。通用 read/write
@@ -40,6 +79,7 @@ pub struct Access {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Types {
+    tracked: Option<TypeId>,
     reads: HashSet<TypeId>,
     writes: HashSet<TypeId>,
     columns: BTreeMap<Key, Modes>,
@@ -97,11 +137,17 @@ impl Access {
         &self.types.columns
     }
 
+    pub(crate) fn declares_resource_write<T: 'static>(&self) -> bool {
+        self.columns()
+            .get(&Key::Resource(TypeId::of::<T>()))
+            .is_some_and(|modes| modes.written != 0)
+    }
+
     fn add(self, key: Key, write: bool) -> Self {
         self.select(key, u16::MAX, write)
     }
 
-    fn select(mut self, key: Key, mask: u16, write: bool) -> Self {
+    pub(super) fn select(mut self, key: Key, mask: u16, write: bool) -> Self {
         let types = Arc::make_mut(&mut self.types);
         let (Key::Component(id) | Key::Resource(id)) = key;
         if write {
@@ -127,6 +173,17 @@ impl Access {
             }
         }
         access
+    }
+
+    // 版本订阅仅用于运行时的整列只读索引。在移交分片的同一临界区内取得令牌。
+    pub(crate) fn tracked_component<T: 'static>() -> Self {
+        let mut access = Self::read_component::<T>();
+        Arc::make_mut(&mut access.types).tracked = Some(TypeId::of::<T>());
+        access
+    }
+
+    pub(super) fn tracks(&self, id: TypeId) -> bool {
+        self.types.tracked == Some(id)
     }
 
     /// 读取一个分片中的 T 组件。

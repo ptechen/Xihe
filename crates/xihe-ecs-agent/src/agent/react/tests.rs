@@ -1941,6 +1941,58 @@ async fn expired_approval_closes_only_unanswered_calls_before_the_next_question(
 }
 
 #[tokio::test]
+async fn a_manual_approval_cannot_authorize_a_replacement_tool() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    for before_approval in [false, true] {
+        let invoked = Arc::new(AtomicUsize::new(0));
+        let make_tool = || {
+            let counter = invoked.clone();
+            FnTool::new("write", "", move |_, _| {
+                counter.fetch_add(1, SeqCst);
+                ToolOutcome::text("unexpected")
+            })
+            .requiring_approval()
+        };
+        let mut registry = ToolRegistry::new();
+        registry.register(make_tool());
+        let provider = MockProvider::tool_then_answer("write", json!({}), "done");
+        let ctx = world_with(
+            provider.clone(),
+            registry,
+            ReactAgent::new("worker", "").ask("go"),
+        );
+        let journal = Journal::new();
+        ctx.insert_resource(journal.clone()).await;
+        let mut react = React::new();
+        react.run(ctx.clone()).await.unwrap();
+        ctx.with_world_mut(|world| {
+            let id = world.single::<ReactAgent>().unwrap();
+            if before_approval {
+                world
+                    .resource_mut::<ToolRegistry>()
+                    .unwrap()
+                    .register(make_tool());
+            }
+            assert!(world.get_mut::<ReactAgent>(id).unwrap().approve());
+            if !before_approval {
+                world
+                    .resource_mut::<ToolRegistry>()
+                    .unwrap()
+                    .register(make_tool());
+            }
+        })
+        .await;
+        react.run(ctx.clone()).await.unwrap();
+        let worker = only_agent(&ctx).await;
+        assert_eq!(invoked.load(SeqCst), 0);
+        assert_eq!((worker.spend().denied, worker.spend().tool_calls), (1, 0));
+        let (results, denied) = journal.lookup_tools(&provider.requests()[0]).unwrap();
+        assert!(results[0].1.is_refused());
+        assert_eq!(denied, 1);
+    }
+}
+
+#[tokio::test]
 async fn revoking_approval_while_waiting_for_a_tool_permit_prevents_execution() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     for readonly in [false, true] {
@@ -2025,6 +2077,125 @@ async fn cancelling_a_queued_approval_preserves_the_journal_for_resume() {
 }
 
 #[tokio::test]
+async fn queued_tools_must_still_be_registered_with_the_same_implementation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for readonly in [false, true] {
+        for replace in [false, true] {
+            let invoked = Arc::new(AtomicUsize::new(0));
+            let tool = || {
+                let count = invoked.clone();
+                let work = FnTool::new("work", "", move |_, _| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    ToolOutcome::text("unexpected")
+                });
+                if readonly { work.with_readonly() } else { work }
+            };
+            let mut registry = ToolRegistry::new();
+            registry.register(tool());
+            let provider = MockProvider::tool_then_answer("work", json!({}), "done");
+            let ctx = world_with(
+                provider.clone(),
+                registry,
+                ReactAgent::new("worker", "").ask("go"),
+            );
+            let pool = ExecutionPool::new(1, 1, 1);
+            ctx.insert_resource(pool.clone()).await;
+            let permit = pool.tool().await;
+            let mut react = React::new();
+            let mut run = Box::pin(react.run(ctx.clone()));
+            assert!(futures::poll!(&mut run).is_pending());
+            assert_eq!(provider.call_count(), 1);
+            ctx.with_world_mut(|world| {
+                let registry = world.resource_mut::<ToolRegistry>().unwrap();
+                if replace {
+                    registry.register(tool()).unwrap();
+                } else {
+                    registry.unregister("work").unwrap();
+                }
+            })
+            .await;
+            drop(permit);
+            run.await.unwrap();
+            let agent = only_agent(&ctx).await;
+            assert_eq!(invoked.load(Ordering::SeqCst), 0);
+            assert_eq!((agent.spend().denied, agent.spend().tool_calls), (1, 0));
+            assert_eq!(agent.answer(), Some("done"));
+        }
+    }
+}
+
+#[tokio::test]
+#[cfg(feature = "persist")]
+async fn nested_barriers_run_once_and_revocation_during_recording_prevents_the_call() {
+    use crate::ecs_schedule::{
+        Schedule, SystemSpec,
+        system::{EffectBarrier, EffectSink},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[derive(Default)]
+    struct Marker {
+        count: AtomicUsize,
+        revoke: bool,
+    }
+    #[async_trait::async_trait]
+    impl EffectSink for Marker {
+        async fn record(&self, world: &WorldHandle, _: Entity, _: u64) -> SysResult {
+            self.count.fetch_add(1, SeqCst);
+            if self.revoke {
+                world
+                    .with_resource_or_default::<ToolRegistry, _>(|tools| {
+                        tools.unregister("write");
+                    })
+                    .await;
+            }
+            Ok(())
+        }
+    }
+    struct Checkpoint(EffectBarrier);
+    #[async_trait::async_trait]
+    impl System for Checkpoint {
+        fn effect_barrier(&self) -> Option<EffectBarrier> {
+            Some(self.0.clone())
+        }
+        async fn run(&mut self, _: SystemContext) -> SysResult {
+            Ok(())
+        }
+    }
+    let called = Arc::new(AtomicUsize::new(0));
+    let written = called.clone();
+    let mut tools = ToolRegistry::new();
+    tools.register(FnTool::new("write", "", move |_, _| {
+        written.fetch_add(1, SeqCst);
+        ToolOutcome::text("unexpected")
+    }));
+    let mut ctx = world_with(
+        MockProvider::tool_then_answer("write", json!({}), "done"),
+        tools,
+        ReactAgent::new("worker", "").ask("go"),
+    );
+    let inherited = Arc::new(Marker::default());
+    let shared = Arc::new(Marker::default());
+    let local = Arc::new(Marker {
+        revoke: true,
+        ..Default::default()
+    });
+    ctx.extend_effect_barriers([inherited.clone() as EffectBarrier, shared.clone()]);
+    let mut inner = Schedule::new();
+    inner
+        .add(SystemSpec::new("react", React::new()))
+        .add(SystemSpec::new("shared", Checkpoint(shared.clone())))
+        .add(SystemSpec::new("local", Checkpoint(local.clone())));
+    inner.execute(&ctx).await.unwrap();
+    for sink in [inherited, shared, local] {
+        assert_eq!(sink.count.load(SeqCst), 1);
+    }
+    assert_eq!(ctx.effect_barriers.len(), 2);
+    assert_eq!(called.load(SeqCst), 0);
+    assert_eq!(only_agent(&ctx).await.spend().denied, 1);
+}
+
+#[tokio::test]
 async fn deadline_is_checked_again_after_a_tool_permit_becomes_available() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     for readonly in [false, true] {
@@ -2094,17 +2265,28 @@ async fn an_old_queue_deadline_cannot_fail_a_new_or_extended_task() {
                 }
             })
             .await;
-        // 两种情况下都让旧的时限到期，区分任务身份校验和时限复核。
+        // 旧时限到期后，新任务仍等待下一帧，延长时限的原任务则继续等许可。
         tokio::time::sleep(Duration::from_millis(60)).await;
-        tokio::time::timeout(Duration::from_secs(1), run)
-            .await
-            .unwrap()
-            .unwrap();
+        if !replace {
+            assert!(futures::poll!(&mut run).is_pending());
+        }
         let current = only_agent(&ctx).await;
         assert_eq!(current.status(), AgentStatus::Working);
         assert!(current.error().is_none());
         assert_eq!(provider.call_count(), 0);
         drop(held);
+        tokio::time::timeout(Duration::from_secs(1), run)
+            .await
+            .unwrap()
+            .unwrap();
+        let current = only_agent(&ctx).await;
+        if replace {
+            assert_eq!(current.status(), AgentStatus::Working);
+            assert_eq!(provider.call_count(), 0);
+        } else {
+            assert_eq!(current.answer(), Some("done"));
+            assert_eq!(provider.call_count(), 1);
+        }
     }
 }
 
@@ -2139,26 +2321,752 @@ async fn changing_models_while_queued_reacquires_a_permit_before_folding_or_gene
                 agent.unwrap().model = Some("b".into());
             })
             .await;
-        drop(held_a);
         assert!(
             tokio::time::timeout(Duration::from_millis(20), &mut run)
                 .await
                 .is_err()
         );
         assert_eq!(a.call_count() + b.call_count(), 0);
-        let reclaimed = tokio::time::timeout(Duration::from_secs(1), pool.model("a"))
-            .await
-            .expect("requeued work releases the original model permit");
-        drop(reclaimed);
         drop(held_b);
         tokio::time::timeout(Duration::from_secs(1), run)
             .await
             .unwrap()
             .unwrap();
+        drop(held_a);
         let result = only_agent(&ctx).await;
         assert_eq!(result.status(), AgentStatus::Finished);
         assert_eq!(result.conversation().fold_count() > 0, fold);
         assert_eq!(a.call_count(), 0);
         assert_eq!(b.call_count(), 1 + usize::from(fold));
     }
+}
+
+#[tokio::test]
+async fn cancelled_generation_before_a_write_can_resume_with_a_new_or_repeated_reply() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Wait;
+    #[async_trait::async_trait]
+    impl Approver for Wait {
+        async fn decide(&self, _: &ApprovalRequest) -> Decision {
+            std::future::pending().await
+        }
+    }
+
+    for (wait_for_slot, next_id) in [(true, "original"), (false, "new")] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let mut registry = ToolRegistry::new();
+        registry.register(
+            FnTool::new("write", "", move |_, _| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                ToolOutcome::text("ok")
+            })
+            .requiring_approval(),
+        );
+        let reply = |id: &str| Reply::tools(vec![ToolCall::new(id, "write", json!({}))]);
+        let provider =
+            MockProvider::with_script([reply("original"), reply(next_id), Reply::text("done")]);
+        let ctx = world_with(
+            provider.clone(),
+            registry,
+            ReactAgent::new("a", "").ask("go"),
+        );
+        let pool = ExecutionPool::new(1, 1, 1);
+        let journal = Journal::new();
+        ctx.insert_resource(pool.clone()).await;
+        ctx.insert_resource(journal.clone()).await;
+        let permit = pool.tool().await;
+        let mut react = if wait_for_slot {
+            React::new().with_approver(AlwaysApprove)
+        } else {
+            React::new().with_approver(Wait)
+        };
+        let mut run = Box::pin(react.run(ctx.clone()));
+        assert!(futures::poll!(&mut run).is_pending());
+        assert_eq!(journal.len(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        drop(run);
+        drop(permit);
+        React::new()
+            .with_approver(AlwaysApprove)
+            .run(ctx.clone())
+            .await
+            .unwrap();
+        let agent = only_agent(&ctx).await;
+        assert_eq!(agent.answer(), Some("done"), "{:?}", agent.error());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let (results, _) = journal.lookup_tools(&provider.requests()[0]).unwrap();
+        assert_eq!(results[0].0.id, next_id);
+    }
+}
+
+#[tokio::test]
+async fn legacy_echo_journal_replays_both_the_response_and_tool_results() {
+    use crate::agent::ReplayProvider;
+    // 由 df80a347 的 EchoTool、MockProvider 和 Journal::to_bytes 生成。
+    for (bytes, mixed) in [
+        (
+            include_bytes!("../../../tests/fixtures/echo-df80a347.json").as_slice(),
+            false,
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/mixed-df80a347.json").as_slice(),
+            true,
+        ),
+    ] {
+        let journal = Journal::from_bytes(bytes).unwrap();
+        let journal = Journal::from_bytes(&journal.to_bytes().unwrap()).unwrap();
+        let mut registry = ToolRegistry::new();
+        registry.register(EchoTool);
+        if mixed {
+            registry.register(
+                FnTool::new("custom", "", |_, _| panic!("must replay")).with_parameters(
+                    json!({"type":"object","properties":{},"additionalProperties":false}),
+                ),
+            );
+            registry.register(
+                FnTool::new("open", "", |_, _| panic!("must replay"))
+                    .with_parameters(json!({"type":"object","properties":{}})),
+            );
+        }
+        let mut world = World::new();
+        world.insert_resource(registry);
+        world.insert_resource(LlmService::from_provider(ReplayProvider::new(journal)));
+        world.spawn_with((ReactAgent::new("scribe", "").ask("echo"),));
+        let ctx = SystemContext::new(WorldHandle::new(world));
+        React::new().run(ctx.clone()).await.unwrap();
+        let agent = only_agent(&ctx).await;
+        assert_eq!(agent.answer(), Some("recorded"), "{:?}", agent.error());
+        assert_eq!(agent.spend().tool_calls, 1);
+    }
+}
+
+#[tokio::test]
+async fn full_steps_do_not_reserve_a_shared_model_permit_during_approval() {
+    use tokio::sync::Semaphore;
+    struct Wait {
+        started: Arc<Semaphore>,
+        resume: Arc<Semaphore>,
+    }
+    #[async_trait::async_trait]
+    impl Approver for Wait {
+        async fn decide(&self, _: &ApprovalRequest) -> Decision {
+            self.started.add_permits(1);
+            self.resume.acquire().await.unwrap().forget();
+            Decision::Approved
+        }
+    }
+    let pool = ExecutionPool::new(2, 1, 1);
+    let mut world = World::new();
+    let model = MockProvider::with_script((0..3).map(|_| Reply::tool("write", json!({}))));
+    let mut registry = ToolRegistry::new();
+    registry
+        .register(FnTool::new("write", "", |_, _| ToolOutcome::text("ok")).requiring_approval());
+    world.insert_resource(registry);
+    world.insert_resource(LlmService::from_provider(model.clone()));
+    world.insert_resource(pool.clone());
+    for name in ["a", "b", "c"] {
+        world.spawn_with((ReactAgent::new(name, "").with_model(name).ask("go"),));
+    }
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let started = Arc::new(Semaphore::new(0));
+    let resume = Arc::new(Semaphore::new(0));
+    let mut react = React::new().with_steps(1).with_approver(Wait {
+        started: started.clone(),
+        resume: resume.clone(),
+    });
+    let mut first = Box::pin(react.run(ctx));
+    tokio::select! {
+        result = &mut first => panic!("unexpected completion: {result:?}"),
+        permit = started.acquire_many(2) => permit.unwrap().forget(),
+        _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("approvals never started"),
+    }
+    assert_eq!(model.call_count(), 2);
+    let other = world_with(
+        MockProvider::text("ready"),
+        ToolRegistry::new(),
+        ReactAgent::new("other", "").ask("go"),
+    );
+    other.insert_resource(pool).await;
+    tokio::time::timeout(Duration::from_secs(1), React::new().run(other.clone()))
+        .await
+        .expect("a queued lane reserved the other world's model permit")
+        .unwrap();
+    assert_eq!(only_agent(&other).await.answer(), Some("ready"));
+    resume.add_permits(3);
+    tokio::time::timeout(Duration::from_secs(2), first)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(model.call_count(), 3);
+}
+
+#[tokio::test]
+async fn an_approval_cannot_follow_a_component_to_another_entity() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = Arc::new(AtomicUsize::new(0));
+    let mut registry = ToolRegistry::new();
+    for name in ["approved", "tail"] {
+        let count = count.clone();
+        let tool = FnTool::new(name, "", move |_, _| {
+            count.fetch_add(1, Ordering::SeqCst);
+            ToolOutcome::text("unexpected")
+        });
+        registry.register(if name == "approved" {
+            tool.requiring_approval()
+        } else {
+            tool
+        });
+    }
+    let provider = MockProvider::with_script([Reply::tools(vec![
+        ToolCall::new("1", "approved", json!({})),
+        ToolCall::new("2", "tail", json!({})),
+    ])]);
+    let ctx = world_with(provider, registry, ReactAgent::new("worker", "").ask("go"));
+    let mut react = React::new();
+    react.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|world| {
+        let id = world.single::<ReactAgent>().unwrap();
+        let mut worker = world.get::<ReactAgent>(id).unwrap().clone();
+        assert!(worker.approve());
+        world.despawn(id);
+        assert_ne!(id, world.spawn_with((worker,)));
+    })
+    .await;
+    react.run(ctx.clone()).await.unwrap();
+    let agent = only_agent(&ctx).await;
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert_eq!(agent.status(), AgentStatus::Failed);
+    assert!(agent.error().unwrap().contains("approval"));
+}
+
+#[tokio::test]
+async fn queued_work_observes_repeated_model_changes_and_default_service_replacement() {
+    for replace_service in [false, true] {
+        let mut pool = ExecutionPool::new(1, 3, 1);
+        let a = MockProvider::text("a").with_model("a");
+        let b = MockProvider::text("b").with_model("b");
+        let c = MockProvider::text("c").with_model("c");
+        pool.register("a", LlmService::from_provider(a.clone()), 1);
+        pool.register("b", LlmService::from_provider(b.clone()), 1);
+        pool.register("c", LlmService::from_provider(c.clone()), 1);
+        let _held_a = pool.model("a").await;
+        let _held_b = pool.model("b").await;
+        let agent = ReactAgent::new("worker", "").ask("go");
+        let ctx = world_with(a.clone(), ToolRegistry::new(), agent);
+        ctx.insert_resource(pool).await;
+        let id = ctx.world.read().await.single::<ReactAgent>().unwrap();
+        let mut react = React::new();
+        let mut run = Box::pin(react.run(ctx.clone()));
+        assert!(futures::poll!(&mut run).is_pending());
+        if replace_service {
+            ctx.world
+                .insert_resource(LlmService::from_provider(c.clone()))
+                .await;
+        } else {
+            for name in ["b", "c"] {
+                ctx.world
+                    .with_component_mut::<ReactAgent, _>(id, |agent| {
+                        agent.unwrap().model = Some(name.into());
+                    })
+                    .await;
+                if name == "b" {
+                    assert!(futures::poll!(&mut run).is_pending());
+                }
+            }
+        }
+        tokio::time::timeout(Duration::from_secs(1), run)
+            .await
+            .expect("a free route must wake the queue")
+            .unwrap();
+        assert_eq!(only_agent(&ctx).await.answer(), Some("c"));
+        assert_eq!(a.call_count() + b.call_count(), 0);
+        assert_eq!(c.call_count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn queued_work_honors_an_added_or_shortened_deadline() {
+    for initial in [
+        Guardrails::new(),
+        Guardrails::new().with_time_limit(Duration::from_secs(60)),
+    ] {
+        let provider = MockProvider::text("unexpected");
+        let pool = ExecutionPool::new(1, 1, 1);
+        let _held = pool.model("busy").await;
+        let ctx = world_with(
+            provider.clone(),
+            ToolRegistry::new(),
+            ReactAgent::new("worker", "")
+                .with_guardrails(initial)
+                .ask("go"),
+        );
+        ctx.insert_resource(pool).await;
+        let id = ctx.world.read().await.single::<ReactAgent>().unwrap();
+        let mut react = React::new();
+        let mut run = Box::pin(react.run(ctx.clone()));
+        assert!(futures::poll!(&mut run).is_pending());
+        ctx.world
+            .with_component_mut::<ReactAgent, _>(id, |agent| {
+                agent.unwrap().guardrails =
+                    Guardrails::new().with_time_limit(Duration::from_millis(80));
+            })
+            .await;
+        tokio::time::timeout(Duration::from_secs(1), run)
+            .await
+            .expect("new deadline did not wake the queue")
+            .unwrap();
+        assert!(only_agent(&ctx).await.error().unwrap().contains("time_ms"));
+        assert_eq!(provider.call_count(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_locked_route_refresh_does_not_block_other_shards_or_their_deadlines() {
+    let mut pool = ExecutionPool::new(1, 4, 1);
+    let mut world = World::new();
+    let mut agents = Vec::new();
+    let mut held = Vec::new();
+    for id in ["locked", "free", "limited"] {
+        let model = MockProvider::text("finished").with_model(id);
+        pool.register(id, LlmService::from_provider(model), 1);
+        let limit = if id == "limited" {
+            Guardrails::new().with_time_limit(Duration::from_millis(100))
+        } else {
+            Guardrails::new()
+        };
+        agents.push(
+            world.spawn_with((ReactAgent::new(id, "")
+                .with_model(id)
+                .with_guardrails(limit)
+                .ask("go"),)),
+        );
+        held.push(pool.model(id).await);
+    }
+    assert_ne!(Shard::of(agents[0]), Shard::of(agents[1]));
+    assert_ne!(Shard::of(agents[0]), Shard::of(agents[2]));
+    world.insert_resource(pool);
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut react = React::new();
+    let mut run = Box::pin(react.run(ctx.clone()));
+    assert!(futures::poll!(&mut run).is_pending());
+    let mut view = ctx
+        .world
+        .view(&Access::write_shard::<ReactAgent>(Shard::of(agents[0])))
+        .await;
+    view.get_mut::<ReactAgent>(agents[0])
+        .unwrap()
+        .observe("editing");
+    assert!(futures::poll!(&mut run).is_pending());
+    drop(held.remove(1));
+    let check = async {
+        loop {
+            let done = ctx
+                .world
+                .with_component::<ReactAgent, _>(agents[1], |a| {
+                    a.unwrap().status() == AgentStatus::Finished
+                })
+                .await;
+            let expired = ctx
+                .world
+                .with_component::<ReactAgent, _>(agents[2], |a| {
+                    a.unwrap().error().is_some_and(|e| e.contains("time_ms"))
+                })
+                .await;
+            if done && expired {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        result = &mut run => panic!("unexpected completion: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(1), check) => result.expect("unrelated shard was stalled"),
+    }
+    drop(view);
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(1), run)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn stop_releases_a_blocked_route_read_before_writing_all_agents() {
+    let pool = ExecutionPool::new(1, 1, 1);
+    let _held = pool.model("busy").await;
+    let ctx = world_with(
+        MockProvider::text("unexpected"),
+        ToolRegistry::new(),
+        ReactAgent::new("a", "").ask("go"),
+    );
+    ctx.insert_resource(pool).await;
+    let id = ctx.world.read().await.single::<ReactAgent>().unwrap();
+    let mut react = React::new();
+    let mut run = Box::pin(react.run(ctx.clone()));
+    assert!(futures::poll!(&mut run).is_pending());
+    let mut view = ctx
+        .world
+        .view(&Access::write_shard::<ReactAgent>(Shard::of(id)))
+        .await;
+    view.get_mut::<ReactAgent>(id).unwrap().observe("changed");
+    assert!(futures::poll!(&mut run).is_pending());
+    ctx.stop_token().stop("stop during refresh");
+    assert!(futures::poll!(&mut run).is_pending());
+    drop(view);
+    tokio::time::timeout(Duration::from_secs(1), run)
+        .await
+        .expect("stale reader blocked shutdown")
+        .unwrap();
+    assert!(only_agent(&ctx).await.error().unwrap().contains("stopped"));
+}
+
+#[tokio::test]
+async fn an_edit_of_a_shard_neighbor_cannot_consume_the_only_step() {
+    let mut pool = ExecutionPool::new(1, 3, 1);
+    let mut world = World::new();
+    let free = MockProvider::text("ready");
+    pool.register(
+        "locked",
+        LlmService::from_provider(MockProvider::text("released")),
+        1,
+    );
+    pool.register("free", LlmService::from_provider(free.clone()), 1);
+    let held_a = pool.model("locked").await;
+    let held_b = pool.model("free").await;
+    let a = world.spawn_with((ReactAgent::new("a", "").with_model("locked").ask("go"),));
+    world.spawn_with((ReactAgent::new("b", "").with_model("free").ask("go"),));
+    world.spawn_many(Shard::COUNT - 2);
+    let other = world.spawn_with((ReactAgent::new("other", ""),));
+    assert_eq!(Shard::of(a), Shard::of(other));
+    world.insert_resource(pool);
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut react = React::new();
+    let mut run = Box::pin(react.run(ctx.clone()));
+    assert!(futures::poll!(&mut run).is_pending());
+    let mut view = ctx
+        .world
+        .view(&Access::write_shard::<ReactAgent>(Shard::of(other)))
+        .await;
+    view.get_mut::<ReactAgent>(other)
+        .unwrap()
+        .observe("editing");
+    drop(held_a);
+    assert!(futures::poll!(&mut run).is_pending());
+    drop(held_b);
+    tokio::select! {
+        result = &mut run => panic!("unexpected completion: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(1), async {
+            while free.call_count() == 0 { tokio::task::yield_now().await; }
+        }) => result.expect("unrelated model could not run"),
+    }
+    drop(view);
+    tokio::time::timeout(Duration::from_secs(1), run)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn resident_names_cannot_shadow_generated_graph_correlations() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for (run, attempt, name) in [
+        (0, 0, "child/job"),
+        (0, 0, "graph/0/0/child/job"),
+        (0, 1, "retry/1/child/job"),
+        (1, 0, "graph/1/0/child/job"),
+    ] {
+        let count = Arc::new(AtomicUsize::new(0));
+        let invoked = count.clone();
+        let mut tools = ToolRegistry::new();
+        tools.register(FnTool::new("sample", "", move |_, _| {
+            invoked.fetch_add(1, Ordering::SeqCst);
+            ToolOutcome::text("same")
+        }));
+        let reply = Reply::tools(vec![ToolCall::new("1", "sample", json!({}))]);
+        let model = MockProvider::with_script([reply.clone(), reply]);
+        let ctx = world_with(model.clone(), tools, ReactAgent::new(name, "").ask("go"));
+        ctx.insert_resource(Journal::new()).await;
+        let mut react = React::new().with_steps(1);
+        react.run(ctx.clone()).await.unwrap();
+        ctx.with_world_mut(|world| {
+            let old = world.single::<ReactAgent>().unwrap();
+            world.despawn(old);
+            let mut child = ReactAgent::new("child/job", "").ask("go");
+            child.assign_graph_node("job", run, attempt, true);
+            world.spawn_with((child,));
+        })
+        .await;
+        react.run(ctx.clone()).await.unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 2, "{name}");
+        let requests = model.requests();
+        assert_ne!(requests[0].correlation, requests[1].correlation);
+    }
+}
+
+#[test]
+fn unversioned_recordings_keep_reserved_names_and_first_graph_results_distinct() {
+    let old = Journal::new();
+    let request = |name: &str| {
+        GenerationRequest::new("")
+            .with_user("go")
+            .with_correlation(name, 0)
+    };
+    let names = [
+        "agent/a",
+        "agent/agent/a",
+        "graph/0/0/child/job",
+        "retry/a",
+        "child/job",
+    ];
+    for name in names {
+        let input = request(name);
+        old.record(&input, &GenerationResponse::text(name)).unwrap();
+        old.record_tools(
+            &input,
+            vec![(
+                ToolCall::new("1", "sample", json!({})),
+                ToolOutcome::text(name),
+            )],
+            0,
+        )
+        .unwrap();
+    }
+    let mut data: Value = serde_json::from_slice(&old.to_bytes().unwrap()).unwrap();
+    data.as_object_mut().unwrap().remove("correlation_version");
+    data.as_object_mut().unwrap().remove("descriptor_version");
+    let loaded = Journal::from_bytes(&serde_json::to_vec(&data).unwrap()).unwrap();
+    for journal in [
+        loaded.clone(),
+        Journal::from_bytes(&loaded.to_bytes().unwrap()).unwrap(),
+    ] {
+        for name in names {
+            let mut agent = ReactAgent::new(name, "");
+            if name == "child/job" {
+                agent.assign_graph_node("job", 0, 0, true);
+            }
+            let req = request(&agent.correlation_name());
+            assert_eq!(journal.lookup(&req).unwrap().content, name);
+            assert_eq!(journal.lookup_tools(&req).unwrap().0[0].1.text, name);
+        }
+    }
+}
+
+#[tokio::test]
+async fn all_queued_tools_keep_their_identity_across_multiple_manual_approvals() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    for approve in [false, true] {
+        let replacement_calls = Arc::new(AtomicUsize::new(0));
+        let mut tools = ToolRegistry::new();
+        for name in ["first", "second", "last"] {
+            tools.register(
+                FnTool::new(name, "", |_, _| ToolOutcome::text("ok")).requiring_approval(),
+            );
+        }
+        let model = MockProvider::with_script([
+            Reply::tools(vec![
+                ToolCall::new("1", "first", json!({})),
+                ToolCall::new("2", "second", json!({})),
+                ToolCall::new("3", "last", json!({})),
+                ToolCall::new("4", "missing", json!({})),
+            ]),
+            Reply::text("done"),
+        ]);
+        let ctx = world_with(
+            model.clone(),
+            tools,
+            ReactAgent::new("worker", "").ask("go"),
+        );
+        let journal = Journal::new();
+        ctx.insert_resource(journal.clone()).await;
+        let mut react = React::new();
+        react.run(ctx.clone()).await.unwrap();
+        ctx.with_world_mut(|world| {
+            for name in ["last", "missing"] {
+                let calls = replacement_calls.clone();
+                world
+                    .resource_mut::<ToolRegistry>()
+                    .unwrap()
+                    .register(FnTool::new(name, "", move |_, _| {
+                        calls.fetch_add(1, SeqCst);
+                        ToolOutcome::text("unauthorized")
+                    }));
+            }
+            let id = world.single::<ReactAgent>().unwrap();
+            let worker = world.get_mut::<ReactAgent>(id).unwrap();
+            assert!(if approve {
+                worker.approve()
+            } else {
+                worker.reject("no")
+            });
+        })
+        .await;
+        react.run(ctx.clone()).await.unwrap();
+        ctx.with_world_mut(|world| {
+            let id = world.single::<ReactAgent>().unwrap();
+            let worker = world.get_mut::<ReactAgent>(id).unwrap();
+            assert_eq!(worker.awaiting().unwrap().tool(), "second");
+            assert!(worker.approve());
+        })
+        .await;
+        react.run(ctx.clone()).await.unwrap();
+        let worker = only_agent(&ctx).await;
+        assert_eq!(worker.answer(), Some("done"));
+        assert_eq!(replacement_calls.load(SeqCst), 0);
+        let (results, denied) = journal.lookup_tools(&model.requests()[0]).unwrap();
+        assert_eq!(denied, if approve { 2 } else { 3 });
+        assert!(results[1].1.ok);
+        assert!(results[2..].iter().all(|(_, result)| result.is_refused()));
+    }
+}
+
+#[test]
+fn terminal_agents_stop_the_clock_and_restart_for_a_fresh_task() {
+    for status in ["text", "parsed", "failure"] {
+        let mut agent = ReactAgent::new("worker", "").ask("first");
+        agent.previous_elapsed = Duration::from_secs(10);
+        match status {
+            "text" => agent.finish("done"),
+            "parsed" => agent.finish_parsed("{}".into(), json!({})),
+            _ => agent.fail_with("failure"),
+        }
+        let elapsed = agent.elapsed();
+        assert!(elapsed >= Duration::from_secs(10));
+        assert!(agent.started.is_none());
+        assert_eq!(agent.elapsed(), elapsed);
+        agent.push_question("next");
+        assert!(agent.started.is_some());
+        assert_eq!(agent.previous_elapsed, Duration::ZERO);
+    }
+}
+
+#[tokio::test]
+async fn writeback_and_tool_intents_progress_while_observer_and_graph_are_shared() {
+    use crate::{GraphDriver, GraphTask};
+    let mut world = World::new();
+    let entity = world.spawn_with((ReactAgent::new("worker", ""),));
+    let mut graph = TaskGraph::default();
+    graph.add(GraphTask::new("job", "worker", "go")).unwrap();
+    world.insert_resource(graph);
+    world.insert_resource(Work::new());
+    world.insert_resource(Observer::new().with_retention(3));
+    world.insert_resource(LlmService::from_provider(MockProvider::tool_then_answer(
+        "write",
+        json!({}),
+        "done",
+    )));
+    let mut tools = ToolRegistry::new();
+    tools.register(FnTool::new("write", "", |_, _| ToolOutcome::text("saved")));
+    world.insert_resource(tools);
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut driver = GraphDriver;
+    driver.run(ctx.clone()).await.unwrap();
+    let shared = ctx
+        .world
+        .view(&Access::read_resource::<Observer>().and_read_resource::<TaskGraph>())
+        .await;
+    let mut react = React::new();
+    let mut run = Box::pin(react.run(ctx.clone()));
+    let completed = async {
+        loop {
+            if ctx
+                .world
+                .with_component::<ReactAgent, _>(entity, |agent| {
+                    agent.unwrap().answer() == Some("done")
+                })
+                .await
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        result = &mut run => panic!("publication must wait for the observer view: {result:?}"),
+        _ = completed => (),
+        _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("global resource blocked a shard write"),
+    }
+    assert_eq!(
+        shared
+            .resource::<Observer>()
+            .unwrap()
+            .snapshot()
+            .model_calls,
+        0
+    );
+    drop(shared);
+    run.await.unwrap();
+    driver.run(ctx.clone()).await.unwrap();
+    let world = ctx.world.read().await;
+    assert_eq!(
+        world.resource::<TaskGraph>().unwrap().state("job"),
+        Some(&crate::TaskState::Finished("done".into()))
+    );
+    let observer = world.resource::<Observer>().unwrap();
+    assert_eq!(observer.snapshot().model_calls, 2);
+    assert_eq!(observer.snapshot().tool_calls, 1);
+    assert_eq!(observer.snapshot().agent_events, 1);
+    assert_eq!(observer.len(), 3);
+    assert!(
+        observer
+            .events()
+            .windows(2)
+            .all(|w| w[0].seq + 1 == w[1].seq)
+    );
+}
+
+#[tokio::test]
+async fn cancelled_publication_preserves_completed_events_exactly_once() {
+    let ctx = world_with(
+        MockProvider::text("ok"),
+        ToolRegistry::new(),
+        ReactAgent::new("worker", "").ask("go"),
+    );
+    ctx.insert_resource(Observer::new()).await;
+    let held = ctx.world.view(&Access::read_resource::<Observer>()).await;
+    let mut react = React::new();
+    let mut run = Box::pin(react.run(ctx.clone()));
+    assert!(futures::poll!(&mut run).is_pending());
+    drop(run);
+    drop(held);
+    assert_eq!(only_agent(&ctx).await.answer(), Some("ok"));
+    ctx.world
+        .with_resource_or_default::<Observer, _>(|observer| {
+            observer.note("next", "after cancellation");
+            observer.flush();
+            assert_eq!(observer.snapshot().model_calls, 1);
+            assert_eq!(observer.snapshot().agent_events, 1);
+            assert_eq!(observer.len(), 3);
+            assert!(matches!(
+                observer.events().last().unwrap().kind,
+                EventKind::Note { .. }
+            ));
+        })
+        .await;
+}
+
+#[test]
+fn independent_agent_writebacks_share_no_exclusive_resources() {
+    let a = agent_access(Entity::from_raw(0, 0));
+    let b = agent_access(Entity::from_raw(1, 0));
+    for left in [
+        &a.writeback,
+        &a.begin_effect,
+        &a.commit_effect,
+        &a.fold_writeback,
+    ] {
+        for right in [
+            &b.writeback,
+            &b.begin_effect,
+            &b.commit_effect,
+            &b.fold_writeback,
+        ] {
+            assert!(!left.conflicts(right));
+        }
+        assert!(!left.conflicts(&Access::write_resource::<Observer>()));
+    }
+    assert!(
+        a.commit_effect
+            .conflicts(&Access::write_resource::<TaskGraph>())
+    );
 }

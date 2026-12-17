@@ -12,6 +12,11 @@ Everything lives in the `xihe` crate. Modules carry an `ecs_` or `agent_` prefix
 | `xihe::ecs_schedule` | Systems, stages, deferred commands, per-system tracing spans, the stop token |
 | `xihe::agent_llm` | Chat requests, providers, a scripted mock |
 | `xihe::agent_memory` | Embeddings, a vector store, conversation windows |
+| `xihe::agent_learning` | Per-agent experience, feedback and optional task evaluation |
+| `xihe::agent_skill` | Bounded tool sequences, branches and composition |
+| `xihe::agent_evaluation` | Isolated benchmarks and paired strategy comparisons |
+| `xihe::agent_cluster` | Durable jobs and authenticated workers with the `cluster` feature |
+| `xihe::agent_evolution` | Candidate validation, strategy versions and rollback |
 | `xihe::agent` | Tools, guardrails, structured output, the ReAct loop |
 | `xihe::agent_orchestrator` | Handoffs, semantic routing, a supervisor, fan-out, task graphs and child agents |
 | `xihe::agent_observer` | An event log and a snapshot |
@@ -93,6 +98,141 @@ app.world_mut()
 assert_eq!(app.run(4).await?, StopReason::Settled);
 ```
 
+## Learning from verified tasks
+
+Run the offline example to watch the model request change after validation and
+return to baseline after two rejected answers. The example clears the conversation
+between tasks and checks scripted answers against a reference table.
+
+```bash
+cargo run -p xihe --example learning
+```
+
+Learning is opt-in. Attach `Learning` to the same entity as the agent. Register
+`LearningSystem` immediately after ReAct, before any system that reassigns or
+despawns the worker. Use one entity per task family and trust boundary. Children
+start without a learning component.
+
+```rust
+use xihe::{MockProvider, prelude::*};
+
+let mut app = App::new();
+app.add(LlmPlugin::new(LlmService::from_provider(MockProvider::text("A")))).await?;
+app.add(ReactPlugin::new(4)).await?;
+app.add(LearningSystem::new()).await?;
+let id = app.world_mut().spawn_with((
+    ReactAgent::new("warehouse", "Return only the slot ID.").ask("Slot for red?"),
+    Learning::new(),
+));
+app.run(4).await?;
+
+// The host obtains the expected value independently.
+let answer = app.world().get::<ReactAgent>(id).unwrap().answer();
+let verdict = if answer == Some("A") { Feedback::Accepted } else { Feedback::Rejected };
+let learning = app.world_mut().get_mut::<Learning>(id).unwrap();
+if let Some(sample) = learning.experiences().back() {
+    learning.feedback(sample.key(), verdict);
+}
+```
+
+For automatic grading, install `LearningSystem::new().with_evaluator(|entity,
+experience, answer| ...)`. The synchronous check runs after ECS guards are released.
+Return `Some(Feedback::Accepted)` only when a trusted check passes. Return `None` for
+deferred review and retain that experience's key. Repeated or expired feedback
+is ignored. A finished answer alone earns no credit.
+
+- **Memory** keeps the latest 64 task summaries by default. They include timing,
+  spend, tool names and feedback. Arguments, outputs and questions stay out of
+  learning records. The ordinary conversation and journal still contain them.
+  `Feedback::Prefer(AnswerStyle::Concise)` records a style preference in this window.
+  Tool errors, denials and structured corrections produce a fixed hint for the
+  next task.
+- **Discovery** nominates a complete sequence after two verified successes.
+  The trace accepts up to 16 tool names of 1–64 ASCII letters, digits, underscores
+  or hyphens. Longer or invalid traces contribute no skill. These limits apply to
+  learning only. Replays and reused journal tool results supply no new evidence.
+- **Validation** requires a fresh task to independently use the same sequence and
+  pass verification. Candidates stay out of prompts. `Learning::propose` imports
+  a skill from another agent for local validation. The default selector looks
+  for shorter alternatives to an active sequence.
+- **Reuse** suggests the sequence on the first model turn of each task only
+  when every step is among the currently visible tools. The usual execution
+  budgets, permissions and approvals still apply. No tool runs automatically from a recorded sequence.
+- **Rollback** restores the previous version after two consecutive failures of
+  the active sequence. Rejected answers and tool errors on that sequence
+  count as failures. Call `Learning::rollback` to revert immediately for future
+  tasks. Each task keeps the guidance it started with.
+
+Use `Learning::with_policy` to change retention, discovery,
+validation and rollback thresholds. Set `discovery_successes` to zero to disable
+automatic nomination. With `persist`, SQLite checkpoints include the learning
+component, version history and in-flight trace. After restore, read fresh feedback
+keys from the restored experiences and reinstall the evaluator. Learning changes
+request guidance only. Model weights and ECS concurrency settings stay unchanged.
+
+When recording with `Journal`, ReAct saves the guidance used on each model turn.
+Replay the same task sequence with `Learning` attached, starting from the same
+task count. `ReplayProvider` supplies the recorded hints even when earlier feedback
+is unavailable. Replayed tasks add no learning evidence. Older journals without
+these hints may require a new recording if learning changed the original prompt.
+
+### Comparing strategies on held-out tasks
+
+Run the offline [evolution example](crates/xihe-ecs-agent/examples/evolution.rs)
+to discover a lookup sequence on two tasks and check it on two different tasks.
+
+```bash
+cargo run -p xihe --example evolution
+```
+
+Build a `Benchmark` from `Case::exact` or `Case::graded` with distinct IDs.
+Keep the validation set separate from discovery. Supply fixed JSON inputs and
+responses with `Case::fixture`. Each run creates a fresh app with only those
+tool fixtures. The host controls the model factory and grading function.
+A real provider can incur charges for every baseline and candidate run.
+The per-case timeout defaults to 60 seconds.
+
+`Benchmark::run` records scores, tool traces, errors, elapsed time, calls and
+tokens. `Learning::compete` deduplicates discovered and supplied sequences,
+including longer alternatives. A competition needs at least two cases and
+at least `validation_successes` cases. Each candidate must use its declared
+sequence and pass every case without tool errors or denials. Comparisons
+require matching providers and models and a completed baseline. Promotion
+requires higher quality without regression or equal quality with lower
+cost and no cost metric getting worse. Timing is informational.
+
+Use `Learning::require_benchmark()` on the agent and register an
+`EvolutionSystem` after `LearningSystem` for automatic evaluation.
+
+```rust
+let system = EvolutionSystem::new(entity, suite, model_factory)
+    .on_report(|reports, installed| {
+        println!("{} strategies, installed = {installed}", reports.len());
+    });
+app.add_system(SystemSpec::new("evolve", system));
+```
+
+For manual control, run the competition outside ECS guards and pass its
+result to `Learning::promote`. A new trial, feedback, rollback or restore
+invalidates outstanding comparisons. Reinstall the benchmark, model factory
+and systems after restore. Use `SkillPlan::Choose` and `SkillPlan::Chain`
+with `resolve` to build a candidate from named branches and host parameters.
+The result still goes through normal tool visibility and permission checks.
+
+### Layered memory
+
+`Learning::new().with_layers(32, 128)` keeps up to 32 facts and 32 procedure
+summaries for up to 128 subsequent task starts. `working_memory()` returns
+guidance frozen for the current trial. `experiences()` retains the original
+episode window. `procedures()` aggregates verified outcomes by tool sequence.
+Late feedback contributes to counts without replacing newer corrections.
+
+Use `remember_fact(key, value, None, related_skill)` to add a fact. Updating it
+requires its current version from `fact(key)`. A stale version fails without
+overwriting the value. `related_procedure(key)` looks up the associated
+summary. Fact values stay out of automatic prompts. SQLite checkpoints
+include these layers, so protect the checkpoint as application data.
+
 ## Orchestration
 
 Handoffs, routing, fan-out and a supervisor are ordinary systems, so a team is
@@ -128,8 +268,8 @@ asserts on it through the facade alone.
 
 `Schedule::plan` groups consecutive compatible `SystemSpec::compute` systems
 when the schedule is built. A conflicting access or an async system starts
-a new stage. Use separate calls to `plan` to express dependencies that
-`Access` cannot infer, including a dependency on a deferred command.
+a new stage. Use separate calls to `plan` for independent groups that must
+run in a particular order.
 `Schedule::add` keeps sequential ordering. `Schedule::parallel` checks an
 explicit group and rejects conflicts.
 
@@ -166,28 +306,117 @@ schedule.plan("age-and-count", updates.chain([count]));
 The example runs the shard updates in one batch, applies the commands in
 registration order, then counts the remaining entities. A compute closure
 runs on the Tokio blocking pool with an exclusive or shared view of each
-declared partition. Workers take no component or resource locks. A short
-directory mutex coordinates handoff and return with external handles.
-Views share a structural read guard. Register resources before parallel
-work when possible. First registration, structural command application,
-child creation and cleanup, and `ctx.with_world_mut(...)` require exclusive
-structural access.
+declared partition. Each component shard and resource has its own handoff
+lock and wait queue. The scheduler maps declared shards to their readers or
+writer when it builds a compute batch. It acquires the selected slots in a
+fixed order and releases their locks before the workers run. A blocked batch
+waits without holding any columns.
+
+Each view keeps its generation of the entity index and column directory.
+The driver briefly withdraws the directory to publish structural changes.
+Typed inserts, removals, despawns and tuple spawns can reuse unrelated slots
+while existing views keep working. Consecutive spawns follow the allocator's
+free list. A spawn after a despawn in the same batch reserves every shard of
+its component types. A busy commit queues for the affected slots first.
+Repeated contention, arbitrary command closures, custom bundles and explicit
+World writes require a full boundary that waits for all generations to return.
+Cancelling a wait leaves queued commands available for a later commit.
+
+By default, `Schedule::execute` commits queued structural changes at frame end.
+A later stage that declares access to a component affected by `spawn`,
+`despawn`, `insert` or `remove` first commits the queue in order.
+For same-stage dependencies, entity counts or arbitrary command closures, use
+`ctx.apply_commands().await` where the results are needed.
+`Schedule::new().with_stage_command_flush()` restores per-stage commits.
+
+The runtime registers its observer and work tracker before parallel execution
+when needed. Registering a new resource publishes a new directory. Use
+`ctx.with_resource::<T, _>(...)` to read a single resource. Release views
+before requesting `ctx.with_world_mut(...)` or flushing commands.
 
 For async systems, take a snapshot with `ctx.with_view(...).await`, release
 the view before I/O, and recheck the entity when applying results. Queries
 see only the selected component shards. Entity IDs remain world-wide.
 Custom `Fetch` implementations should use `Storages::get` and `cursor_of`.
 `storage_of` exposes only a contiguous, unpartitioned sparse set.
-`WorldHandle::read` and `write` return Xihe guards and `inner()` returns a
-handle reference.
+Standalone `WorldHandle::new` retains explicit read and write guards.
+In a driver-managed context, `try_write()` returns `None` and `write().await`
+requests a boundary through the owner. System handles are valid only for
+that driver run. Holding a live view over an await can delay a commit.
 
 A started compute closure runs to completion even if the caller is
-cancelled. In-place writes persist. Cancelled batches discard unpublished
-commands. If a compute batch fails, its buffered commands are discarded
-unless error isolation is enabled, in which case successful systems publish
-their commands. `without_command_flush` keeps published commands queued.
+cancelled. In-place writes persist. Each parallel member buffers its own
+deferred commands. The stage publishes them in registration order after all
+members finish. An explicit flush inside a member includes earlier stages and
+that member's commands. Sibling buffers stay private. Cancellation and stage
+failure discard unpublished commands. With error isolation enabled, successful
+members still publish their commands. `without_command_flush` keeps published
+commands queued.
+
+### Resident event loop
+
+Use `run_events` to keep an application waiting for work between frames.
+An idle app needs an initial signal. Explicitly mark entities when their
+inputs change or enqueue a component update together with its notification.
+
+```rust
+let id = app.world_mut().spawn_with((0_u32,));
+let wakes = app.wakes();
+app.add_system(SystemSpec::on_wake::<u32>("count", |_, value, _| *value += 1));
+app.commands().insert_and_wake(id, 8_u32, &wakes);
+app.run_events(1).await?;
+assert_eq!(app.world().get::<u32>(id), Some(&9));
+```
+
+`wakes.mark(id)` requests immediate processing. `after` and `at` schedule a
+timer. The earliest pending deadline wins for each entity. `cancel` removes a
+pending wake. All wake systems share the same frame batch and skip stale
+entity generations. An interrupted frame can redeliver events, so handlers
+with external effects need their own deduplication.
+
+Active `Work` keeps frames running. Ordinary systems still run each frame.
+Only wake systems restrict their component lookups to notified entities.
+Use the stop token to interrupt an idle wait. The frame budget counts
+executed frames. `App::run` retains its usual return-on-settle behavior.
+
+### External commands and snapshots
+
+Get external handles before calling `App::run`. The driver drains
+`App::commands()` in order at the start of each frame. Commands received
+during a frame cause another frame while the budget allows. Pending commands
+survive a stop or an exhausted budget and run on the next invocation.
+
+```rust
+use xihe::{App, ReactAgent};
+
+let mut app = App::new();
+let count = app.watch(|world| world.count::<ReactAgent>());
+let commands = app.commands();
+let before = count.load();
+commands.spawn((ReactAgent::new("worker", ""),));
+app.run(1).await?;
+assert_eq!(*before, 0);
+assert_eq!(*count.load(), 1);
+```
+
+`App::watch` computes a projection at registration and after each successful
+frame. `WorldSnapshot::load()` returns an owned `Arc<T>`. Keeping it across
+frames does not hold any ECS columns. Project only the values you need,
+using owned copies for data that contains shared mutable state. The driver
+stops computing a projection when the last subscriber is dropped.
 
 ### ReAct concurrency
+
+ReAct keeps a per-shard index of agent names and runnable tasks. A write
+invalidates the affected shard. Subsequent reads reuse unchanged entries.
+Dispatch and learning request write access only to candidate shards. Duplicate
+agent names require checking ownership across the full agent column.
+
+Agent writebacks queue events for the current `Observer`. ReAct publishes the
+batch before returning. Cancelling a standalone run leaves completed events
+available to `Observer::flush()` or the next record. Tool intents update the
+assigned graph node while holding shared access to the graph. Graph snapshots
+copy the current flags.
 
 The caller sets the concurrency policy for ReAct. With no `ExecutionPool` in
 the world, every ready agent can proceed. The desktop app installs
@@ -207,7 +436,11 @@ Each ReAct system above can advance 64 steps at once. Agents using
 waits in its own queue. A step includes generation and its tools, or resuming
 a pending approval. If an agent changes models while queued, it releases the
 old slot and queues for the current model before summarising or generating.
-Model slots are released before tool execution.
+Queued tasks also pick up changes to the default model service and time
+limit. A task waiting to read an edited shard leaves other shards free to run.
+Model slots are released before tool execution. When all active steps are
+busy, pending requests for model slots are withdrawn so other worlds can
+use the shared pool.
 `ReactPlugin::new(4)` independently sets the number of rounds per agent per frame.
 A private `.with_service(...)` takes precedence over the registered service.
 
@@ -215,21 +448,36 @@ A private `.with_service(...)` takes precedence over the registered service.
 stream backpressure and tools. A queued timeout applies only to the task that
 set it and is checked against its current limit at writeback. An agent parked
 for manual approval consumes no slots. Its deadline is checked when it resumes.
+ReAct checks the registered tool instance when a slot becomes available and
+again after recording a write intent. Removing or replacing a queued tool
+causes that call to be refused, even if the replacement has the same name.
+Manual approvals stay bound to the tool instance that requested them.
 Async cancellation is cooperative. After dropping an `App::run` future, call
 `app.recover_world().await` before synchronous access if
 `app.needs_recovery()` is true. A subsequent `run` also recovers the world.
+If you cancel while waiting for async approval or a tool slot before any
+write starts, the next run can request a fresh model response for that step.
 Check external effects before retrying an interrupted write.
 
 Install a `Journal` resource to record model responses and tool results.
+Each table partitions records by key. Exports take a consistent snapshot in
+a fixed partition order and serialize entries in key order.
 `ReplayProvider::new(journal)` reads both from that journal. If a tool round
-times out or its results are missing or inconsistent, replay stops. On timeout,
+times out or its results are missing or inconsistent, replay stops. When you
+restore a pending approval with a replay provider, the saved request, completed
+results and new decision must match the recording. Replay never runs the
+remaining tools. On timeout,
 the agent and observer retain model usage and completed tool calls. The
-conversation marks missing results in the original request order.
+conversation marks missing results in the original request order. Replay
+also accepts older recordings made before the default tool schema began
+rejecting undeclared arguments. Compatibility applies only to the original
+entries. Appending new recordings preserves their exact tool schemas.
 
 Tool descriptors built with `ToolDescriptor::new` allow only declared arguments.
 Custom schemas supplied with `with_parameters` allow extra keys by default.
 Set `additionalProperties` to `false` to reject them or supply a schema for
-their values.
+their values. Both named and extra fields support type unions such as
+`{"type": ["string", "null"]}`.
 
 ## Task graphs
 
@@ -250,30 +498,94 @@ app.run(16).await?;
 let result = app.world().resource::<TaskGraph>().unwrap().state("report");
 ```
 
-The driver validates dependencies, runs ready tasks by priority and appends
-predecessor results in declaration order. Child agents inherit the parent's
-role, model, guardrails and output format, start fresh conversations and are
+The driver validates dependencies and appends predecessor results in declaration
+order. ReAct queues ready graph workers by descending priority, breaking ties
+by node ID. Independent agents keep their positions in the initial queue.
+Priority leaves running steps and per-model capacity limits unchanged.
+In the default sequential schedule, child creation and cleanup commit with
+their graph assignments at frame end or before a dependent system such as
+ReAct. Standalone, parallel and error-isolated graph drivers commit directly.
+Child agents inherit the parent's role, model, guardrails and output format,
+start fresh conversations and are
 removed when their tasks finish. Each child has its own budget. Use
 `.retries(n)` and `.fallback(name)` only for work that is safe to repeat.
+The fallback gets one attempt, even if the primary worker disappears with
+retries left.
+
+Each world numbers graph runs in the order they first dispatch a task.
+Journal keys distinguish the graph run, node, attempt and worker, including
+when a resident worker handles several nodes with identical prompts.
+Checkpoints preserve the sequence and pending approvals. To replay from
+the beginning, run the graphs in the same order in a fresh world.
+Older recordings that only identify a resident by name cannot reliably
+distinguish nodes and may need to be recorded again. The journal prefixes
+resident names starting with `graph/`, `retry/` or
+`agent/` with `agent/` to keep them distinct from generated identifiers.
+Tools and external bindings still see the original name. Older recordings
+did not distinguish a child from a resident with the same name. The loader
+treats legacy `child/<id>` and `retry/<n>/child/<id>` keys as graph tasks.
+
 The graph checks the entity generation and task ID before collecting a result
 or removing a child. A missing worker affects only its node and dependents.
 A child can be recreated if its parent is available and its name is free.
 A replacement worker or a new task on the same entity is left untouched.
-If a write was interrupted, the graph skips retries and fallback both after
-in-process cancellation and after a restart. Running nodes in older checkpoints
-without a verifiable assignment fail without recycling or redispatching.
+The graph tracks unconfirmed writes on each assignment. It skips retries
+and fallback after an interruption, even if the worker was removed before
+the graph collected its result or a checkpoint was taken. If an older
+checkpoint lacks the task identity needed to verify a running assignment, restoration fails
+both the node and its active agent task. The worker entity is retained.
 
 `SemanticRouter::new(&roster, embedder, min_score).await?` indexes descriptions
 using a supplied `Arc<dyn Embedder>`. Its `.task(id, question).await?` returns
 `None` below the cosine similarity threshold. Supply a semantic embedding model
 for meaning-based matching. The built-in hashing embedder measures lexical overlap.
 
+`InMemoryStore` scores and ranks records against an immutable snapshot.
+Writers share unchanged records with active searches. Hit counters update
+only if the current record still matches the version that was scored.
+
+### Planning a team by capability
+
+Attach a `WorkerProfile` to each participating resident agent. Offers specify
+a capability, positive cost, prerequisite capabilities and an instruction.
+
+```rust
+app.world_mut().spawn_with((
+    ReactAgent::new("reader", ""),
+    WorkerProfile::default().offer("facts", 1, &[], "Collect facts"),
+));
+app.world_mut().spawn_with((
+    ReactAgent::new("writer", ""),
+    WorkerProfile::default().offer("report", 2, &["facts"], "Summarize the facts"),
+));
+let graph = TaskGraph::plan(app.world(), "report", "Weekly update", 1)?;
+app.insert_resource(graph);
+app.add_system(SystemSpec::new("graph", GraphDriver));
+app.add(ReactPlugin::new(4)).await?;
+app.run(16).await?;
+```
+
+The planner estimates each offer's cost by adding prerequisite costs and
+breaks ties by worker name. Shared prerequisites execute once. The driver
+checks offers before dispatch and can replan after pending workers finish.
+It excludes failed assignments, reuses completed results and considers
+new offers. The last argument to `plan` is the replan budget. Use zero for
+work that cannot safely repeat. Unresolved writes block automatic replanning.
+Profiles, the request and graph state are included in SQLite checkpoints.
+An offer affects routing only. Each worker retains its own tool permissions.
+
 ## SQLite checkpoints
 
 Enable `persist` and register the checkpoint as the last system for automatic
 saves at frame boundaries. It applies queued ECS commands before the frame
 snapshot. Use a separate slot for each active run and clone the checkpoint
-when sharing it across systems.
+when sharing it across systems. A nested schedule inherits checkpoints
+from its parent through the supplied system context. Sharing the same
+checkpoint instance across schedules records each write intent once.
+Each `SqliteCheckpoint::open` starts a dedicated thread for its connection.
+Clones share the same queue. Submitted operations run in order even if the
+caller drops the acknowledgement future. The worker drains the queue and
+exits once all handles and World bindings are released.
 
 ```rust
 use xihe::{SqliteCheckpoint, SystemSpec};
@@ -284,6 +596,10 @@ app.run(16).await?;
 ```
 
 For manual saves, call `checkpoint.save(app.world()).await?` between frames.
+With a shared world, use the full read guard returned by `WorldHandle::read`.
+Manual saves reject views restricted to selected columns or shards.
+Automatic saves and first-time tool intents release their World view before
+waiting for a busy slot. They read the current state once the slot is available.
 A successful save or restore binds that World to the slot for subsequent tool
 calls, even if you drop the checkpoint handle. Saving to a different slot
 switches the manual binding. Previous slots remain historical snapshots.
@@ -295,17 +611,30 @@ New tasks need a full snapshot to establish their identity and graph assignment.
 If persistence fails, the tool stays uncalled. The next full save commits the
 results and clears the corresponding markers in one transaction.
 
+If another worker triggers a snapshot while an async approver is still
+deciding and no tool effect has begun, the waiting worker resumes from its
+last committed step. The model and approver may be called again. During a
+pending manual approval, `push_question`, `ask` and `observe` queue inputs
+in order. They survive a restart and follow all tool results in that batch.
+
 On restart, install the systems, tools, model services and pool in a fresh app.
 Call `checkpoint.restore(app.world_mut()).await?` before adding agents. It returns
 a name-to-entity map for rebuilding external references. The checkpoint includes
 ReAct state, budgets, pending requests, the task graph, journal and a memory
 snapshot. Memory is restored into an in-memory store. Rebind private services
 and custom embedders with `bind_service` and `bind_embedder`. Pending approvals
-require confirmation again. If a tool's intent was saved without the result,
+require confirmation again. Restore binds each request to the installed tool.
+If you install tools later, run ReAct once to bind them before approving.
+An earlier approval prompts for confirmation again when the tool is bound.
+The loader upgrades older approval keys using the original request, including
+when node names or tool call IDs contain colons.
+If a tool's intent was saved without the result,
 the agent resumes in the failed state and the graph skips automatic retries
 and fallback for that task. The tool may or may not have started. Check its
 external effects before retrying. Elapsed downtime counts against task deadlines.
-Saving rejects non-finite memory values and preserves the previous checkpoint.
+Saving rejects inconsistent approval state and non-finite memory values.
+It also checks that the entire snapshot can be decoded before replacing
+the previous checkpoint, including deeply nested JSON answers.
 
 Keep the database private and trusted. Prompts, results and memories are
 stored in plaintext. A checkpoint cannot make an external side effect atomic
@@ -322,11 +651,48 @@ after a crash.
 - **Responsive cancellation** — the stop token is honoured mid-model-call, dropping the in-flight request instead of waiting it out.
 - **Observability** — `Observer` records frames, systems, models, tools and agents; `snapshot()` and `to_json()` export plain data.
 
+## Distributed workers
+
+The optional [cluster example](crates/xihe-ecs-agent/examples/cluster.rs)
+starts two local processes using temporary certificates, a SQLite queue and
+a mock model. It uses the loopback interface and needs no API key.
+
+```bash
+cargo run -p xihe --features cluster --example cluster
+```
+
+1. Open a `Coordinator` with a durable SQLite path and a lease duration from
+   300 ms to one day. Submit a `Job` with a stable ID, capability and prompt.
+   The same ID with different content is rejected. Read results with `status`.
+2. Bind a listener and call `serve` with a server identity and an `Enrollment`
+   per worker. TLS 1.3 authenticates both endpoints. The coordinator maps each
+   client certificate to one worker and one capability. Provide DER certificates
+   and PKCS#8 keys separately. Protect keys, prompts and stored outputs.
+3. Configure a `RemoteWorker` with the endpoint, server name, trusted certificate
+   and its own identity. `react_once` runs a text-only local agent. `run_once`
+   accepts an async handler and `serve` polls until stopped. The host chooses
+   worker concurrency. `with_connection_limit` bounds concurrent requests per
+   listener (default 128). Workers hold no connection while computing.
+
+Prompts and results are limited to 32 KiB each. Workers renew leases during
+execution. The coordinator accepts results only from the current worker and
+attempt before expiry. Expiry fails a job by default. `Job::idempotent(n)`
+allows up to `n` attempts including the first when a lease expires. External
+effects can outlive the lease, so use the job ID for downstream deduplication.
+
+`with_standby` adds a fallback for failed TCP connections. Both endpoints must
+share the same SQLite queue, lease settings, server identity and enrollments.
+A sent request is never automatically replayed on a second connection.
+This handles process restarts and endpoint outages while the database is
+available. Storage replication and host-level failover require separate
+infrastructure.
+
 ## Features
 
 - `openai` — the HTTP provider in `xihe::agent_llm`
 - `hitl` — a terminal approver for tools that require a person
 - `persist` — JSONL memory snapshots and SQLite task checkpoints
+- `cluster` — SQLite job coordination and mutual TLS transport, includes `persist`
 
 ```bash
 cargo test --workspace --all-features

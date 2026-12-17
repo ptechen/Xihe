@@ -470,8 +470,9 @@ impl RetentionPolicy {
             .map(|record| record.id)
             .collect();
         if records.len() - stale.len() > self.max_records {
+            let stale_ids: std::collections::HashSet<_> = stale.iter().copied().collect();
             let mut survivors: Vec<(f64, MemoryId)> = records
-                .filter(|record| !stale.contains(&record.id))
+                .filter(|record| !stale_ids.contains(&record.id))
                 .map(|record| (self.value(record, at), record.id))
                 .collect();
             survivors.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));

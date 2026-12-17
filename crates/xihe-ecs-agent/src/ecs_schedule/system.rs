@@ -89,7 +89,7 @@ pub trait System: Send + Sync {
         None
     }
 
-    /// 供同一调度器的系统在执行外部副作用之前调用，独立于帧末系统的节奏。
+    /// 供当前调度及嵌套调度的系统在执行外部副作用之前调用，独立于帧末系统的节奏。
     #[cfg(feature = "persist")]
     fn effect_barrier(&self) -> Option<EffectBarrier> {
         None

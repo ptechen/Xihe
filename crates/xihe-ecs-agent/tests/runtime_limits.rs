@@ -299,6 +299,102 @@ async fn a_full_stream_channel_is_bounded_by_the_task_deadline() {
 }
 
 #[tokio::test]
+async fn stream_timeout_counts_usage_before_waiting_for_the_receiver() {
+    use xihe::agent_llm::TokenUsage;
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let response = GenerationResponse::text("done").with_usage(TokenUsage::new(21, 4));
+    let provider = MockProvider::with_script([Reply::Response(response)]);
+    let mut app = App::new();
+    app.insert_resource(LlmService::from_provider(provider))
+        .insert_resource(Observer::new())
+        .insert_resource(Journal::new())
+        .add_system(SystemSpec::new(
+            "react",
+            React::new().with_bounded_stream(tx),
+        ));
+    let id = app.world_mut().spawn_with((ReactAgent::new("worker", "")
+        .with_guardrails(Guardrails::new().with_time_limit(Duration::from_millis(100)))
+        .ask("start"),));
+
+    timeout(Duration::from_secs(2), app.run(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rx.try_recv().unwrap().text, "done");
+    let agent = app.world().get::<ReactAgent>(id).unwrap();
+    assert!(agent.error().unwrap().contains("time_ms"));
+    assert_eq!(agent.answer(), None);
+    assert_eq!(agent.conversation().turns().len(), 1);
+    assert!(app.world().resource::<Journal>().unwrap().is_empty());
+    let spend = agent.spend();
+    assert_eq!(
+        (spend.turns, spend.input_tokens, spend.output_tokens),
+        (1, 21, 4)
+    );
+    let metrics = app.world().resource::<Observer>().unwrap().snapshot();
+    assert_eq!(
+        (
+            metrics.model_calls,
+            metrics.input_tokens,
+            metrics.output_tokens
+        ),
+        (1, 21, 4)
+    );
+}
+
+#[tokio::test]
+async fn stream_usage_is_billed_once_even_if_the_provider_fails_after_reporting_it() {
+    use xihe::agent_llm::{StreamBox, StreamChunk, TokenUsage};
+    struct Reporter(bool);
+    #[async_trait]
+    impl Provider for Reporter {
+        fn id(&self) -> &str {
+            "reporter"
+        }
+        fn default_model(&self) -> &str {
+            "sample"
+        }
+        async fn generate(&self, _: &GenerationRequest) -> Result<GenerationResponse, LlmError> {
+            unreachable!("stream only")
+        }
+        async fn stream(&self, _: &GenerationRequest) -> Result<StreamBox, LlmError> {
+            let mut chunks = vec![Ok(StreamChunk {
+                usage: Some(TokenUsage::new(13, 2)),
+                ..StreamChunk::text("done")
+            })];
+            if self.0 {
+                chunks.push(Err(LlmError::config("stream failed")));
+            }
+            Ok(Box::pin(futures::stream::iter(chunks)))
+        }
+    }
+    for failed in [false, true] {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let mut app = App::new();
+        app.insert_resource(LlmService::from_provider(Reporter(failed)))
+            .insert_resource(Observer::new())
+            .add_system(SystemSpec::new(
+                "react",
+                React::new().with_bounded_stream(tx),
+            ));
+        let id = app
+            .world_mut()
+            .spawn_with((ReactAgent::new("worker", "").ask("start"),));
+        app.run(1).await.unwrap();
+        let agent = app.world().get::<ReactAgent>(id).unwrap();
+        assert_eq!(agent.answer(), (!failed).then_some("done"));
+        assert_eq!((agent.turns(), agent.spend().total_tokens()), (1, 15));
+        let metrics = app.world().resource::<Observer>().unwrap().snapshot();
+        assert_eq!(
+            (metrics.model_calls, metrics.model_failures),
+            (1, u64::from(failed))
+        );
+        assert_eq!((metrics.input_tokens, metrics.output_tokens), (13, 2));
+    }
+}
+
+#[tokio::test]
 async fn cancelling_the_driver_keeps_the_world_and_releases_model_permits() {
     let mut app = app_with(MockProvider::echo("slow").with_latency(Duration::from_secs(60))).await;
     app.insert_resource(ExecutionPool::new(1, 1, 1));
@@ -623,7 +719,7 @@ async fn timed_out_tool_batch_never_replays_the_completed_write() {
 
 #[tokio::test]
 async fn cancelled_graph_write_never_retries_or_falls_back_in_process() {
-    for retry in [0, 2] {
+    for (retry, remove) in [(0, false), (2, false), (0, true), (2, true)] {
         let count = Arc::new(AtomicUsize::new(0));
         let mut tools = ToolRegistry::new();
         tools.register(InterruptedWrite(count.clone()));
@@ -640,6 +736,7 @@ async fn cancelled_graph_write_never_retries_or_falls_back_in_process() {
         app.world_mut().spawn_with((ReactAgent::new("lead", ""),));
         app.world_mut().spawn_with((ReactAgent::new("backup", ""),));
         app.insert_resource(graph)
+            .insert_resource(Journal::new())
             .insert_resource(tools)
             .insert_resource(LlmService::from_provider(model.clone()))
             .add_system(SystemSpec::new("graph", GraphDriver));
@@ -650,6 +747,29 @@ async fn cancelled_graph_write_never_retries_or_falls_back_in_process() {
                 .is_err()
         );
         assert_eq!(count.load(SeqCst), 1);
+        if remove {
+            let child = app
+                .world()
+                .query::<(Entity, &ReactAgent)>()
+                .find(|(_, a)| a.name() == "child/job")
+                .unwrap()
+                .0;
+            app.world_mut().despawn(child);
+            #[cfg(feature = "persist")]
+            {
+                // 已删除的工作者不会出现在下一次全量快照中，分派仍须保留写入标记。
+                let db = SqliteCheckpoint::open(":memory:", "lost").unwrap();
+                db.save(app.world()).await.unwrap();
+                let mut restored = App::new();
+                db.restore(restored.world_mut()).await.unwrap();
+                restored.add_system(SystemSpec::new("graph", GraphDriver));
+                restored.run(1).await.unwrap();
+                assert!(
+                    matches!(restored.world().resource::<TaskGraph>().unwrap().state("job"),
+                    Some(TaskState::Failed(reason)) if reason.contains("interrupted"))
+                );
+            }
+        }
         timeout(Duration::from_secs(1), app.run(6))
             .await
             .unwrap()

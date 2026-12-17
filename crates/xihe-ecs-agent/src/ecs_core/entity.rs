@@ -73,7 +73,7 @@ struct Slot {
 }
 
 /// 支撑 [`World`](crate::ecs_core::World) 的槽位表。
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Entities {
     slots: Vec<Slot>,
     free: Vec<u32>,
@@ -110,6 +110,15 @@ impl Entities {
             self.alive_count += 1;
             Entity::from_raw(index, 0)
         }
+    }
+
+    // 预览连续分配会使用的槽位。下一次 dealloc 后必须重新规划。
+    pub(crate) fn upcoming_slots(&self) -> impl Iterator<Item = u32> + '_ {
+        self.free
+            .iter()
+            .rev()
+            .copied()
+            .chain(self.slots.len() as u32..crate::ecs_core::world::MAX_ENTITIES as u32)
     }
 
     /// 按槽位顺序分配 `count` 个实体。

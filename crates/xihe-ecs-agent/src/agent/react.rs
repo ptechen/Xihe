@@ -52,6 +52,7 @@
 mod execution;
 mod folding;
 mod generation;
+mod index;
 mod outcome;
 mod planning;
 mod scheduling;
@@ -60,13 +61,14 @@ pub(crate) mod snapshot;
 
 use super::ExecutionPool;
 use crate::agent::pool::ModelPermit;
+use crate::{Learning, TaskGraph};
 use execution::{BatchProgress, Calls};
 use folding::fold_one;
 use outcome::apply;
 use planning::plan_one;
 use std::collections::HashMap;
 use std::fmt::{self, Display, Formatter};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::agent_llm::{
@@ -74,7 +76,7 @@ use crate::agent_llm::{
     ToolDescriptor,
 };
 use crate::agent_memory::{ConversationWindow, HeuristicSummariser, Speaker, Summariser, Turn};
-use crate::agent_observer::{EventKind, Observer};
+use crate::agent_observer::{EventKind, EventSender, Observer};
 use crate::ecs_core::{Entity, Shard};
 use crate::ecs_schedule::{Access, SysResult, System, SystemContext, Work};
 use futures::StreamExt;
@@ -88,24 +90,26 @@ use crate::agent::hitl::{ApprovalRequest, Approver, Decision};
 use crate::agent::llm::LlmService;
 use crate::agent::memory::MemoryService;
 use crate::agent::output::ResponseFormat;
-use crate::agent::replay::{Journal, approval_key};
-use crate::agent::tool::{ToolContext, ToolOutcome, ToolRegistry};
+use crate::agent::replay::{Journal, PendingApproval, approval_key, resident_name};
+use crate::agent::tool::{Tool, ToolContext, ToolOutcome, ToolRegistry};
 
 // 按操作借用列。规划、调度与写回之间不保留守卫。
+static INDEX_READ: LazyLock<Access> = LazyLock::new(Access::tracked_component::<ReactAgent>);
 static ROUTING: LazyLock<Access> =
     LazyLock::new(|| Access::read_component::<ReactAgent>().and_read_resource::<LlmService>());
 static PLANNING: LazyLock<Access> = LazyLock::new(|| {
     ROUTING
         .clone()
         .and_read_resource::<ToolRegistry>()
+        .and_read_component::<Learning>()
         .and_read_resource::<MemoryService>()
         .and_read_resource::<Journal>()
 });
-static AGENT_EVENTS: LazyLock<Access> =
-    LazyLock::new(|| Access::write_component::<ReactAgent>().and_write_resource::<Observer>());
+static AGENT_WRITE: LazyLock<Access> = LazyLock::new(Access::write_component::<ReactAgent>);
 static WRITEBACK: LazyLock<Access> = LazyLock::new(|| {
-    AGENT_EVENTS
+    AGENT_WRITE
         .clone()
+        .and_write_component::<Learning>()
         .and_read_resource::<ExecutionPool>()
         .and_read_resource::<Journal>()
         .and_read_resource::<LlmService>()
@@ -116,8 +120,11 @@ struct AgentAccess {
     routing: Access,
     planning: Access,
     writeback: Access,
+    check_tool: Access,
+    begin_effect: Access,
+    commit_effect: Access,
     folding: Access,
-    events: Access,
+    fold_writeback: Access,
 }
 
 fn agent_access(entity: Entity) -> &'static AgentAccess {
@@ -127,8 +134,15 @@ fn agent_access(entity: Entity) -> &'static AgentAccess {
                 routing: ROUTING.on_shard(shard),
                 planning: PLANNING.on_shard(shard),
                 writeback: WRITEBACK.on_shard(shard),
+                check_tool: Access::read_shard::<ReactAgent>(shard)
+                    .and_read_resource::<ToolRegistry>(),
+                begin_effect: Access::write_component::<ReactAgent>()
+                    .on_shard(shard)
+                    .and_read_resource::<ToolRegistry>()
+                    .and_read_resource::<TaskGraph>(),
+                commit_effect: WRITEBACK.on_shard(shard).and_read_resource::<TaskGraph>(),
                 folding: ROUTING.on_shard(shard).and_read_resource::<Journal>(),
-                events: AGENT_EVENTS.on_shard(shard),
+                fold_writeback: AGENT_WRITE.on_shard(shard),
             })
             .collect()
     });
@@ -219,16 +233,94 @@ struct TaskKey {
     id: u64,
 }
 
+// 弱引用只标识发起审批的实现，不延长已注销工具的生命周期。
+// 检查点只保存原始请求，恢复时重新绑定本进程的工具并要求重新审批。
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "persist",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(transparent)
+)]
+struct ParkedApproval {
+    request: ApprovalRequest,
+    #[cfg_attr(feature = "persist", serde(skip))]
+    // 缺少键表示恢复后尚待安装。显式 None 表示原始规划中工具就不存在。
+    tools: Arc<HashMap<String, Option<Weak<dyn Tool>>>>,
+}
+
+impl ParkedApproval {
+    fn new(request: ApprovalRequest, registry: &ToolRegistry, prior: Option<&Self>) -> Self {
+        // 后续审批沿用同一批工具的原始身份。初次挂起时也记录尚未注册的名称。
+        let tools = match prior {
+            Some(prior) => prior.tools.clone(),
+            None => Arc::new(
+                std::iter::once(&request.call)
+                    .chain(&request.remaining)
+                    .map(|call| {
+                        (
+                            call.name.clone(),
+                            registry.get(&call.name).map(Arc::downgrade),
+                        )
+                    })
+                    .collect(),
+            ),
+        };
+        Self { request, tools }
+    }
+
+    fn tool(&self) -> Option<&Weak<dyn Tool>> {
+        self.tools.get(self.request.tool())?.as_ref()
+    }
+
+    fn needs_binding(&self) -> bool {
+        std::iter::once(&self.request.call)
+            .chain(&self.request.remaining)
+            .any(|call| !self.tools.contains_key(&call.name))
+    }
+
+    fn bind_if_missing(&mut self, registry: Option<&ToolRegistry>) {
+        let Some(registry) = registry else { return };
+        // 检查点恢复后允许分批安装，已绑定、被撤销和原本不存在的工具均不可替换。
+        for call in std::iter::once(&self.request.call).chain(&self.request.remaining) {
+            if !self.tools.contains_key(&call.name)
+                && let Some(tool) = registry.get(&call.name)
+            {
+                Arc::make_mut(&mut self.tools)
+                    .insert(call.name.clone(), Some(Arc::downgrade(tool)));
+            }
+        }
+    }
+
+    fn matches_tool(&self, registry: &ToolRegistry, name: &str) -> bool {
+        self.tools
+            .get(name)
+            .and_then(Option::as_ref)
+            .zip(registry.get(name))
+            .is_some_and(|(original, live)| original.ptr_eq(&Arc::downgrade(live)))
+    }
+}
+
 /// 一个 ReAct 智能体携带的一切。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "persist", serde(remote = "Self"))]
 pub struct ReactAgent {
     name: String,
-    #[cfg_attr(feature = "persist", serde(default))]
+    #[cfg_attr(feature = "persist", serde(default = "ReactAgent::missing_task_id"))]
     task_id: u64,
+    // 仅作节点索引。恢复时由核对过实体世代和任务编号的分派重新绑定。
+    #[cfg_attr(feature = "persist", serde(skip))]
+    pub(crate) graph_node: Option<String>,
     #[cfg_attr(feature = "persist", serde(default))]
     attempt: usize,
+    #[cfg_attr(feature = "persist", serde(default))]
+    pub(crate) child_run: Option<u64>,
+    // 与运行时的节点绑定分开存储。恢复审批时需在实体重映射之前找到原始日志。
+    #[cfg_attr(
+        feature = "persist",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    resident_session: Option<String>,
     instructions: String,
     model: Option<String>,
     #[cfg_attr(feature = "persist", serde(skip))]
@@ -245,7 +337,12 @@ pub struct ReactAgent {
     error: Option<String>,
     format: ResponseFormat,
     repairs_left: usize,
-    awaiting: Option<ApprovalRequest>,
+    awaiting: Option<ParkedApproval>,
+    #[cfg_attr(
+        feature = "persist",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    deferred_input: Vec<String>,
     #[cfg_attr(feature = "persist", serde(skip))]
     decision: Option<Decision>,
     tool_errors: usize,
@@ -257,12 +354,21 @@ pub struct ReactAgent {
 }
 
 impl ReactAgent {
+    // 仅反序列化旧快照时使用，恢复到 World 之前会重新编号。0 是新建空闲组件的合法编号。
+    #[cfg(feature = "persist")]
+    pub(crate) fn missing_task_id() -> u64 {
+        u64::MAX
+    }
+
     /// 一个空闲智能体，以 `instructions` 作为其常驻系统提示词。
     pub fn new(name: impl Into<String>, instructions: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             task_id: 0,
+            graph_node: None,
             attempt: 0,
+            child_run: None,
+            resident_session: None,
             instructions: instructions.into(),
             model: None,
             service: None,
@@ -278,6 +384,7 @@ impl ReactAgent {
             format: ResponseFormat::Text,
             repairs_left: 0,
             awaiting: None,
+            deferred_input: Vec::new(),
             decision: None,
             tool_errors: 0,
             effect_pending: false,
@@ -295,17 +402,30 @@ impl ReactAgent {
         child
     }
 
-    pub(crate) fn with_attempt(mut self, attempt: usize) -> Self {
+    pub(crate) fn assign_graph_node(&mut self, node: &str, run: u64, attempt: usize, child: bool) {
+        self.graph_node = Some(node.to_owned());
         self.attempt = attempt;
-        self
+        self.child_run = child.then_some(run);
+        // 节点和工作者都可含斜线。用字节长度界定节点，避免分隔符歧义。
+        self.resident_session = (!child).then(|| {
+            format!(
+                "graph/{run}/{attempt}/worker/{}/{node}/{}",
+                node.len(),
+                self.name
+            )
+        });
     }
 
-    // 重建子智能体时轮号从零开始。只区分日志身份，工具和外部绑定仍使用原名。
+    // 工具和外部绑定仍使用原名。常驻智能体若使用内部前缀，连同转义前缀本身一起转义，
+    // 使生成、折叠和审批的日志键始终与图运行和子任务重试区分开。
     fn correlation_name(&self) -> String {
-        if self.attempt == 0 {
-            self.name.clone()
-        } else {
-            format!("retry/{}/{}", self.attempt, self.name)
+        match self.child_run {
+            Some(0) if self.attempt != 0 => format!("retry/{}/{}", self.attempt, self.name),
+            Some(run) => format!("graph/{run}/{}/{}", self.attempt, self.name),
+            None => self
+                .resident_session
+                .clone()
+                .unwrap_or_else(|| resident_name(&self.name)),
         }
     }
 
@@ -328,10 +448,18 @@ impl ReactAgent {
     }
 
     fn resolve_service(&self, world: &crate::World, pool: &ExecutionPool) -> Option<LlmService> {
+        self.service_for(Some(pool), world.resource())
+    }
+
+    fn service_for(
+        &self,
+        pool: Option<&ExecutionPool>,
+        default: Option<&LlmService>,
+    ) -> Option<LlmService> {
         self.service
             .clone()
-            .or_else(|| pool.service(self.model.as_deref()))
-            .or_else(|| LlmService::from_world(world))
+            .or_else(|| pool?.service(self.model.as_deref()))
+            .or_else(|| default.cloned())
     }
 
     /// 替换上限。
@@ -359,22 +487,32 @@ impl ReactAgent {
     /// 问智能体某事，若上一个任务已结束则开始一个新任务。
     #[must_use]
     pub fn ask(mut self, question: impl Into<String>) -> Self {
-        self.begin();
-        self.conversation.push_user(question);
-        self.status = AgentStatus::Working;
+        self.push_question(question);
         self
     }
 
-    /// 排入一个问题，而不推进构建器链。
+    /// 追加问题。审批期间保留原调用和决定，整批工具结束后按顺序提交新输入。
     pub fn push_question(&mut self, question: impl Into<String>) {
-        self.begin();
-        self.conversation.push_user(question);
-        self.status = AgentStatus::Working;
+        if self.awaiting.is_none() {
+            self.begin();
+            self.status = AgentStatus::Working;
+        }
+        self.observe(question);
     }
 
     /// 追加模型在回答前应看到的内容。
     pub fn observe(&mut self, content: impl Into<String>) {
-        self.conversation.push_user(content);
+        if self.awaiting.is_some() {
+            self.deferred_input.push(content.into());
+        } else {
+            self.conversation.push_user(content);
+        }
+    }
+
+    fn flush_input(&mut self) {
+        for question in self.deferred_input.drain(..) {
+            self.conversation.push_user(question);
+        }
     }
 
     /// 清零计数器并启动时钟，除非一个任务仍未结。
@@ -382,6 +520,10 @@ impl ReactAgent {
         let fresh = self.status.is_terminal() || self.status == AgentStatus::Idle;
         if fresh {
             self.task_id = next_task_id();
+            self.graph_node = None;
+            self.resident_session = None;
+            self.child_run = None;
+            self.attempt = 0;
             self.spend = Spend::default();
             self.previous_elapsed = Duration::ZERO;
             self.answer = None;
@@ -464,15 +606,12 @@ impl ReactAgent {
 
     /// 循环挂起时，正在等待人的请求。
     pub fn awaiting(&self) -> Option<&ApprovalRequest> {
-        self.awaiting.as_ref()
+        self.awaiting.as_ref().map(|pending| &pending.request)
     }
 
     /// 模型做出、正在等待人的那次调用。
     pub fn pending_call(&self) -> Option<&ToolCall> {
-        match self.awaiting.as_ref() {
-            Some(request) => Some(&request.call),
-            None => None,
-        }
+        self.awaiting().map(|request| &request.call)
     }
 
     /// 当前任务花费的墙钟时间。
@@ -528,6 +667,7 @@ impl ReactAgent {
     }
 
     /// 批准挂起的调用；无挂起或已开始执行时为 `false`。
+    /// 恢复后若工具尚未绑定，首次绑定时需要重新确认，旧决定不会放行新实现。
     pub fn approve(&mut self) -> bool {
         self.decide(Decision::Approved)
     }
@@ -609,8 +749,7 @@ impl ReactAgent {
             ResponseFormat::Json { .. } => serde_json::from_str(&answer).ok(),
         };
         self.answer = Some(answer);
-        self.awaiting = None;
-        self.decision = None;
+        self.close_pending();
     }
 
     /// 接受一个已被解析的模型回答。
@@ -618,8 +757,7 @@ impl ReactAgent {
         self.status = AgentStatus::Finished;
         self.answer = Some(answer);
         self.parsed = Some(value);
-        self.awaiting = None;
-        self.decision = None;
+        self.close_pending();
     }
 
     /// 以调用者可读的原因停止任务。
@@ -632,14 +770,23 @@ impl ReactAgent {
         self.status = AgentStatus::Failed;
         self.effect_interrupted |= std::mem::take(&mut self.effect_pending);
         self.error = Some(message.into());
+        self.close_pending();
+    }
+
+    fn close_pending(&mut self) {
+        // 终态时间只计算到本任务结束，不包含同帧内其他智能体的运行或等待。
+        self.previous_elapsed = self.elapsed();
+        self.started = None;
         // 助手已宣告整批调用。只补齐缺少的结果，既不重复已完成的调用，
         // 也不把中断当成执行成功或确认未执行。
         if let Some(pending) = self.awaiting.take() {
-            for call in std::iter::once(pending.call).chain(pending.remaining) {
+            let request = pending.request;
+            for call in std::iter::once(request.call).chain(request.remaining) {
                 self.record_missing_tool(call);
             }
         }
         self.decision = None;
+        self.flush_input();
     }
 
     fn record_missing_tool(&mut self, call: ToolCall) {
@@ -650,7 +797,7 @@ impl ReactAgent {
     }
 
     fn discard_pending(&self, journal: Option<&Journal>) {
-        if let (Some(request), Some(journal)) = (&self.awaiting, journal) {
+        if let (Some(request), Some(journal)) = (self.awaiting(), journal) {
             journal.take_pending(&approval_key(
                 &self.correlation_name(),
                 request.turn as usize,
@@ -660,7 +807,7 @@ impl ReactAgent {
     }
 
     /// 把循环挂起在 `request` 上，记住该调用以便恢复。
-    fn park(&mut self, request: ApprovalRequest) {
+    fn park(&mut self, request: ParkedApproval) {
         self.status = AgentStatus::AwaitingApproval;
         self.awaiting = Some(request);
         self.decision = None;
@@ -675,6 +822,7 @@ impl ReactAgent {
 /// 同时在飞的调用被逐个应用，日志以稳定的每智能体身份为每个键，
 /// 因此最终状态是确定的，尽管完成顺序不是。
 pub struct React {
+    index: Box<index::AgentIndex>,
     name: String,
     steps: usize,
     approver: Option<Arc<dyn Approver>>,
@@ -693,6 +841,7 @@ impl React {
     /// 每次激活把每个忙碌智能体推进至多 8 轮。
     pub fn new() -> Self {
         Self {
+            index: Box::default(),
             name: "react".to_string(),
             steps: 8,
             approver: None,
@@ -780,6 +929,47 @@ impl fmt::Debug for React {
     }
 }
 
+// 只在本次激活开始时取得发送端，分片写回不再借用 Observer。
+struct ReactFrame {
+    ctx: SystemContext,
+    events: Option<EventSender>,
+}
+
+impl std::ops::Deref for ReactFrame {
+    type Target = SystemContext;
+
+    fn deref(&self) -> &SystemContext {
+        &self.ctx
+    }
+}
+
+impl ReactFrame {
+    fn emit(&self, events: Vec<EventKind>) {
+        if let Some(sender) = &self.events
+            && !events.is_empty()
+        {
+            // 外部替换/移除观察器后，不把旧事件发送给新实例。
+            let _ = sender.send(events);
+        }
+    }
+
+    async fn publish(&self) {
+        if self
+            .events
+            .as_ref()
+            .is_some_and(|sender| !sender.is_closed())
+        {
+            self.world
+                .with_access(&Access::write_resource::<Observer>(), |view| {
+                    if let Some(observer) = view.resource_mut::<Observer>() {
+                        observer.flush();
+                    }
+                })
+                .await;
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl System for React {
     fn name(&self) -> &str {
@@ -790,43 +980,47 @@ impl System for React {
         PLANNING
             .clone()
             .merged(&WRITEBACK)
+            .and_read_resource::<TaskGraph>()
+            .and_write_resource::<Observer>()
             .and_write_resource::<Work>()
     }
 
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
         #[cfg(feature = "persist")]
         let mut ctx = ctx;
-        let limits = ctx
+        let (limits, events) = ctx
             .world
-            .with_access(&Access::read_resource::<ExecutionPool>(), |world| {
-                #[cfg(feature = "persist")]
-                if let Some(manual) = world.checkpoint.get()
-                    && !ctx
-                        .effect_barriers
-                        .iter()
-                        .any(|other| Arc::ptr_eq(other, &manual))
-                {
-                    let mut sinks = ctx.effect_barriers.to_vec();
-                    sinks.push(manual);
-                    ctx.effect_barriers = sinks.into();
-                }
-                world.resource::<ExecutionPool>().cloned()
-            })
-            .await
-            .unwrap_or_else(ExecutionPool::unlimited);
-        reject_duplicate_names(&ctx).await;
+            .clone()
+            .with_access(
+                &Access::read_resource::<ExecutionPool>().and_read_resource::<Observer>(),
+                |world| {
+                    #[cfg(feature = "persist")]
+                    ctx.extend_effect_barriers(world.checkpoint.get());
+                    (
+                        world
+                            .resource::<ExecutionPool>()
+                            .cloned()
+                            .unwrap_or_else(ExecutionPool::unlimited),
+                        world.resource::<Observer>().map(Observer::sender),
+                    )
+                },
+            )
+            .await;
+        let ctx = ReactFrame { ctx, events };
+        self.index.prepare(&ctx, &limits).await;
         if ctx.stop_token().is_stopped() {
             stop_agents(&ctx).await;
         } else {
             self.schedule(&ctx, &limits).await;
         }
-        update_work(&ctx, &self.name).await;
+        ctx.publish().await;
+        update_work(&ctx, &self.name, &mut self.index).await;
         Ok(())
     }
 }
 
 enum Advance {
-    Completed(Outcome),
+    Completed(Outcome, Option<bool>),
     Expired(Duration),
     Reroute,
 }
@@ -834,7 +1028,7 @@ enum Advance {
 impl React {
     async fn advance(
         &self,
-        ctx: &SystemContext,
+        ctx: &ReactFrame,
         task: TaskKey,
         limits: &ExecutionPool,
         permit: Option<ModelPermit>,
@@ -896,6 +1090,13 @@ async fn run_step(
     permit: Option<ModelPermit>,
     batch: &mut Option<BatchProgress>,
 ) -> Advance {
+    let replay = match &step {
+        Step::Generate(generation) => Some(
+            crate::agent::ReplayProvider::source(generation.client.provider().as_ref()).is_some(),
+        ),
+        Step::Resume(resume) => Some(resume.replay.is_some()),
+        Step::Fail { .. } => None,
+    };
     let outcome = match step {
         Step::Generate(generation) => {
             let Some(permit) = permit else {
@@ -912,7 +1113,7 @@ async fn run_step(
         }
         Step::Fail { entity, error } => Outcome::Failed { entity, error },
     };
-    Advance::Completed(outcome)
+    Advance::Completed(outcome, replay)
 }
 
 /// 欠世界一次模型调用的步骤。
@@ -921,6 +1122,7 @@ struct Generation {
     turn: usize,
     client: Arc<ChatClient>,
     request: GenerationRequest,
+    guidance: Option<crate::agent::replay::Guidance>,
     calls: Calls,
     format: ResponseFormat,
     repairs_left: usize,
@@ -932,12 +1134,11 @@ struct Generation {
 /// 继续一个人类已回答之挂起调用的步骤。
 struct Resume {
     entity: Entity,
-    correlation_name: String,
     turn: usize,
-    request: ApprovalRequest,
+    pending: ParkedApproval,
     decision: Decision,
+    replay: Option<(Journal, PendingApproval)>,
     calls: Calls,
-    journal: Option<Journal>,
 }
 
 enum Step {
@@ -964,12 +1165,13 @@ enum Outcome {
     },
     /// 模型调用了工具；其结果已准备好追加。
     Acted {
+        reused: bool,
         entity: Entity,
         turn: usize,
         response: Box<GenerationResponse>,
         results: Vec<(ToolCall, ToolOutcome)>,
         refused: usize,
-        parked: Option<ApprovalRequest>,
+        parked: Option<ParkedApproval>,
     },
     /// 一个挂起的调用已被决定；其结果已准备好追加。
     Observed {
@@ -977,21 +1179,18 @@ enum Outcome {
         turn: usize,
         results: Vec<(ToolCall, ToolOutcome)>,
         refused: usize,
-        parked: Option<ApprovalRequest>,
+        parked: Option<ParkedApproval>,
     },
     /// 任务已结束且未产出回答。
     Failed { entity: Entity, error: AgentError },
 }
 
-async fn update_work(ctx: &SystemContext, label: &str) {
+async fn update_work(ctx: &SystemContext, label: &str, index: &mut index::AgentIndex) {
     let busy = ctx
         .world
-        .with_access(&Access::read_component::<ReactAgent>(), |world| {
-            // 挂起的智能体等待的是人，而非算力；只有人类已决定的
-            // 挂起仍欠一次恢复。
-            world
-                .query::<&ReactAgent>()
-                .any(|agent| agent.status == AgentStatus::Working || agent.has_decision())
+        .with_access(&INDEX_READ, |view| {
+            index.refresh(view);
+            index.busy()
         })
         .await;
     ctx.world
@@ -1066,7 +1265,7 @@ fn tool_context(entity: Entity, agent: &ReactAgent, store: Option<&MemoryService
 }
 
 /// 告知每个忙碌的智能体：运行时正在关停。
-async fn stop_agents(ctx: &SystemContext) {
+async fn stop_agents(ctx: &ReactFrame) {
     let reason = ctx
         .stop_token()
         .reason()
@@ -1091,60 +1290,7 @@ async fn stop_agents(ctx: &SystemContext) {
                     });
                 }
             }
-            if let Some(observer) = world.resource_mut::<Observer>() {
-                for event in events {
-                    observer.record(event);
-                }
-            }
-        })
-        .await;
-}
-
-/// 失败重名的开放智能体。名字是关联标识（名字+轮）的一半，重名会让
-/// 两个智能体共享日志键，静默复用彼此的模型响应与工具结果——记录时
-/// 的冲突守卫只兜得住并发覆盖，兜不住顺序复用。名字所有权按所有
-/// lingering 实体判定（含终态者）：一个跑完仍留在世界中的智能体依旧
-/// 拥有其名字与日志键，复用它的新智能体会经 lookup_tools 静默接管旧
-/// 轨迹。按实体顺序保留每个名字的首个拥有者，只失败开放的后来者
-/// （终态者不被二次失败），使冲突在任何模型调用之前就响亮可见。
-/// 合法复用须先 despawn 旧实体或改名。
-async fn reject_duplicate_names(ctx: &SystemContext) {
-    use std::collections::hash_map::Entry;
-    ctx.world
-        .with_access(&AGENT_EVENTS, |world| {
-            let mut agents: Vec<(Entity, String)> = world
-                .query::<(Entity, &ReactAgent)>()
-                .map(|(entity, agent)| (entity, agent.name().to_string()))
-                .collect();
-            agents.sort_by_key(|(entity, _)| *entity);
-            let mut owners: HashMap<String, Entity> = HashMap::new();
-            let mut events = Vec::new();
-            for (entity, name) in agents {
-                match owners.entry(name.clone()) {
-                    Entry::Vacant(slot) => {
-                        slot.insert(entity);
-                    }
-                    Entry::Occupied(_) => {
-                        if let Some(agent) = world.get_mut::<ReactAgent>(entity)
-                            && agent.status.is_open()
-                        {
-                            agent.fail(&AgentError::config(format!(
-                                "duplicate agent name `{name}`: agent names must be unique, \
-                             so their correlation keys do not collide and share a journal"
-                            )));
-                            events.push(EventKind::Agent {
-                                name: agent.name().to_string(),
-                                status: agent.status.as_str().to_string(),
-                            });
-                        }
-                    }
-                }
-            }
-            if let Some(observer) = world.resource_mut::<Observer>() {
-                for event in events {
-                    observer.record(event);
-                }
-            }
+            ctx.emit(events);
         })
         .await;
 }

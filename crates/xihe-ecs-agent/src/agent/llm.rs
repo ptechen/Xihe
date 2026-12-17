@@ -47,6 +47,10 @@ impl LlmService {
         self.0.model().to_string()
     }
 
+    pub(crate) fn is_replay(&self) -> bool {
+        super::ReplayProvider::source(self.client().provider().as_ref()).is_some()
+    }
+
     /// 提供方自己的标识符，例如 `mock`。
     pub fn provider_id(&self) -> String {
         self.0.provider_id().to_string()

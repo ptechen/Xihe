@@ -662,6 +662,97 @@ async fn planned_batches_honor_external_readers_and_recompute_only_due_access() 
 }
 
 #[tokio::test]
+async fn mixed_parallel_publishes_computes_in_registration_order_even_when_cadence_changes() {
+    let (ctx, entity) = setup();
+    let finished = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = finished.clone();
+    let mut schedule = Schedule::new();
+    schedule
+        .parallel(
+            "mixed",
+            [
+                SystemSpec::compute(
+                    "first",
+                    Access::read_resource::<Velocity>(),
+                    move |_, commands| {
+                        commands.insert(entity, Position(10));
+                        Ok(())
+                    },
+                ),
+                SystemSpec::new("async", system("async", |_| async { Ok(()) }))
+                    .with_access(Access::empty())
+                    .every_frames(2),
+                SystemSpec::compute("second", Access::empty(), move |_, commands| {
+                    commands.insert(entity, Position(20));
+                    signal.notify_one();
+                    Ok(())
+                }),
+            ],
+        )
+        .unwrap();
+    let gate = ctx.world.view(&Access::write_resource::<Velocity>()).await;
+    let mut run = Box::pin(schedule.execute(&ctx));
+    tokio::select! {
+        result = &mut run => panic!("first compute should be blocked: {result:?}"),
+        result = timeout(Duration::from_secs(2), finished.notified()) => result.unwrap(),
+    }
+    // 第二个计算已结束，首个仍在等资源。阶段结束前不应有命令可以被外部刷新。
+    assert!(timeout(Duration::from_millis(20), &mut run).await.is_err());
+    assert_eq!(ctx.pending_commands(), 0);
+    drop(gate);
+    run.await.unwrap();
+    assert_eq!(
+        ctx.world.read().await.get::<Position>(entity),
+        Some(&Position(20))
+    );
+    ctx.advance_frame();
+    schedule.execute(&ctx).await.unwrap();
+    assert_eq!(
+        ctx.world.read().await.get::<Position>(entity),
+        Some(&Position(20))
+    );
+}
+
+#[tokio::test]
+async fn mixed_parallel_discards_unpublished_commands_on_failure_unless_isolated() {
+    for isolate in [false, true] {
+        let (ctx, entity) = setup();
+        let mut schedule = Schedule::new().without_command_flush();
+        if isolate {
+            schedule.isolate_system_errors();
+        }
+        ctx.commands.insert(entity, Velocity(77));
+        schedule
+            .parallel(
+                "mixed",
+                [
+                    SystemSpec::compute("ok", Access::empty(), move |_, commands| {
+                        commands.insert(entity, Position(99));
+                        Ok(())
+                    }),
+                    SystemSpec::new(
+                        "failure",
+                        system("failure", move |ctx| async move {
+                            ctx.commands.despawn(entity);
+                            Err(xihe::ecs_schedule::SystemError::new("failure", "failed"))
+                        }),
+                    )
+                    .with_access(Access::empty()),
+                ],
+            )
+            .unwrap();
+        assert_eq!(schedule.execute(&ctx).await.is_ok(), isolate);
+        assert_eq!(ctx.apply_commands().await, 1 + usize::from(isolate));
+        let world = ctx.world.read().await;
+        assert_eq!(world.get::<Velocity>(entity), Some(&Velocity(77)));
+        assert_eq!(
+            world.get::<Position>(entity),
+            Some(&Position(if isolate { 99 } else { 1 }))
+        );
+    }
+}
+
+#[tokio::test]
 async fn planned_failure_restores_exclusive_shards_and_discards_unpublished_commands() {
     let (ctx, entity) = setup();
     let mut schedule = Schedule::new();
@@ -827,4 +918,445 @@ async fn plan_keeps_async_systems_at_an_explicit_boundary() {
     assert_eq!(schedule.stages().len(), 3);
     assert!(!schedule.stages()[1].is_parallel());
     schedule.execute(&ctx).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_a_multi_slot_waiter_releases_every_queue() {
+    let (ctx, entity) = setup();
+    let first = Access::read_shard::<Position>(Shard::of(entity));
+    let second = Access::read_resource::<Velocity>();
+    let writer = Access::write_component::<Position>().and_write_resource::<Velocity>();
+    let held = ctx.world.view(&second).await;
+    let mut pending = Box::pin(ctx.world.view(&writer));
+    assert!(futures::poll!(&mut pending).is_pending());
+    let mut left = Box::pin(ctx.world.view(&first));
+    let mut right = Box::pin(ctx.world.view(&second));
+    assert!(futures::poll!(&mut left).is_pending());
+    assert!(futures::poll!(&mut right).is_pending());
+    drop(pending);
+    let (a, b) = timeout(Duration::from_secs(2), futures::future::join(left, right))
+        .await
+        .unwrap();
+    assert_eq!(a.get::<Position>(entity), Some(&Position(1)));
+    assert_eq!(b.resource::<Velocity>(), Some(&Velocity(20)));
+    drop((a, b, held));
+    assert!(ctx.world.try_write().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn overlapping_batch_writers_cannot_lose_a_wakeup_or_tear_the_pair() {
+    let (ctx, entity) = setup();
+    let mut tasks = tokio::task::JoinSet::new();
+    for i in 0..8 {
+        let world = ctx.world.clone();
+        tasks.spawn(async move {
+            let access = if i % 2 == 0 {
+                Access::write_component::<Position>().and_write_resource::<Velocity>()
+            } else {
+                Access::write_resource::<Velocity>().and_write_shard::<Position>(Shard::of(entity))
+            };
+            for _ in 0..50 {
+                let mut view = world.view(&access).await;
+                let n = view.get::<Position>(entity).unwrap().0;
+                assert_eq!(view.resource::<Velocity>().unwrap().0, n + 19);
+                view.get_mut::<Position>(entity).unwrap().0 += 1;
+                tokio::task::yield_now().await;
+                view.resource_mut::<Velocity>().unwrap().0 += 1;
+            }
+        });
+    }
+    timeout(Duration::from_secs(5), async {
+        while let Some(result) = tasks.join_next().await {
+            result.unwrap();
+        }
+    })
+    .await
+    .expect("all writers must make progress");
+    let world = ctx.world.try_read().unwrap();
+    assert_eq!(world.get::<Position>(entity), Some(&Position(401)));
+    assert_eq!(world.resource::<Velocity>(), Some(&Velocity(420)));
+}
+
+#[tokio::test]
+async fn independent_stages_defer_structural_commands_until_the_end_of_the_frame() {
+    for stage_flush in [false, true] {
+        let (ctx, entity) = setup();
+        let mut schedule = Schedule::new();
+        if stage_flush {
+            schedule = schedule.with_stage_command_flush();
+        }
+        schedule.add_all([SystemSpec::compute(
+            "enqueue",
+            Access::empty(),
+            move |_, commands| {
+                commands.insert(entity, 42_i32);
+                commands.spawn((Position(77),));
+                Ok(())
+            },
+        )]);
+        schedule.add_all([SystemSpec::compute(
+            "independent",
+            Access::read_resource::<Velocity>(),
+            move |view, commands| {
+                assert_eq!(view.len(), if stage_flush { 2 } else { 1 });
+                commands.despawn(entity);
+                Ok(())
+            },
+        )]);
+        schedule.execute(&ctx).await.unwrap();
+        assert_eq!(ctx.pending_commands(), 0);
+        let world = ctx.world.read().await;
+        assert_eq!(world.len(), 1);
+        assert!(!world.is_alive(entity));
+        assert_eq!(world.query::<&Position>().next().unwrap().0, 77);
+    }
+}
+
+#[tokio::test]
+async fn graph_children_commit_at_frame_end_without_blocking_unrelated_stages() {
+    let (ctx, _) = setup();
+    let mut graph = TaskGraph::new(1);
+    graph.add(GraphTask::child("job", "lead", "go")).unwrap();
+    ctx.with_world_mut(|world| {
+        world.spawn_with((ReactAgent::new("lead", ""),));
+        world.insert_resource(graph);
+        world.insert_resource(Work::new());
+    })
+    .await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut schedule = Schedule::new();
+    schedule.add(SystemSpec::new("graph", GraphDriver));
+    schedule.add_all([SystemSpec::compute(
+        "independent",
+        Access::read_resource::<Velocity>(),
+        move |view, _| {
+            tx.send(view.len()).unwrap();
+            Ok(())
+        },
+    )]);
+    let unrelated = ctx.world.view(&Access::write_component::<Position>()).await;
+    let mut run = Box::pin(schedule.execute(&ctx));
+    tokio::select! {
+        result = &mut run => panic!("structural commit was expected to wait: {result:?}"),
+        count = rx.recv() => assert_eq!(count, Some(2)),
+        _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("early structural write stalled an independent stage"),
+    }
+    drop(unrelated);
+    run.await.unwrap();
+    let world = ctx.world.read().await;
+    assert_eq!(world.count::<ReactAgent>(), 2);
+    assert_eq!(
+        world.resource::<TaskGraph>().unwrap().state("job"),
+        Some(&TaskState::Running)
+    );
+}
+
+#[tokio::test]
+async fn cancelled_frame_cannot_publish_a_stale_graph_assignment() {
+    let mut world = World::new();
+    world.spawn_with((ReactAgent::new("lead", ""), Position(3)));
+    let mut graph = TaskGraph::new(1);
+    graph.add(GraphTask::child("job", "lead", "go")).unwrap();
+    world.insert_resource(graph);
+    world.insert_resource(Work::new());
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut schedule = Schedule::new();
+    schedule.add(SystemSpec::new("graph", GraphDriver));
+    let held = ctx.world.view(&Access::write_component::<Position>()).await;
+    let mut run = Box::pin(schedule.execute(&ctx));
+    assert!(futures::poll!(&mut run).is_pending());
+    drop(run);
+    drop(held);
+    ctx.apply_commands().await;
+    assert_eq!(ctx.world.read().await.count::<ReactAgent>(), 1);
+    schedule.execute(&ctx).await.unwrap();
+    assert_eq!(ctx.world.read().await.count::<ReactAgent>(), 2);
+}
+
+#[tokio::test]
+async fn deferred_spawn_and_despawn_reach_declared_consumers_in_order() {
+    let (ctx, old) = setup();
+    let mut schedule = Schedule::new();
+    schedule.add_all([SystemSpec::compute(
+        "spawn",
+        Access::empty(),
+        |_, commands| {
+            commands.spawn((42_i32,));
+            Ok(())
+        },
+    )]);
+    schedule.add_all([SystemSpec::compute(
+        "independent",
+        Access::read_component::<Velocity>(),
+        |view, _| {
+            assert_eq!(view.len(), 1);
+            Ok(())
+        },
+    )]);
+    schedule.add_all([SystemSpec::compute(
+        "consumer",
+        Access::read_component::<i32>(),
+        move |view, commands| {
+            assert_eq!(view.len(), 2);
+            assert_eq!(view.query::<&i32>().next(), Some(&42));
+            commands.despawn(old);
+            Ok(())
+        },
+    )]);
+    schedule.add_all([SystemSpec::compute(
+        "remaining",
+        Access::read_shard::<Position>(Shard::of(old)),
+        move |view, _| {
+            assert!(!view.is_alive(old));
+            Ok(())
+        },
+    )]);
+    schedule.execute(&ctx).await.unwrap();
+}
+
+#[tokio::test]
+async fn deferred_invalid_graph_returns_an_error_before_its_consumer_runs() {
+    let mut graph = TaskGraph::default();
+    graph
+        .add(GraphTask::child("job", "missing", "task"))
+        .unwrap();
+    let mut world = World::new();
+    world.insert_resource(graph);
+    world.insert_resource(Work::new());
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut schedule = Schedule::new();
+    schedule.add(SystemSpec::new("graph", GraphDriver));
+    schedule.add(SystemSpec::compute(
+        "consumer",
+        Access::read_component::<ReactAgent>(),
+        |_, _| panic!("a failed assignment cannot be consumed"),
+    ));
+    let error = schedule.execute(&ctx).await.unwrap_err();
+    assert_eq!(error.name, "task_graph");
+    assert!(error.reason.contains("missing"));
+    assert_eq!(ctx.pending_commands(), 0);
+    assert_eq!(ctx.world.read().await.count::<ReactAgent>(), 0);
+}
+
+#[tokio::test]
+async fn mixed_explicit_flush_commits_earlier_stages_before_private_commands() {
+    let (ctx, entity) = setup();
+    let mut schedule = Schedule::new();
+    schedule.add_all([SystemSpec::new(
+        "before",
+        system("before", |ctx| async move {
+            ctx.enqueue(|world| world.resource_mut::<Position>().unwrap().0 = 1);
+            Ok(())
+        }),
+    )]);
+    schedule
+        .parallel(
+            "mixed",
+            [
+                SystemSpec::compute("sibling", Access::empty(), move |_, commands| {
+                    commands.insert(entity, Velocity(33));
+                    Ok(())
+                })
+                .every_frames(2),
+                SystemSpec::new(
+                    "flush",
+                    system("flush", move |ctx| async move {
+                        ctx.enqueue(|world| world.resource_mut::<Position>().unwrap().0 = 2);
+                        assert_eq!(ctx.apply_commands().await, 2);
+                        let world = ctx.world.read().await;
+                        assert_eq!(world.resource::<Position>(), Some(&Position(2)));
+                        assert_eq!(world.get::<Velocity>(entity), Some(&Velocity(2)));
+                        Ok(())
+                    }),
+                )
+                .with_access(Access::write_resource::<Position>().and_read_component::<Velocity>()),
+            ],
+        )
+        .unwrap();
+    for _ in 0..2 {
+        schedule.execute(&ctx).await.unwrap();
+        let mut world = ctx.world.write().await;
+        assert_eq!(world.resource::<Position>(), Some(&Position(2)));
+        if ctx.frame_number() == 0 {
+            assert_eq!(world.get::<Velocity>(entity), Some(&Velocity(33)));
+            world.insert(entity, Velocity(2));
+        }
+        ctx.advance_frame();
+    }
+}
+
+#[tokio::test]
+async fn async_siblings_publish_private_commands_in_registration_order() {
+    let (ctx, entity) = setup();
+    let done = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = done.clone();
+    let mut schedule = Schedule::new();
+    schedule
+        .parallel(
+            "async",
+            [
+                SystemSpec::new(
+                    "first",
+                    system("first", move |ctx| {
+                        let done = done.clone();
+                        async move {
+                            done.notified().await;
+                            assert_eq!(ctx.pending_commands(), 0);
+                            ctx.commands.insert(entity, Position(1));
+                            assert_eq!(ctx.pending_commands(), 1);
+                            Ok(())
+                        }
+                    }),
+                )
+                .with_access(Access::empty()),
+                SystemSpec::new(
+                    "last",
+                    system("last", move |ctx| {
+                        let signal = signal.clone();
+                        async move {
+                            ctx.commands.insert(entity, Position(2));
+                            signal.notify_one();
+                            Ok(())
+                        }
+                    }),
+                )
+                .with_access(Access::empty()),
+            ],
+        )
+        .unwrap();
+    timeout(Duration::from_secs(2), schedule.execute(&ctx))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ctx.world.read().await.get::<Position>(entity),
+        Some(&Position(2))
+    );
+}
+
+#[tokio::test]
+async fn graph_react_and_learning_leave_an_idle_shard_readable() {
+    let mut world = World::new();
+    let idle = world.spawn_with((ReactAgent::new("idle", ""), Learning::new()));
+    let active = world.spawn_with((ReactAgent::new("worker", ""), Learning::new()));
+    assert_ne!(Shard::of(idle), Shard::of(active));
+    let mut graph = TaskGraph::default();
+    graph.add(GraphTask::new("job", "worker", "start")).unwrap();
+    world.insert_resource(graph);
+    world.insert_resource(Work::new());
+    world.insert_resource(LlmService::from_provider(MockProvider::text("done")));
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let shard = Shard::of(idle);
+    let reader = ctx
+        .world
+        .view(&Access::read_shard::<ReactAgent>(shard).and_read_shard::<Learning>(shard))
+        .await;
+    timeout(Duration::from_secs(2), async {
+        GraphDriver.run(ctx.clone()).await.unwrap();
+        React::new().run(ctx.clone()).await.unwrap();
+        LearningSystem::new().run(ctx.clone()).await.unwrap();
+        GraphDriver.run(ctx.clone()).await.unwrap();
+    })
+    .await
+    .expect("dispatch and writeback must only write active shards");
+    assert!(
+        reader
+            .get::<Learning>(idle)
+            .unwrap()
+            .experiences()
+            .is_empty()
+    );
+    let current = ctx.world.read().await;
+    assert_eq!(
+        current.get::<ReactAgent>(active).unwrap().answer(),
+        Some("done")
+    );
+    assert_eq!(
+        current.get::<Learning>(active).unwrap().experiences().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn reused_react_tracks_local_writes_replacements_and_new_worlds() {
+    let mut react = React::new();
+    for _ in 0..2 {
+        let mut world = World::new();
+        let first = world.spawn_with((ReactAgent::new("first", ""),));
+        let second = world.spawn_with((ReactAgent::new("second", ""),));
+        let model = MockProvider::text("answer");
+        world.insert_resource(LlmService::from_provider(model.clone()));
+        let ctx = SystemContext::new(WorldHandle::new(world));
+        react.run(ctx.clone()).await.unwrap();
+        ctx.world
+            .with_component_mut::<ReactAgent, _>(first, |agent| {
+                agent.unwrap().push_question("go");
+            })
+            .await;
+        react.run(ctx.clone()).await.unwrap();
+        assert_eq!(model.call_count(), 1);
+        ctx.commands
+            .insert(second, ReactAgent::new("first", "").ask("duplicate"));
+        assert_eq!(ctx.apply_commands().await, 1);
+        react.run(ctx.clone()).await.unwrap();
+        assert_eq!(model.call_count(), 1);
+        let current = ctx.world.read().await;
+        assert_eq!(
+            current.get::<ReactAgent>(first).unwrap().answer(),
+            Some("answer")
+        );
+        assert_eq!(
+            current.get::<ReactAgent>(second).unwrap().status(),
+            AgentStatus::Failed
+        );
+    }
+}
+
+#[tokio::test]
+async fn inserting_a_batch_member_replans_shared_and_exclusive_slots() {
+    let (ctx, entity) = setup();
+    let mut schedule = Schedule::new();
+    schedule.plan(
+        "move",
+        [
+            SystemSpec::compute(
+                "write",
+                Access::write_component::<Position>().and_read_resource::<Velocity>(),
+                move |view, _| {
+                    let amount = view.resource::<Velocity>().unwrap().0;
+                    view.get_mut::<Position>(entity).unwrap().0 += amount;
+                    Ok(())
+                },
+            ),
+            SystemSpec::compute(
+                "read",
+                Access::read_shard::<Velocity>(Shard::of(entity)),
+                move |view, _| {
+                    assert_eq!(view.get::<Velocity>(entity), Some(&Velocity(2)));
+                    assert!(view.resource::<Velocity>().is_none());
+                    Ok(())
+                },
+            ),
+        ],
+    );
+    schedule
+        .insert_before(
+            "write",
+            SystemSpec::compute(
+                "shared",
+                Access::read_component::<Velocity>().and_read_resource::<Velocity>(),
+                move |view, _| {
+                    assert_eq!(view.get::<Velocity>(entity), Some(&Velocity(2)));
+                    assert_eq!(view.resource::<Velocity>(), Some(&Velocity(20)));
+                    assert!(view.get::<Position>(entity).is_none());
+                    Ok(())
+                },
+            ),
+        )
+        .unwrap();
+    schedule.execute(&ctx).await.unwrap();
+    assert_eq!(
+        ctx.world.read().await.get::<Position>(entity),
+        Some(&Position(21))
+    );
 }

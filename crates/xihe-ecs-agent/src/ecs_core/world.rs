@@ -5,10 +5,15 @@ use crate::ecs_core::entity::{Entities, Entity};
 use crate::ecs_core::query::{Fetch, Query};
 use crate::ecs_core::resources::Resources;
 use crate::ecs_core::storage::Storages;
+use std::any::TypeId;
 use std::sync::Arc;
 
 /// 已分配实体槽位的硬上限（`u32` 索引空间减去哨兵值）。
 pub const MAX_ENTITIES: usize = u32::MAX as usize - 1;
+
+// 只有内置元组可以证明插入只涉及声明的组件。外部 Bundle 仍可任意修改 World。
+#[doc(hidden)]
+pub struct TupleBundle<T>(std::marker::PhantomData<fn(T) -> T>);
 
 /// 一起插入的组件，通常在 spawn 时。
 ///
@@ -17,6 +22,22 @@ pub const MAX_ENTITIES: usize = u32::MAX as usize - 1;
 pub trait Bundle: Send {
     /// 将每个成员插入 `entity`。
     fn insert_into(self, world: &mut World, entity: Entity);
+
+    #[doc(hidden)]
+    fn tuple_bundle() -> Option<TupleBundle<Self>>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
+    /// 延迟创建实体时可能插入的组件类型。未知时，后续访问任意组件的阶段均会先提交。
+    fn component_types() -> Option<Vec<TypeId>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 macro_rules! impl_bundle {
@@ -26,6 +47,14 @@ macro_rules! impl_bundle {
                 #[allow(non_snake_case)]
                 let ($($name,)*) = self;
                 $(world.insert(entity, $name);)+
+            }
+
+            fn tuple_bundle() -> Option<TupleBundle<Self>> {
+                Some(TupleBundle(std::marker::PhantomData))
+            }
+
+            fn component_types() -> Option<Vec<TypeId>> {
+                Some(vec![$(TypeId::of::<$name>()),+])
             }
         }
     };
@@ -80,6 +109,8 @@ pub struct World {
     pub(crate) entities: Arc<Entities>,
     #[cfg(feature = "persist")]
     pub(crate) checkpoint: crate::effects::Binding,
+    #[cfg(feature = "persist")]
+    pub(crate) partial_view: bool,
     pub(crate) storages: Storages,
     pub(crate) resources: Resources,
 }
@@ -98,6 +129,8 @@ impl World {
             entities,
             #[cfg(feature = "persist")]
             checkpoint,
+            #[cfg(feature = "persist")]
+            partial_view: false,
             storages: Storages::new(),
             resources: Resources::new(),
         }

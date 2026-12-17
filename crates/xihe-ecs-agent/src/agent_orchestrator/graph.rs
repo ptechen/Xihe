@@ -1,9 +1,34 @@
 //! 分派时按名字定位工作者，跟踪与回收时核对带世代的实体句柄。
 //! GraphDriver 放在 React 之前或之后均可，状态保存在 World 的 TaskGraph 中。
 
+mod team;
 use super::*;
+use crate::ecs_core::Shard;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+pub use team::WorkerProfile;
+
+// 分派身份仍由任务图的独占访问保护。工具执行只需在对应节点更新一位，
+// 检查点克隆时复制其当前值，不能让后续写回改变已经采集的快照。
+#[derive(Default, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+struct EffectFlag(std::sync::atomic::AtomicBool);
+
+impl EffectFlag {
+    fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn set(&self, value: bool) {
+        self.0.store(value, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl Clone for EffectFlag {
+    fn clone(&self) -> Self {
+        Self(self.get().into())
+    }
+}
 
 fn invalid(reason: impl Into<String>) -> SystemError {
     SystemError::new("task_graph", reason)
@@ -31,6 +56,12 @@ pub struct GraphTask {
     assigned: Option<Entity>,
     #[serde(default)]
     assigned_task: Option<u64>,
+    // 已核实原分派失效，等待图驱动处理重试或备用工作者。与旧快照缺失身份区分。
+    #[serde(default)]
+    assignment_lost: bool,
+    // 在组件被移除后仍保留写入意图，直到该分派的整批结果写回。
+    #[serde(default)]
+    effect_pending: EffectFlag,
     #[serde(default)]
     checked: bool,
     question: String,
@@ -56,6 +87,8 @@ impl GraphTask {
             worker: worker.into(),
             assigned: None,
             assigned_task: None,
+            assignment_lost: false,
+            effect_pending: EffectFlag::default(),
             checked: false,
             question: question.into(),
             dependencies: vec![],
@@ -81,6 +114,7 @@ impl GraphTask {
             && agents.contains_key(&other)
         {
             self.worker = other;
+            self.retries = 0;
             self.parent = None;
             self.state = TaskState::Waiting;
         }
@@ -130,8 +164,12 @@ impl GraphTask {
 /// 每个 World 一张任务图。所有节点以稳定 ID 索引。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TaskGraph {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goal: Option<team::Goal>,
     nodes: BTreeMap<String, GraphTask>,
     max_children: usize,
+    #[serde(default)]
+    run_id: Option<u64>,
 }
 
 impl Default for TaskGraph {
@@ -144,18 +182,45 @@ impl TaskGraph {
     /// 限制同时存在的动态子智能体数，至少一个。
     pub fn new(max_children: usize) -> Self {
         Self {
+            goal: None,
             nodes: BTreeMap::new(),
             max_children: max_children.max(1),
+            run_id: None,
         }
     }
 
     /// 按任意顺序添加节点，首次运行前须补全依赖。
     pub fn add(&mut self, task: GraphTask) -> SysResult<&mut Self> {
+        if self.goal.is_some() {
+            return Err(invalid("planned graphs are closed to manual additions"));
+        }
         if task.id.trim().is_empty() || self.nodes.contains_key(&task.id) {
             return Err(invalid(format!("empty or duplicate task ID: {}", task.id)));
         }
         self.nodes.insert(task.id.clone(), task);
         Ok(self)
+    }
+
+    pub(crate) fn set_effect_pending(&self, node: &str, entity: Entity, task: u64, pending: bool) {
+        if let Some(node) = self.nodes.get(node)
+            && node.assigned == Some(entity)
+            && node.assigned_task == Some(task)
+        {
+            node.effect_pending.set(pending);
+        }
+    }
+
+    // 只给当前分派的实体和任务排序，避免复用工作者时继承旧优先级。
+    pub(crate) fn dispatch_order(
+        &self,
+        entity: Entity,
+        agent: &ReactAgent,
+    ) -> Option<(std::cmp::Reverse<i32>, &str)> {
+        let node = self.nodes.get(agent.graph_node.as_ref()?)?;
+        (node.state == TaskState::Running
+            && node.assigned == Some(entity)
+            && node.assigned_task == Some(agent.task_id()))
+        .then_some((std::cmp::Reverse(node.priority), node.id.as_str()))
     }
 
     /// 按 ID 查询进度和输出。
@@ -207,39 +272,176 @@ impl TaskGraph {
         Ok(order)
     }
 
+    // 缺少任务身份时，图和 ReAct 必须一起停止。同名但不同世代的工作者不属于原分派。
+    #[cfg(feature = "persist")]
+    pub(crate) fn stop_unverified(
+        &mut self,
+        saved_workers: &HashMap<String, (Entity, u64)>,
+    ) -> HashSet<Entity> {
+        let mut workers = HashSet::new();
+        for node in self
+            .nodes
+            .values_mut()
+            .filter(|n| n.state == TaskState::Running)
+        {
+            if node.assignment_lost {
+                continue;
+            }
+            let owner = saved_workers
+                .get(&node.worker)
+                .copied()
+                .filter(|(entity, _)| node.assigned.is_none_or(|old| old == *entity));
+            if node.assigned.is_some()
+                && node.assigned_task.is_some_and(|task| task != 0)
+                && !matches!(owner, Some((_, id)) if id == ReactAgent::missing_task_id())
+            {
+                continue;
+            }
+            if let Some((entity, _)) = owner {
+                workers.insert(entity);
+            }
+            node.assigned = None;
+            node.assigned_task = None;
+            node.state = TaskState::Failed("unverified assignment in checkpoint".into());
+            if let Some(goal) = &mut self.goal {
+                goal.block_retries();
+            }
+        }
+        workers
+    }
+
     #[cfg(feature = "persist")]
     pub(crate) fn remap_workers(
         &mut self,
-        world: &World,
+        world: &mut World,
         ids: &HashMap<Entity, Entity>,
-        saved_tasks: &HashMap<Entity, u64>,
+        saved_workers: &HashMap<String, (Entity, u64)>,
     ) {
+        // 旧版快照未保存图序号。已启动的子任务属于首张图，后续图从新序号开始。
+        if self.run_id.is_none()
+            && self.nodes.values().any(|node| {
+                node.parent.is_some() && (node.state != TaskState::Waiting || node.attempt > 0)
+            })
+        {
+            self.run_id = Some(0);
+        }
+        if let Some(id) = self.run_id {
+            let work = Work::ensure(world);
+            work.next_run = work.next_run.max(id.saturating_add(1));
+        }
         for node in self.nodes.values_mut() {
             if node.state != TaskState::Running {
                 continue;
             }
             let (Some(old), Some(old_task)) = (node.assigned.take(), node.assigned_task.take())
             else {
-                // 旧检查点缺少身份信息，无法判断上一次写操作是否已执行。
-                node.state = TaskState::Failed("unverified assignment in checkpoint".into());
                 continue;
             };
             // 同一个槽位可能在保存前就已开始新任务。不能把过期分派重新绑定到它。
-            if saved_tasks.get(&old) != Some(&old_task) {
-                continue;
-            }
-            if let Some(&entity) = ids.get(&old)
-                && let Some(agent) = world.get::<ReactAgent>(entity)
+            if saved_workers.get(&node.worker) == Some(&(old, old_task))
+                && let Some(&entity) = ids.get(&old)
+                && let Some(agent) = world.get_mut::<ReactAgent>(entity)
                 && agent.name() == node.worker
             {
                 node.assigned = Some(entity);
                 node.assigned_task = Some(agent.task_id());
-                if agent.interrupted_effect() {
-                    node.retries = 0;
-                    node.fallback = None;
+                agent.graph_node = Some(node.id.clone());
+                if node.parent.is_some() {
+                    agent.child_run = self.run_id;
                 }
+                if agent.interrupted_effect() {
+                    node.effect_pending.set(true);
+                }
+            } else {
+                node.assignment_lost = true;
             }
         }
+    }
+
+    // 检查点可能恰好位于 ReAct 写回之后、图收取结果之前。此时即便没有模型
+    // 请求也要唤醒图。只有审批及被它阻塞的依赖、工作者和子任务名额可以休眠。
+    #[cfg(feature = "persist")]
+    pub(crate) fn needs_tick(&self, world: &World, workers: &HashMap<String, Entity>) -> bool {
+        let parked = |agent: &ReactAgent| {
+            agent.status() == AgentStatus::AwaitingApproval && !agent.has_decision()
+        };
+        let mut children = 0;
+        for task in self
+            .nodes
+            .values()
+            .filter(|n| n.state == TaskState::Running)
+        {
+            if !task
+                .assigned_worker(world)
+                .is_some_and(|(_, agent)| parked(agent))
+            {
+                return true;
+            }
+            children += usize::from(task.parent.is_some());
+        }
+        self.nodes
+            .values()
+            .filter(|n| n.state == TaskState::Waiting)
+            .any(|task| {
+                if self.failed_dependency(task).is_some() {
+                    return true;
+                }
+                if !self.dependencies_finished(task) {
+                    return false;
+                }
+                if let Some(parent) = &task.parent {
+                    return children < self.max_children
+                        || !workers.contains_key(parent)
+                        || workers.contains_key(&task.worker);
+                }
+                !workers
+                    .get(&task.worker)
+                    .and_then(|&id| world.get::<ReactAgent>(id))
+                    .is_some_and(parked)
+            })
+    }
+
+    fn failed_dependency<'a>(&self, task: &'a GraphTask) -> Option<&'a String> {
+        task.dependencies
+            .iter()
+            .find(|d| matches!(self.nodes[*d].state, TaskState::Failed(_)))
+    }
+
+    fn dependencies_finished(&self, task: &GraphTask) -> bool {
+        task.dependencies
+            .iter()
+            .all(|d| matches!(self.nodes[d].state, TaskState::Finished(_)))
+    }
+
+    // 收取已有结果只需读取工作者。只有未完成节点可能用来接收新问题的
+    // 常驻工作者（包括重试和备用）才需要写入权限。
+    fn dispatch_shards(&self, world: &World) -> u16 {
+        let mut names = HashSet::new();
+        for node in self
+            .nodes
+            .values()
+            .filter(|node| matches!(node.state, TaskState::Waiting | TaskState::Running))
+        {
+            if node.parent.is_none() && (node.state == TaskState::Waiting || node.retries > 0) {
+                names.insert(node.worker.as_str());
+            }
+            if let Some(fallback) = &node.fallback {
+                names.insert(fallback.as_str());
+            }
+        }
+        if names.is_empty() {
+            return 0;
+        }
+        world
+            .query::<(&ReactAgent, Entity)>()
+            .filter(|(agent, _)| {
+                names.contains(agent.name())
+                    && !matches!(
+                        agent.status(),
+                        AgentStatus::Working | AgentStatus::AwaitingApproval
+                    )
+            })
+            .fold(0, |mask, (_, id)| mask | Shard::of(id).bit())
     }
 
     fn needs_structure(&self, world: &World) -> bool {
@@ -273,6 +475,7 @@ impl TaskGraph {
                 return Err(invalid("duplicate agent names"));
             }
         }
+        self.check_offers(world, &agents);
         // 新节点首次分派前统一预检。运行期间工作者离开只影响相关节点。
         let reserved: HashSet<_> = self
             .nodes
@@ -312,8 +515,12 @@ impl TaskGraph {
             let assignment = task.assigned_worker(world);
             let assigned = assignment.map(|(entity, _)| entity);
             let worker = assignment.map(|(_, agent)| agent);
-            let interrupted = worker.is_some_and(ReactAgent::interrupted_effect);
+            let interrupted =
+                task.effect_pending.get() || worker.is_some_and(ReactAgent::interrupted_effect);
             task.state = match worker {
+                None if interrupted => {
+                    TaskState::Failed("worker disappeared during an interrupted write".into())
+                }
                 None => TaskState::Failed("worker disappeared".into()),
                 Some(worker) => match worker.status() {
                     AgentStatus::Finished => {
@@ -331,8 +538,15 @@ impl TaskGraph {
                     }
                 },
             };
+            if (interrupted || task.assignment_lost)
+                && let Some(goal) = &mut self.goal
+            {
+                goal.block_retries();
+            }
             task.assigned = None;
             task.assigned_task = None;
+            task.assignment_lost = false;
+            task.effect_pending.set(false);
             if task.parent.is_some()
                 && let Some(entity) = assigned
             {
@@ -362,18 +576,10 @@ impl TaskGraph {
             if node.state != TaskState::Waiting {
                 continue;
             }
-            if let Some(dep) = node
-                .dependencies
-                .iter()
-                .find(|d| matches!(self.nodes[*d].state, TaskState::Failed(_)))
-            {
+            if let Some(dep) = self.failed_dependency(node) {
                 let reason = format!("dependency {dep} failed");
                 self.nodes.get_mut(id).unwrap().state = TaskState::Failed(reason);
-            } else if node
-                .dependencies
-                .iter()
-                .all(|d| matches!(self.nodes[d].state, TaskState::Finished(_)))
-            {
+            } else if self.dependencies_finished(node) {
                 let unavailable = match &node.parent {
                     Some(parent) => {
                         !agents.contains_key(parent) || agents.contains_key(&node.worker)
@@ -412,7 +618,7 @@ impl TaskGraph {
                     .get(parent)
                     .and_then(|e| world.get::<ReactAgent>(*e))
                     .ok_or_else(|| invalid(format!("missing parent {parent}")))?;
-                let child = parent.child(&worker).with_attempt(node.attempt);
+                let child = parent.child(&worker);
                 let entity = world.spawn_with((child,));
                 agents.insert(worker.clone(), entity);
                 children += 1;
@@ -422,7 +628,7 @@ impl TaskGraph {
                     .get(&worker)
                     .ok_or_else(|| invalid(format!("unknown worker {worker}")))?
             };
-            let agent = world.get_mut::<ReactAgent>(entity).expect("indexed worker");
+            let agent = world.get::<ReactAgent>(entity).expect("indexed worker");
             if matches!(
                 agent.status(),
                 AgentStatus::Working | AgentStatus::AwaitingApproval
@@ -430,16 +636,26 @@ impl TaskGraph {
                 wake |= agent.awaits_model() || agent.has_decision();
                 continue;
             }
+            // 首次实际分派时编号。复用已借用的 Work 列，常驻任务无需结构写锁。
+            let run = *self.run_id.get_or_insert_with(|| {
+                let work = Work::ensure(world);
+                let run = work.next_run;
+                work.next_run += 1;
+                run
+            });
+            let agent = world.get_mut::<ReactAgent>(entity).expect("indexed worker");
             agent.push_question(question);
             let task = self.nodes.get_mut(id).unwrap();
             task.assigned = Some(entity);
             task.assigned_task = Some(agent.task_id());
+            agent.assign_graph_node(&task.id, run, task.attempt, task.parent.is_some());
             task.state = TaskState::Running;
             wake = true;
             if let Some(observer) = world.resource_mut::<Observer>() {
                 observer.note("task_graph", format!("{id} assigned to {worker}"));
             }
         }
+        wake |= self.replan(world);
         Work::ensure(world).set_owned("task_graph", wake, "task_graph");
         Ok(())
     }
@@ -455,26 +671,59 @@ impl System for GraphDriver {
     }
     fn access(&self) -> Access {
         agent_events()
+            .and_read_component::<WorkerProfile>()
             .and_write_resource::<TaskGraph>()
             .and_write_resource::<Work>()
     }
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
-        // 常驻智能体只需原地更新。子任务的分派和回收必须与图状态一起提交，
-        // 保证同一阶段的后续系统立即可见，且取消等待不会留下半个任务。
-        let result = ctx
+        // 常驻智能体原地更新。子任务创建、回收与图状态一起提交，后续 ReAct
+        // 若在同帧使用这些分派，调度器会在它开始前建立依赖边界。
+        let probe = Access::read_component::<ReactAgent>().and_read_resource::<TaskGraph>();
+        let mut mask = ctx
             .world
-            .with_existing(&self.access(), |world| {
-                let Some(graph) = world.resource::<TaskGraph>() else {
-                    return Some(Err(invalid("missing TaskGraph")));
-                };
-                if world.resource::<Work>().is_none() || graph.needs_structure(world) {
-                    return None;
-                }
-                Some(run_graph(world))
+            .with_access(&probe, |world| {
+                world
+                    .resource::<TaskGraph>()
+                    .map(|graph| graph.dispatch_shards(world))
             })
-            .await;
+            .await
+            .ok_or_else(|| invalid("missing TaskGraph"))?;
+        let result = loop {
+            let access = Shard::all().filter(|shard| shard.bit() & mask != 0).fold(
+                Access::read_component::<ReactAgent>()
+                    .and_read_component::<WorkerProfile>()
+                    .and_write_resource::<TaskGraph>()
+                    .and_write_resource::<Observer>()
+                    .and_write_resource::<Work>(),
+                |access, shard| access.and_write_shard::<ReactAgent>(shard),
+            );
+            let attempt = ctx
+                .world
+                .with_existing(&access, |world| {
+                    let Some(graph) = world.resource::<TaskGraph>() else {
+                        return Ok(Some(Err(invalid("missing TaskGraph"))));
+                    };
+                    if world.resource::<Work>().is_none() || graph.needs_structure(world) {
+                        return Ok(None);
+                    }
+                    // 预读后工作者可能刚刚完成。扩大权限并重新借用，绝不在旧视图中越权写入。
+                    if mask != u16::MAX {
+                        let needed = graph.dispatch_shards(world);
+                        if needed & !mask != 0 {
+                            return Err(needed);
+                        }
+                    }
+                    Ok(Some(run_graph(world)))
+                })
+                .await;
+            match attempt {
+                Ok(result) => break result,
+                Err(missing) => mask |= missing,
+            }
+        };
         match result {
             Some(result) => result,
+            None if ctx.defer_structure(self.access(), run_graph) => Ok(()),
             None => ctx.with_world_mut(run_graph).await,
         }
     }

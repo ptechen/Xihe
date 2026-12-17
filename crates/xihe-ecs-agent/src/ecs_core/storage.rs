@@ -58,6 +58,7 @@ pub trait Storage: Any + Send + Sync {
 ///
 /// 插入/移除借助交换回填为 O(1)，迭代对缓存友好，
 /// 且按实体索引查找从不遍历整个存储。
+#[derive(Clone)]
 pub struct SparseSet<T> {
     stride: usize,
     sparse: Vec<Option<u32>>,

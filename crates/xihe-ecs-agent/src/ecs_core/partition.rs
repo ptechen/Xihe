@@ -34,6 +34,7 @@ impl<T: Component> Partition for SparseSet<T> {
 }
 
 pub(crate) struct Projection {
+    pub(crate) revisions: Option<Box<[Option<Arc<()>>; Shard::COUNT]>>,
     pub(crate) order: Arc<SparseSet<()>>,
     pub(crate) writable: bool,
     pub(crate) parts: BTreeMap<Shard, Column<Part>>,
@@ -41,11 +42,13 @@ pub(crate) struct Projection {
 
 impl Projection {
     fn index_mut(&mut self) -> &mut SparseSet<()> {
-        Arc::get_mut(&mut self.order).expect("structural access required")
+        Arc::make_mut(&mut self.order)
     }
 
     pub(crate) fn insert<T: Component>(&mut self, entity: Entity, value: T) -> Option<T> {
-        self.index_mut().insert(entity, ());
+        if !self.order.contains(entity) {
+            self.index_mut().insert(entity, ());
+        }
         self.parts
             .entry(Shard::of(entity))
             .or_insert_with(|| Column::Local(Box::new(SparseSet::<T>::shard())))
@@ -56,6 +59,9 @@ impl Projection {
     }
 
     pub(crate) fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        if !self.order.contains(entity) {
+            return None;
+        }
         self.index_mut().remove(entity)?;
         self.parts
             .get_mut(&Shard::of(entity))?
@@ -65,7 +71,8 @@ impl Projection {
     }
 
     pub(crate) fn remove_entity(&mut self, entity: Entity) {
-        if self.index_mut().remove(entity).is_some() {
+        if self.order.contains(entity) {
+            self.index_mut().remove(entity);
             self.parts
                 .get_mut(&Shard::of(entity))
                 .expect("indexed shard")

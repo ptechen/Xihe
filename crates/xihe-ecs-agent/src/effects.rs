@@ -1,5 +1,6 @@
 //! 手动检查点只绑定到相应的 World，随列视图及驱动器的所有权转移而保留。
-use std::sync::{Arc, Mutex};
+use arc_swap::ArcSwapOption;
+use std::sync::Arc;
 
 use crate::{Entity, WorldHandle, ecs_schedule::SysResult};
 
@@ -14,15 +15,15 @@ pub trait EffectSink: Send + Sync {
 pub type EffectBarrier = Arc<dyn EffectSink>;
 
 #[derive(Clone, Default)]
-pub(crate) struct Binding(Arc<Mutex<Option<EffectBarrier>>>);
+pub(crate) struct Binding(Arc<ArcSwapOption<EffectBarrier>>);
 
 impl Binding {
     pub(crate) fn set(&self, sink: Option<EffectBarrier>) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = sink;
+        self.0.store(sink.map(Arc::new));
     }
 
     pub(crate) fn get(&self) -> Option<EffectBarrier> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.0.load().as_deref().cloned()
     }
 }
 

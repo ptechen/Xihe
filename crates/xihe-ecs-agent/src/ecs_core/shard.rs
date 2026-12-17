@@ -11,7 +11,11 @@ impl Shard {
 
     /// 返回实体所在的分片。实体槽位复用不会改变分片。
     pub const fn of(entity: Entity) -> Self {
-        Self((entity.index() % Self::COUNT as u32) as u8)
+        Self::for_slot(entity.index())
+    }
+
+    pub(crate) const fn for_slot(index: u32) -> Self {
+        Self((index % Self::COUNT as u32) as u8)
     }
 
     /// 依次枚举分片，用于为每个分片创建一个系统。
@@ -22,6 +26,11 @@ impl Shard {
     /// 从零开始的分片序号。
     pub const fn index(self) -> usize {
         self.0 as usize
+    }
+
+    pub(crate) fn single(mask: u16) -> Option<Self> {
+        mask.is_power_of_two()
+            .then(|| Self(mask.trailing_zeros() as u8))
     }
 
     pub(crate) const fn bit(self) -> u16 {

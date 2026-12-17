@@ -4,7 +4,7 @@ use super::*;
 /// 读取窗口快照后释放视图，并发生成摘要，仅当智能体仍在同一轮时
 /// 才写回对应分片。
 pub(super) async fn fold_one(
-    ctx: &SystemContext,
+    ctx: &ReactFrame,
     task: TaskKey,
     threshold: usize,
     keep_last: usize,
@@ -57,7 +57,7 @@ pub(super) async fn fold_one(
     let result = window.fold(summariser.as_ref(), keep_last).await;
     let call = report.take();
     ctx.world
-        .with_access(&agent_access(entity).events, |world| {
+        .with_existing(&agent_access(entity).fold_writeback, |world| {
             let mut events = Vec::new();
             // 折叠的模型调用无论成败都记一条 Observer 事件：回退启发式后
             // 折叠仍成功，故据调用报告而非折叠结果计量。归因到该智能体
@@ -85,11 +85,7 @@ pub(super) async fn fold_one(
                     tracing::debug!(%entity, "folded a long conversation");
                 }
             }
-            if let Some(observer) = world.resource_mut::<Observer>() {
-                for event in events {
-                    observer.record(event);
-                }
-            }
+            ctx.emit(events);
         })
         .await;
 }

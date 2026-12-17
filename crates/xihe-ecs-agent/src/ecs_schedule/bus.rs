@@ -183,6 +183,10 @@ impl<M: Message> Inbox<M> {
     /// 不等待地取出一条缓冲消息。
     pub fn try_recv(&self) -> Option<M> {
         let mut receiver = self.receiver.try_lock().ok()?;
+        self.next_buffered(&mut receiver)
+    }
+
+    fn next_buffered(&self, receiver: &mut broadcast::Receiver<M>) -> Option<M> {
         loop {
             match receiver.try_recv() {
                 Ok(message) => return Some(message),
@@ -198,9 +202,12 @@ impl<M: Message> Inbox<M> {
 
     /// 取出至多 `max` 条缓冲消息，最旧的优先。
     pub fn drain(&self, max: usize) -> Vec<M> {
+        let Ok(mut receiver) = self.receiver.try_lock() else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         while out.len() < max {
-            match self.try_recv() {
+            match self.next_buffered(&mut receiver) {
                 Some(message) => out.push(message),
                 None => break,
             }

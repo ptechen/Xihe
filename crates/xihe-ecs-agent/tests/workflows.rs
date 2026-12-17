@@ -171,7 +171,10 @@ async fn missing_children_retry_then_fall_back_before_releasing_dependents() {
         Some(&TaskState::Finished("done".into()))
     );
     let requests = model.requests();
-    assert_eq!(requests[0].correlation.as_ref().unwrap().agent, "backup");
+    assert_eq!(
+        requests[0].correlation.as_ref().unwrap().agent,
+        "graph/0/1/worker/3/job/backup"
+    );
     assert_eq!(
         requests[1].messages.last().unwrap().content,
         "report\n[job] recovered"
@@ -463,4 +466,342 @@ async fn losing_a_resident_or_parent_only_affects_nodes_that_still_need_it() {
         Some(&TaskState::Finished("independent answer".into()))
     );
     assert!(matches!(graph.state("later"), Some(TaskState::Failed(_))));
+}
+
+#[tokio::test]
+async fn disappearing_primary_does_not_transfer_its_retry_budget_to_the_backup() {
+    let mut app = App::new();
+    let mut graph = TaskGraph::default();
+    graph
+        .add(
+            GraphTask::new("job", "primary", "work")
+                .retries(2)
+                .fallback("backup"),
+        )
+        .unwrap();
+    let primary = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("primary", ""),));
+    app.world_mut().spawn_with((ReactAgent::new("backup", ""),));
+    app.insert_resource(graph)
+        .add_system(SystemSpec::new("graph", GraphDriver));
+    app.run(1).await.unwrap();
+    app.world_mut().despawn(primary);
+    let model = MockProvider::with_script([
+        Reply::fail(LlmError::config("backup failed")),
+        Reply::text("unexpected retry"),
+    ]);
+    app.insert_resource(LlmService::from_provider(model.clone()));
+    app.add(ReactPlugin::default()).await.unwrap();
+    app.run(6).await.unwrap();
+    assert_eq!(model.call_count(), 1);
+    assert!(
+        matches!(app.world().resource::<TaskGraph>().unwrap().state("job"),
+        Some(TaskState::Failed(reason)) if reason.contains("backup failed"))
+    );
+}
+
+#[tokio::test]
+async fn a_committed_tool_batch_releases_the_graph_write_marker() {
+    let mut app = App::new();
+    let primary = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("primary", ""),));
+    app.world_mut().spawn_with((ReactAgent::new("backup", ""),));
+    let mut graph = TaskGraph::default();
+    graph
+        .add(GraphTask::new("job", "primary", "go").fallback("backup"))
+        .unwrap();
+    let mut registry = ToolRegistry::new();
+    registry.register(FnTool::new("write", "", |_, _| ToolOutcome::text("ok")));
+    let model = MockProvider::tool_then_answer("write", serde_json::json!({}), "backup finished");
+    app.insert_resource(registry)
+        .insert_resource(LlmService::from_provider(model))
+        .insert_resource(graph)
+        .add_system(SystemSpec::new("graph", GraphDriver));
+    app.add(ReactPlugin::new(1)).await.unwrap();
+    app.run(1).await.unwrap();
+    assert_eq!(
+        app.world()
+            .get::<ReactAgent>(primary)
+            .unwrap()
+            .spend()
+            .tool_calls,
+        1
+    );
+    app.world_mut().despawn(primary);
+    app.run(4).await.unwrap();
+    assert_eq!(
+        app.world().resource::<TaskGraph>().unwrap().state("job"),
+        Some(&TaskState::Finished("backup finished".into()))
+    );
+}
+
+#[tokio::test]
+async fn graph_approval_keys_separate_colons_in_node_and_call_ids() {
+    use xihe::agent_llm::ToolCall;
+    let mut app = App::new();
+    let mut graph = TaskGraph::new(2);
+    let mut models = Vec::new();
+    for (parent, node, call) in [("left", "a", "b:0:c"), ("right", "a:0:b", "c")] {
+        let model = MockProvider::with_script([
+            Reply::tools(vec![ToolCall::new(call, "write", serde_json::json!({}))]),
+            Reply::text("ok"),
+        ]);
+        app.world_mut().spawn_with((
+            ReactAgent::new(parent, "").with_service(LlmService::from_provider(model.clone())),
+        ));
+        graph.add(GraphTask::child(node, parent, "go")).unwrap();
+        models.push((model, call));
+    }
+    let mut registry = ToolRegistry::new();
+    registry.register(
+        FnTool::new("write", "", |_, call| ToolOutcome::text(&call.id)).requiring_approval(),
+    );
+    let journal = Journal::new();
+    app.insert_resource(graph)
+        .insert_resource(registry)
+        .insert_resource(journal.clone())
+        .add_system(SystemSpec::new("graph", GraphDriver));
+    app.add(ReactPlugin::default()).await.unwrap();
+    app.run(4).await.unwrap();
+    let pending: Vec<_> = app
+        .world()
+        .query::<(Entity, &ReactAgent)>()
+        .filter_map(|(id, agent)| agent.awaiting().map(|_| id))
+        .collect();
+    assert_eq!(pending.len(), 2);
+    for id in pending {
+        assert!(app.world_mut().get_mut::<ReactAgent>(id).unwrap().approve());
+    }
+    app.run(4).await.unwrap();
+    for (model, expected) in models {
+        let (results, refused) = journal
+            .lookup_tools(&model.requests()[0])
+            .expect("own tool round");
+        assert_eq!(refused, 0);
+        assert_eq!(results[0].0.id, expected);
+        assert_eq!(results[0].1.text, expected);
+    }
+}
+
+#[tokio::test]
+async fn resident_graph_nodes_keep_distinct_recordings_when_history_is_truncated() {
+    let journal = Journal::new();
+    for replay in [false, true] {
+        let mut app = App::new();
+        let model = MockProvider::with_script([
+            Reply::text("same"),
+            Reply::text("same"),
+            Reply::text("last"),
+        ]);
+        let service = if replay {
+            LlmService::from_provider(ReplayProvider::new(
+                Journal::from_bytes(&journal.to_bytes().unwrap()).unwrap(),
+            ))
+        } else {
+            app.insert_resource(journal.clone());
+            LlmService::from_provider(model.clone())
+        };
+        let mut graph = TaskGraph::default();
+        for id in ["a", "b", "c"] {
+            graph.add(GraphTask::new(id, "worker", "repeat")).unwrap();
+        }
+        app.world_mut()
+            .spawn_with((ReactAgent::new("worker", "")
+                .with_window(ConversationWindow::new().with_max_turns(2)),));
+        app.insert_resource(graph)
+            .insert_resource(service)
+            .add_system(SystemSpec::new("graph", GraphDriver));
+        app.add(ReactPlugin::default()).await.unwrap();
+        app.run(8).await.unwrap();
+        let graph = app.world().resource::<TaskGraph>().unwrap();
+        assert_eq!(graph.state("c"), Some(&TaskState::Finished("last".into())));
+        if !replay {
+            let requests = model.requests();
+            assert_eq!(requests[1].messages, requests[2].messages);
+            assert_ne!(requests[1].correlation, requests[2].correlation);
+            assert_eq!(journal.len(), 3);
+        }
+    }
+}
+
+#[tokio::test]
+async fn resident_retries_have_distinct_keys_and_later_questions_leave_the_graph() {
+    let mut app = App::new();
+    let model = MockProvider::with_script([
+        Reply::fail(LlmError::config("retry")),
+        Reply::text("done"),
+        Reply::text("direct"),
+    ]);
+    let mut graph = TaskGraph::default();
+    graph
+        .add(GraphTask::new("task/a", "worker", "go").retries(1))
+        .unwrap();
+    let id = app.world_mut().spawn_with((ReactAgent::new("worker", ""),));
+    app.insert_resource(graph)
+        .insert_resource(LlmService::from_provider(model.clone()))
+        .add_system(SystemSpec::new("graph", GraphDriver));
+    app.add(ReactPlugin::default()).await.unwrap();
+    app.run(6).await.unwrap();
+    assert_eq!(
+        app.world().resource::<TaskGraph>().unwrap().state("task/a"),
+        Some(&TaskState::Finished("done".into()))
+    );
+    app.world_mut()
+        .get_mut::<ReactAgent>(id)
+        .unwrap()
+        .push_question("independent");
+    app.run(2).await.unwrap();
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    assert_ne!(requests[0].correlation, requests[1].correlation);
+    assert_eq!(requests[2].correlation.as_ref().unwrap().agent, "worker");
+}
+
+#[tokio::test]
+async fn identical_graph_runs_record_and_replay_independent_tool_results() {
+    check_graph_tool_replay(true).await;
+}
+
+#[tokio::test]
+async fn identical_resident_graph_runs_do_not_reuse_previous_tool_results() {
+    check_graph_tool_replay(false).await;
+}
+
+async fn check_graph_tool_replay(child: bool) {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use xihe::agent_llm::ToolCall;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let journal = Journal::new();
+    for replay in [false, true] {
+        let mut app = App::new();
+        let counter = calls.clone();
+        let mut tools = ToolRegistry::new();
+        tools.register(FnTool::new("sample", "", move |_, _| {
+            ToolOutcome::text(format!("value-{}", counter.fetch_add(1, SeqCst)))
+        }));
+        let call = Reply::tools(vec![ToolCall::new("same", "sample", serde_json::json!({}))]);
+        let provider = MockProvider::with_script([
+            call.clone(),
+            Reply::text("first"),
+            call,
+            Reply::text("second"),
+        ]);
+        let model = if replay {
+            LlmService::from_provider(ReplayProvider::new(
+                Journal::from_bytes(&journal.to_bytes().unwrap()).unwrap(),
+            ))
+        } else {
+            app.insert_resource(journal.clone());
+            LlmService::from_provider(provider.clone())
+        };
+        let lead = app.world_mut().spawn_with((ReactAgent::new("lead", ""),));
+        app.insert_resource(model)
+            .insert_resource(tools)
+            .add_system(SystemSpec::new("graph", GraphDriver));
+        app.add(ReactPlugin::new(4)).await.unwrap();
+        for answer in ["first", "second"] {
+            let mut graph = TaskGraph::default();
+            let task = if child {
+                GraphTask::child("job", "lead", "same")
+            } else {
+                // 重置会话，让两个运行的请求除关联标识外完全相同。
+                *app.world_mut()
+                    .get_mut::<ReactAgent>(lead)
+                    .unwrap()
+                    .conversation_mut() = ConversationWindow::new();
+                GraphTask::new("job", "lead", "same")
+            };
+            graph.add(task).unwrap();
+            app.insert_resource(graph);
+            app.run(5).await.unwrap();
+            assert_eq!(
+                app.world().resource::<TaskGraph>().unwrap().state("job"),
+                Some(&TaskState::Finished(answer.into()))
+            );
+        }
+        assert_eq!(calls.load(SeqCst), 2);
+        if !replay {
+            let req = provider.requests();
+            assert_eq!(req[0].messages, req[2].messages);
+            assert_ne!(req[0].correlation, req[2].correlation);
+            assert_eq!(req[3].messages.last().unwrap().content, "value-1");
+        }
+    }
+}
+
+#[tokio::test]
+async fn one_model_slot_follows_graph_priority_and_node_id_not_entity_creation_order() {
+    let mut app = App::new();
+    let model = MockProvider::text("done");
+    app.insert_resource(ExecutionPool::new(1, 1, 1))
+        .insert_resource(LlmService::from_provider(model.clone()));
+    for name in ["low", "speaker", "last", "first", "high"] {
+        let mut agent = ReactAgent::new(name, "");
+        if name == "speaker" {
+            agent.push_question("independent");
+        }
+        app.world_mut().spawn_with((agent,));
+    }
+    let mut graph = TaskGraph::default();
+    graph
+        .add(GraphTask::new("low", "low", "low").priority(i32::MIN))
+        .unwrap()
+        .add(GraphTask::new("z", "last", "z"))
+        .unwrap()
+        .add(GraphTask::new("a", "first", "a"))
+        .unwrap()
+        .add(GraphTask::new("high", "high", "high").priority(i32::MAX))
+        .unwrap();
+    app.insert_resource(graph);
+    app.add_system(SystemSpec::new("task_graph", GraphDriver));
+    app.add(ReactPlugin::default()).await.unwrap();
+    assert_eq!(app.run(4).await.unwrap(), StopReason::Settled);
+    let calls = model.requests();
+    let order: Vec<_> = calls
+        .iter()
+        .map(|r| r.messages.last().unwrap().content.as_str())
+        .collect();
+    assert_eq!(order, ["high", "independent", "a", "z", "low"]);
+}
+
+#[tokio::test]
+async fn graph_priority_survives_consecutive_jobs_on_the_same_model() {
+    for (active, local) in [(1, 1), (4, 1), (4, 4)] {
+        let mut app = App::new();
+        let model = MockProvider::text("done");
+        let mut graph = TaskGraph::default();
+        for (name, route, priority) in [
+            ("low", "b", 1),
+            ("middle", "a", 2),
+            ("high", "a", 3),
+            ("first", "a", 4),
+        ] {
+            app.world_mut()
+                .spawn_with((ReactAgent::new(name, "").with_model(route),));
+            graph
+                .add(GraphTask::new(name, name, name).priority(priority))
+                .unwrap();
+        }
+        let mut pool = ExecutionPool::new(active, 1, 1);
+        for id in ["a", "b"] {
+            pool.register(id, LlmService::from_provider(model.clone()), local);
+        }
+        app.insert_resource(graph)
+            .insert_resource(pool)
+            .add_system(SystemSpec::new("task_graph", GraphDriver));
+        app.add(ReactPlugin::default()).await.unwrap();
+        assert_eq!(app.run(4).await.unwrap(), StopReason::Settled);
+        let calls = model.requests();
+        let order: Vec<_> = calls
+            .iter()
+            .map(|r| r.messages.last().unwrap().content.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            ["first", "high", "middle", "low"],
+            "active={active}, local={local}"
+        );
+    }
 }
