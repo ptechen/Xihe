@@ -112,8 +112,9 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
 async fn standby_uses_the_same_durable_queue_and_stops_after_ack() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("jobs.sqlite");
-    let primary = Coordinator::open(&file, Duration::from_secs(10)).unwrap();
-    let standby = Coordinator::open(&file, Duration::from_secs(10)).unwrap();
+    let lease = Duration::from_millis(600);
+    let primary = Coordinator::open(&file, lease).unwrap();
+    let standby = Coordinator::open(&file, lease).unwrap();
     let (server_key, certificate) = identity("localhost");
     let (worker_key, client_cert) = identity("worker");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -123,6 +124,32 @@ async fn standby_uses_the_same_durable_queue_and_stops_after_ack() {
     drop(unavailable);
     let stop = StopToken::new();
     let shutdown = stop.clone();
+    primary
+        .submit(Job::new("read", "read", "one"))
+        .await
+        .unwrap();
+    let worker = RemoteWorker::new(endpoint, "localhost".into(), certificate, worker_key)
+        .unwrap()
+        .with_standby(addr);
+    let done = StopToken::new();
+    let run = worker.serve(done.clone(), Duration::from_millis(20), |job| {
+        done.stop("complete");
+        async move {
+            // 强制跨过首次租期，既验证续租，也验证最终提交。
+            tokio::time::sleep(lease + Duration::from_millis(100)).await;
+            Ok(job.prompt)
+        }
+    });
+    tokio::pin!(run);
+    // 让工作节点先尝试主节点，再等待备用节点的 TLS 握手。等待期间尚未签发租约。
+    tokio::select! {
+        biased;
+        result = &mut run => panic!("worker exited before standby started: {result:?}"),
+        _ = tokio::time::sleep(lease + Duration::from_millis(50)) => {}
+    }
+    // 领取后主地址可以建立 TCP 连接，但始终不响应 TLS 握手。
+    // 后续请求必须优先使用已签发租约的备用节点。
+    let silent_primary = TcpListener::bind(endpoint).await.unwrap();
     let task = tokio::spawn(async move {
         standby
             .serve(
@@ -137,24 +164,11 @@ async fn standby_uses_the_same_durable_queue_and_stops_after_ack() {
             )
             .await
     });
-    primary
-        .submit(Job::new("read", "read", "one"))
+    tokio::time::timeout(Duration::from_secs(4), run)
         .await
-        .unwrap();
-    let worker = RemoteWorker::new(endpoint, "localhost".into(), certificate, worker_key)
         .unwrap()
-        .with_standby(addr);
-    let done = StopToken::new();
-    tokio::time::timeout(
-        Duration::from_secs(4),
-        worker.serve(done.clone(), Duration::from_millis(20), |job| {
-            done.stop("complete");
-            async move { Ok(job.prompt) }
-        }),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+        .unwrap();
+    assert!(futures::poll!(Box::pin(silent_primary.accept())).is_pending());
     assert_eq!(
         primary.status("read").await.unwrap(),
         Some(JobState::Finished("one".into()))

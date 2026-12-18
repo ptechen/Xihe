@@ -1,6 +1,18 @@
 # Xihe
 
-Xihe (羲和) is a tokio-based entity-component-system for building agents. An agent is a component on an entity. A schedule runs systems against the world. The ReAct loop reads an agent, releases its ECS guards, calls a model and runs tools, then borrows the columns needed to write the result back.
+**Xihe（羲和）的长期定位是支持持续学习、自主进化和群体协作的通用 Agent ECS Runtime。**
+
+Xihe is a general-purpose agent runtime built on Tokio and an entity-component
+system (ECS). Its long-term direction has three parts.
+
+- **Continuous learning** turns verified task outcomes into per-agent memory and reusable skills.
+- **Autonomous evolution** tests candidate strategies, promotes improvements and rolls back regressions within host-defined permissions and budgets.
+- **Multi-agent collaboration** connects workers through capabilities, shared task graphs and optional distributed execution.
+
+Today, a host can enable learning and strategy evaluation per agent. Evolution
+changes task guidance and leaves model weights unchanged. An agent is a
+component on an entity. The ReAct loop releases ECS guards before model and
+tool calls, then borrows the columns needed to write results back.
 
 ## Modules
 
@@ -151,6 +163,8 @@ is ignored. A finished answer alone earns no credit.
   The trace accepts up to 16 tool names of 1–64 ASCII letters, digits, underscores
   or hyphens. Longer or invalid traces contribute no skill. These limits apply to
   learning only. Replays and reused journal tool results supply no new evidence.
+  When a candidate is rejected, automatic discovery and benchmark selection
+  count only new evidence. The host can still submit explicit candidates.
 - **Validation** requires a fresh task to independently use the same sequence and
   pass verification. Candidates stay out of prompts. `Learning::propose` imports
   a skill from another agent for local validation. The default selector looks
@@ -197,9 +211,16 @@ tokens. `Learning::compete` deduplicates discovered and supplied sequences,
 including longer alternatives. A competition needs at least two cases and
 at least `validation_successes` cases. Each candidate must use its declared
 sequence and pass every case without tool errors or denials. Comparisons
-require matching providers and models and a completed baseline. Promotion
-requires higher quality without regression or equal quality with lower
-cost and no cost metric getting worse. Timing is informational.
+require matching providers, configured models and a completed baseline.
+`Measurement::response_models` records the model returned on each turn.
+For each case, the baseline and candidate must use the same actual model
+on every turn. Missing model IDs or mixed models prevent promotion.
+Candidates must improve quality without regression or match quality while
+reducing at least one cost without increasing any others. Timing is informational.
+Use `Report::has_complete_usage()` to check token coverage. A zero input or
+output count can indicate missing data. If either report has such a turn,
+the comparison ignores token totals. Ranking also ignores tokens when the
+baseline or any eligible candidate has incomplete usage.
 
 Use `Learning::require_benchmark()` on the agent and register an
 `EvolutionSystem` after `LearningSystem` for automatic evaluation.
@@ -211,6 +232,11 @@ let system = EvolutionSystem::new(entity, suite, model_factory)
     });
 app.add_system(SystemSpec::new("evolve", system));
 ```
+
+If no strategy wins, automatic evaluation waits for fresh verified evidence
+for that sequence or an explicit `Learning::propose`. Unrelated tasks do
+not repeat the experiment. Checkpoints preserve which evidence has already
+been evaluated.
 
 For manual control, run the competition outside ECS guards and pass its
 result to `Learning::promote`. A new trial, feedback, rollback or restore
@@ -371,8 +397,9 @@ assert_eq!(app.world().get::<u32>(id), Some(&9));
 `wakes.mark(id)` requests immediate processing. `after` and `at` schedule a
 timer. The earliest pending deadline wins for each entity. `cancel` removes a
 pending wake. All wake systems share the same frame batch and skip stale
-entity generations. An interrupted frame can redeliver events, so handlers
-with external effects need their own deduplication.
+entity generations. If a stop skips part of a frame, the batch is queued
+again for the next `run_events` after `reset_stop_token()`. Handlers with
+external effects need their own deduplication.
 
 Active `Work` keeps frames running. Ordinary systems still run each frame.
 Only wake systems restrict their component lookups to notified entities.
@@ -674,14 +701,22 @@ cargo run -p xihe --features cluster --example cluster
    worker concurrency. `with_connection_limit` bounds concurrent requests per
    listener (default 128). Workers hold no connection while computing.
 
-Prompts and results are limited to 32 KiB each. Workers renew leases during
-execution. The coordinator accepts results only from the current worker and
-attempt before expiry. Expiry fails a job by default. `Job::idempotent(n)`
+Prompts and results are limited to 32 KiB each. Workers start the local
+lease timer when sending a claim after the TLS handshake. The worker renews
+after one third of the lease. The example uses a 30-second lease and renews
+about every 10 seconds. Shorter leases detect failures sooner and require
+more TLS connections and SQLite writes. Each renewal must be acknowledged
+within the old lease. The coordinator accepts results only
+from the current worker and attempt before expiry. By default, an expired
+lease fails the job. `Job::idempotent(n)`
 allows up to `n` attempts including the first when a lease expires. External
 effects can outlive the lease, so use the job ID for downstream deduplication.
 
-`with_standby` adds a fallback for failed TCP connections. Both endpoints must
-share the same SQLite queue, lease settings, server identity and enrollments.
+`with_standby` adds a fallback for connection failures. Each job tries the
+endpoint that last granted or renewed its lease first, sharing the remaining
+connection time across endpoints. Certificate errors stop the request.
+All endpoints must share the SQLite queue, lease settings, server identity
+and enrollments.
 A sent request is never automatically replayed on a second connection.
 This handles process restarts and endpoint outages while the database is
 available. Storage replication and host-level failover require separate

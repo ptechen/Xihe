@@ -493,6 +493,11 @@ impl Schedule {
 
     /// 运行每个到期的系统，然后刷新排队的命令。
     pub async fn execute(&mut self, ctx: &SystemContext) -> Result<(), SystemError> {
+        self.execute_frame(ctx).await.map(|_| ())
+    }
+
+    /// 正常停止仍是成功。另行告知驱动器是否有系统或阶段因停止而跳过。
+    pub(crate) async fn execute_frame(&mut self, ctx: &SystemContext) -> Result<bool, SystemError> {
         #[cfg(feature = "persist")]
         let ctx = &{
             let mut scoped = ctx.clone();
@@ -508,10 +513,12 @@ impl Schedule {
         tracing::debug!(frame, stages = self.stages.len(), "executing schedule");
         let mut newly_failed: Vec<String> = Vec::new();
         let mut boundary = Arc::<Boundary>::default();
+        let mut completed = true;
+        let stage_count = self.stages.len();
         for (index, stage) in self.stages.iter_mut().enumerate() {
             match stage {
                 Stage::Sequential(specs) => {
-                    let flags = cadence(&mut self.last_run, specs, frame);
+                    let flags = cadence(&self.last_run, specs, frame);
                     if index > 0
                         && self.flush == Flush::Frame
                         && specs.iter().zip(&flags).any(|(spec, due)| {
@@ -521,7 +528,8 @@ impl Schedule {
                     {
                         Boundary::commit(&mut boundary, ctx).await?;
                     }
-                    for (spec, is_due) in specs.iter_mut().zip(flags) {
+                    let mut pending = specs.iter_mut().zip(flags);
+                    while let Some((spec, is_due)) = pending.next() {
                         if !is_due || self.failed.contains(spec.label.as_ref()) {
                             continue;
                         }
@@ -532,6 +540,7 @@ impl Schedule {
                             }
                             scoped.boundary = Arc::downgrade(&boundary);
                         }
+                        mark_started(&mut self.last_run, spec);
                         if let Err(error) = run_guarded(&spec.label, spec.system.run(scoped)).await
                         {
                             if self.isolate {
@@ -543,13 +552,16 @@ impl Schedule {
                             }
                         }
                         if ctx.is_stopping() {
+                            completed = !pending.any(|(spec, due)| {
+                                due && !self.failed.contains(spec.label.as_ref())
+                            });
                             break;
                         }
                     }
                 }
                 Stage::Parallel { systems, .. } => {
                     let count = systems.len();
-                    let flags = cadence(&mut self.last_run, systems, frame);
+                    let flags = cadence(&self.last_run, systems, frame);
                     let mut due: Vec<_> = systems
                         .iter_mut()
                         .zip(flags)
@@ -574,6 +586,9 @@ impl Schedule {
                     {
                         Boundary::commit(&mut boundary, ctx).await?;
                     }
+                    for spec in &due {
+                        mark_started(&mut self.last_run, spec);
+                    }
                     let results = compute::run_parallel(&mut due, ctx, batch, self.isolate).await;
                     for (spec, result) in due.into_iter().zip(results) {
                         let label = &spec.label;
@@ -594,6 +609,7 @@ impl Schedule {
                 ctx.apply_commands().await;
             }
             if ctx.is_stopping() {
+                completed &= index + 1 == stage_count;
                 break;
             }
         }
@@ -601,7 +617,7 @@ impl Schedule {
             Boundary::commit(&mut boundary, ctx).await?;
         }
         self.failed.extend(newly_failed);
-        Ok(())
+        Ok(completed)
     }
 }
 
@@ -615,60 +631,31 @@ async fn release_work(ctx: &SystemContext, owner: &str) {
         .await;
 }
 
-/// 标记阶段中在本帧到期的每个成员，并为运行的那些打上时间戳。
-/// 直接接收该映射，使调用者保持其阶段借用。
+/// 阶段预检只读。前置系统可能请求停止，尚未分派的系统必须保留执行机会。
 fn cadence(
-    last_run: &mut HashMap<Cow<'static, str>, tokio::time::Instant>,
+    last_run: &HashMap<Cow<'static, str>, tokio::time::Instant>,
     specs: &[SystemSpec],
     frame: u64,
 ) -> Vec<bool> {
     specs
         .iter()
-        .map(|spec| due(last_run, &spec.label, spec.period, frame))
+        .map(|spec| match spec.period {
+            None => true,
+            Some(Period::Frames(every)) => every <= 1 || frame.is_multiple_of(every),
+            Some(Period::Time(duration)) => last_run
+                .get(&spec.label)
+                .is_none_or(|previous| previous.elapsed() >= duration),
+        })
         .collect()
 }
 
-/// 单个系统的节奏门控。
-fn due(
+fn mark_started(
     last_run: &mut HashMap<Cow<'static, str>, tokio::time::Instant>,
-    label: &str,
-    period: Option<Period>,
-    frame: u64,
-) -> bool {
-    let Some(period) = period else {
-        return true;
-    };
-    match period {
-        Period::Frames(every) => every <= 1 || frame.is_multiple_of(every),
-        Period::Time(duration) => {
-            let now = tokio::time::Instant::now();
-            let entry = lookup(last_run, label);
-            let run = entry.is_none_or(|previous| now.duration_since(previous) >= duration);
-            if run {
-                let key = last_run_key(last_run, label);
-                last_run.insert(key, now);
-            }
-            run
-        }
+    spec: &SystemSpec,
+) {
+    if matches!(spec.period, Some(Period::Time(_))) {
+        last_run.insert(spec.label.clone(), tokio::time::Instant::now());
     }
-}
-
-fn lookup(
-    last_run: &HashMap<Cow<'static, str>, tokio::time::Instant>,
-    label: &str,
-) -> Option<tokio::time::Instant> {
-    last_run.get(label).copied()
-}
-
-fn last_run_key(
-    last_run: &HashMap<Cow<'static, str>, tokio::time::Instant>,
-    label: &str,
-) -> Cow<'static, str> {
-    last_run
-        .keys()
-        .find(|key| key.as_ref() == label)
-        .cloned()
-        .unwrap_or_else(|| Cow::Owned(label.to_string()))
 }
 
 /// 将一组固定系统运行一次的调度器，便于用于测试与一次性流水线。

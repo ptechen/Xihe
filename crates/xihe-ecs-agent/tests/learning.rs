@@ -910,3 +910,57 @@ async fn layers_survive_sqlite_and_late_feedback_cannot_resurrect_a_correction()
     assert_eq!((procedure.accepted, procedure.rejected), (1, 1));
     assert_eq!(procedure.reflection, None);
 }
+
+#[tokio::test]
+async fn automatic_evaluation_requires_fresh_evidence_after_a_tool_failure() {
+    use xihe::agent_llm::ToolDescriptor;
+    let model = MockProvider::with_script(
+        ["key", "key", "missing", "key", "key"]
+            .into_iter()
+            .flat_map(|term| {
+                [
+                    Reply::tool("lookup", json!({"term":term})),
+                    Reply::text("42"),
+                ]
+            }),
+    );
+    let (mut app, id) = setup(model, Learning::new().require_benchmark(), check()).await;
+    let suite = Benchmark::new(
+        "solve",
+        ["a", "b"]
+            .map(|term| {
+                Case::exact(term, term, "42").fixture(
+                    ToolDescriptor::new("lookup", "find").with_required_string("term", "id"),
+                    vec![(json!({"term":term}), "42".into())],
+                )
+            })
+            .into(),
+    )
+    .unwrap();
+    let skill = Skill::sequence(["lookup"]).unwrap();
+    let compare = |learning: &Learning, extra: Option<Skill>| {
+        learning.compete(extra).run(&suite, |_| {
+            LlmService::from_provider(MockProvider::text("wrong"))
+        })
+    };
+    ask(&mut app, id).await;
+    ask(&mut app, id).await;
+    assert!(learned(&app, id).evolution().candidate().is_some());
+    ask(&mut app, id).await;
+    let l = learned(&app, id);
+    assert_eq!(l.experiences().back().unwrap().tool_errors, 1);
+    assert!(l.evolution().candidate().is_none());
+    assert_eq!(compare(l, None).await.unwrap().reports().len(), 1);
+    assert_eq!(compare(l, Some(skill)).await.unwrap().reports().len(), 2);
+    for expected in [1, 2] {
+        ask(&mut app, id).await;
+        assert_eq!(
+            compare(learned(&app, id), None)
+                .await
+                .unwrap()
+                .reports()
+                .len(),
+            expected
+        );
+    }
+}

@@ -112,6 +112,7 @@ pub struct Coordinator {
 
 impl Coordinator {
     /// 打开持久化队列。租约范围为 300 毫秒至一天，建议为网络延迟预留充足时间。
+    /// 工作者每隔约三分之一租期续租。示例用 30 秒租期，约每 10 秒续租一次。
     pub fn open(path: impl AsRef<Path>, lease: Duration) -> SysResult<Self> {
         if !LEASE_MS.contains(&lease.as_millis()) {
             return Err(error("invalid lease duration"));

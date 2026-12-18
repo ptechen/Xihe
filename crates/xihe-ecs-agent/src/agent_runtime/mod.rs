@@ -353,20 +353,21 @@ impl Driver {
                             .await;
                     }
                     let started = std::time::Instant::now();
-                    if let Err(error) = app.schedule.execute(&ctx).await {
-                        if self.observe {
-                            let elapsed = started.elapsed();
-                            let message = error.to_string();
-                            let name = error.name.clone();
-                            ctx.world
-                                .with_resource_or_default::<Observer, _>(|observer| {
-                                    observer.system(name, true, elapsed);
-                                    observer.note("driver", message);
-                                })
-                                .await;
-                        }
-                        return Err(error);
+                    let execution = app.schedule.execute_frame(&ctx).await;
+                    if self.observe
+                        && let Err(error) = &execution
+                    {
+                        let elapsed = started.elapsed();
+                        let message = error.to_string();
+                        let name = error.name.clone();
+                        ctx.world
+                            .with_resource_or_default::<Observer, _>(|observer| {
+                                observer.system(name, true, elapsed);
+                                observer.note("driver", message);
+                            })
+                            .await;
                     }
+                    let completed = execution?;
                     if self.observe {
                         let elapsed = started.elapsed();
                         // 隔离把失败容纳在 `execute` 内部，后者随后返回 Ok；
@@ -385,7 +386,7 @@ impl Driver {
                             .await;
                     }
                     if let Some(events) = &mut batch {
-                        events.completed = true;
+                        events.completed = completed;
                     }
                     if !app.snapshots.is_empty() {
                         let view = ctx.world.read().await;

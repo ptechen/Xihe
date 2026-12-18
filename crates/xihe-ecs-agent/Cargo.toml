@@ -1,6 +1,6 @@
 [package]
 name = "xihe"
-description = "A tokio-based entity-component-system framework for building AI agents."
+description = "A general-purpose Agent ECS Runtime for continuous learning, autonomous evolution and multi-agent collaboration."
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true

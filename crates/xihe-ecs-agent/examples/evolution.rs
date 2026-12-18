@@ -24,21 +24,17 @@ impl Provider for Warehouse {
                 .content
                 .split_once(" = ")
                 .map_or(last.content.as_str(), |(_, value)| value);
-            return Ok(GenerationResponse::text(answer));
+            return Ok(GenerationResponse::text(answer).with_model(self.default_model()));
         }
         let guided = request
             .system_prompt()
             .is_some_and(|prompt| prompt.contains("lookup"));
         if !guided && !matches!(key, "red" | "blue") {
-            return Ok(GenerationResponse::text("unknown"));
+            return Ok(GenerationResponse::text("unknown").with_model(self.default_model()));
         }
-        Ok(
-            GenerationResponse::text("").with_tool_calls(vec![ToolCall::new(
-                "slot",
-                "lookup",
-                json!({"term":key}),
-            )]),
-        )
+        Ok(GenerationResponse::text("")
+            .with_model(self.default_model())
+            .with_tool_calls(vec![ToolCall::new("slot", "lookup", json!({"term":key}))]))
     }
 }
 

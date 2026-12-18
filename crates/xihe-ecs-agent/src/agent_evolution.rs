@@ -51,6 +51,15 @@ impl EvolutionHistory {
         self.candidate.as_ref()
     }
 
+    pub(crate) fn dismiss_tested_candidate(
+        &mut self,
+        tested: &std::collections::HashSet<&[String]>,
+    ) {
+        // 不推进全局采样起点，未参评的其他候选仍可使用各自的证据。
+        self.candidate
+            .take_if(|candidate| tested.contains(candidate.skill.tools()));
+    }
+
     /// 可回退的版本，含当前版本。
     pub fn versions(&self) -> &VecDeque<Strategy> {
         &self.versions
@@ -171,6 +180,18 @@ impl EvolutionHistory {
         }
     }
 
+    /// 自动提名和基准评测共用采样窗口。拒绝候选只推进起点，不切换版本。
+    pub(crate) fn discovery_records<'a>(
+        &'a self,
+        records: &'a VecDeque<Experience>,
+    ) -> impl Iterator<Item = &'a Experience> {
+        records
+            .iter()
+            .rev()
+            .take_while(|r| r.id > self.since)
+            .filter(|r| r.revision == self.revision)
+    }
+
     pub(crate) fn evaluate(
         &mut self,
         sample: &Experience,
@@ -224,11 +245,9 @@ impl EvolutionHistory {
         {
             return;
         }
-        let support = records
-            .iter()
-            .rev()
-            .take_while(|r| r.id > self.since)
-            .filter(|r| r.revision == self.revision && r.skill.as_ref() == Some(skill))
+        let support = self
+            .discovery_records(records)
+            .filter(|r| r.skill.as_ref() == Some(skill))
             .filter_map(|r| r.feedback)
             .filter(|feedback| !matches!(feedback, Feedback::Prefer(_)))
             .take_while(|&feedback| feedback == Feedback::Accepted)

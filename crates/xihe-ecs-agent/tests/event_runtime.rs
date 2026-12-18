@@ -93,3 +93,56 @@ async fn aborted_frame_requeues_events_and_normal_run_keeps_settling() {
     assert_eq!(app.world().get::<u32>(id), Some(&1));
     assert_eq!(app.run(1).await.unwrap(), StopReason::Settled);
 }
+
+#[tokio::test]
+async fn stopping_before_wake_requeues_but_stopping_after_dispatch_consumes_the_batch() {
+    for separate_stage in [false, true] {
+        check_stopped_frame(separate_stage).await;
+    }
+}
+
+async fn check_stopped_frame(separate_stage: bool) {
+    use xihe::ecs_schedule::system;
+    let mut app = App::new();
+    let id = app.world_mut().spawn_with((0u32,));
+    let wakes = app.wakes();
+    let mut first = true;
+    app.add_system(SystemSpec::new(
+        "pause",
+        system("pause", move |ctx| {
+            if std::mem::take(&mut first) {
+                ctx.stop("before wake");
+            }
+            async { Ok(()) }
+        }),
+    ));
+    // 被前置系统跳过时不能消耗本次定时执行机会。
+    let wake = SystemSpec::on_wake::<u32>("count", |_, v, _| *v += 1).every_millis(60_000);
+    if separate_stage {
+        app.schedule_mut().add_all([wake]);
+    } else {
+        app.add_system(wake);
+    }
+    app.add_system(SystemSpec::new(
+        "end",
+        system("end", |ctx| async move {
+            ctx.stop("after wake");
+            Ok(())
+        }),
+    ));
+    wakes.mark(id);
+    assert!(matches!(
+        app.run_events(1).await.unwrap(),
+        StopReason::Stopped { .. }
+    ));
+    assert_eq!(app.world().get::<u32>(id), Some(&0));
+    assert_eq!(wakes.pending(), 1);
+    app.reset_stop_token();
+    let reason = timeout(Duration::from_secs(2), app.run_events(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(reason, StopReason::Stopped { .. }));
+    assert_eq!(app.world().get::<u32>(id), Some(&1));
+    assert_eq!(wakes.pending(), 0);
+}

@@ -185,28 +185,46 @@ impl RemoteWorker {
         self
     }
 
-    async fn rpc(&self, request: Request) -> SysResult<Response> {
-        let connect_timeout = TIMEOUT / (self.endpoints.len() as u32);
-        for address in &self.endpoints {
-            let Ok(Ok(socket)) = timeout(connect_timeout, TcpStream::connect(address)).await else {
-                continue;
-            };
-            // 证书失败必须显式报错。
-            let mut stream = timeout(
-                connect_timeout,
-                self.tls.connect(self.server.clone(), socket),
-            )
-            .await
-            .map_err(error)?
-            .map_err(error)?;
-            return timeout(TIMEOUT, async {
-                send(&mut stream, &request).await?;
-                receive(&mut stream).await
-            })
-            .await
-            .map_err(error)?;
+    async fn rpc(
+        &self,
+        request: Request,
+        preferred: &mut usize,
+        lease_deadline: Option<Instant>,
+    ) -> SysResult<(Instant, Response)> {
+        let connect_by = Instant::now() + TIMEOUT;
+        let (index, mut stream) = connect_before(
+            &self.endpoints,
+            *preferred,
+            lease_deadline.map_or(connect_by, |end| end.min(connect_by)),
+            |address| async move {
+                let Ok(socket) = TcpStream::connect(address).await else {
+                    return Ok(None);
+                };
+                // 已明确返回的证书验证错误必须直接传给调用者。
+                self.tls
+                    .connect(self.server.clone(), socket)
+                    .await
+                    .map(Some)
+                    .map_err(error)
+            },
+        )
+        .await?;
+
+        // 只允许在发送之前切换入口。之后无论响应是否丢失，都不能自动重发。
+        let sent_at = Instant::now();
+        let reply_by = sent_at + TIMEOUT;
+        let deadline = lease_deadline.map_or(reply_by, |end| end.min(reply_by));
+        if deadline <= sent_at {
+            return Err(error("lease expired before sending request"));
         }
-        Err(error("coordinator unavailable"))
+        let response = timeout_at(deadline, async {
+            send(&mut stream, &request).await?;
+            receive(&mut stream).await
+        })
+        .await
+        .map_err(error)??;
+        *preferred = index;
+        Ok((sent_at, response))
     }
 
     /// 持续拉取任务。关停在当前任务确认后生效，调用者决定空闲轮询间隔。
@@ -235,9 +253,11 @@ impl RemoteWorker {
         &self,
         execute: impl FnOnce(Job) -> F,
     ) -> SysResult<Option<String>> {
-        // 从发送前开始计时，将网络往返也计入租期，避免依赖节点之间的时钟同步。
-        let mut since = Instant::now();
-        let Response::Claimed(next) = self.rpc(Request::Claim).await? else {
+        // 每份租约独立记住签发或最近续租的入口，不影响同一工作节点上并发的其他任务。
+        let mut preferred = 0;
+        let (mut since, Response::Claimed(next)) =
+            self.rpc(Request::Claim, &mut preferred, None).await?
+        else {
             return Err(error("invalid claim response"));
         };
         let Some(Lease {
@@ -259,13 +279,13 @@ impl RemoteWorker {
                 _ = sleep_until(deadline) => return Err(error("lease expired")),
                 result = &mut work => break result,
                 _ = sleep_until(since + ttl / 3) => {
-                    let renewing = Instant::now();
                     let request = Request::Renew { id: id.clone(), attempt };
-                    let response = timeout_at(deadline, self.rpc(request)).await.map_err(error)??;
+                    // 续租得到确认前，连接和请求仍受旧租约的截止时间约束。
+                    let (sent_at, response) = self.rpc(request, &mut preferred, Some(deadline)).await?;
                     if !matches!(response, Response::Ack(true)) {
                         return Err(error("lease lost"));
                     }
-                    since = renewing;
+                    since = sent_at;
                 }
             }
         };
@@ -273,14 +293,18 @@ impl RemoteWorker {
             result = Err("result too large".into());
         }
         match self
-            .rpc(Request::Complete {
-                id: id.clone(),
-                attempt,
-                result,
-            })
+            .rpc(
+                Request::Complete {
+                    id: id.clone(),
+                    attempt,
+                    result,
+                },
+                &mut preferred,
+                Some(since + ttl),
+            )
             .await?
         {
-            Response::Ack(true) => Ok(Some(id)),
+            (_, Response::Ack(true)) => Ok(Some(id)),
             _ => Err(error("late result rejected")),
         }
     }
@@ -311,6 +335,29 @@ impl RemoteWorker {
     }
 }
 
+// 为后续入口保留连接时间。立即拒绝连接时，剩余入口可继续使用未消耗的时间。
+async fn connect_before<T, F: Future<Output = SysResult<Option<T>>>>(
+    endpoints: &[SocketAddr],
+    preferred: usize,
+    deadline: Instant,
+    connect: impl Fn(SocketAddr) -> F,
+) -> SysResult<(usize, T)> {
+    for offset in 0..endpoints.len() {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let index = (preferred + offset) % endpoints.len();
+        let share = (deadline - now) / (endpoints.len() - offset) as u32;
+        if let Ok(result) = timeout_at(now + share, connect(endpoints[index])).await
+            && let Some(stream) = result?
+        {
+            return Ok((index, stream));
+        }
+    }
+    Err(error("coordinator unavailable"))
+}
+
 fn checked_lease(duration_ms: i64, elapsed: Duration) -> SysResult<Duration> {
     if !LEASE_MS.contains(&(duration_ms as u128)) {
         return Err(error("invalid lease duration"));
@@ -325,6 +372,30 @@ fn checked_lease(duration_ms: i64, elapsed: Duration) -> SysResult<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn connection_timeout_leaves_time_for_the_other_endpoint() {
+        let endpoints = [
+            SocketAddr::from(([127, 0, 0, 1], 1)),
+            SocketAddr::from(([127, 0, 0, 1], 2)),
+        ];
+        // 模拟 TCP 建连永远收不到响应，避免依赖机器路由或外部网络。
+        for preferred in [0, 1] {
+            let deadline = Instant::now() + Duration::from_millis(300);
+            let (index, address) =
+                connect_before(&endpoints, preferred, deadline, |addr| async move {
+                    if addr == endpoints[preferred] {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(Some(addr))
+                })
+                .await
+                .unwrap();
+            assert_eq!(index, 1 - preferred);
+            assert_eq!(address, endpoints[index]);
+            assert!(Instant::now() < deadline);
+        }
+    }
 
     #[test]
     fn reject_delayed_or_invalid_leases_before_starting_work() {

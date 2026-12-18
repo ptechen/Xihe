@@ -4,8 +4,8 @@ use crate::agent::Spend;
 use crate::agent_llm::ToolDescriptor;
 use crate::ecs_schedule::{SysResult, SystemError};
 use crate::{
-    AgentStatus, App, FnTool, Learning, LearningSystem, LlmService, ReactAgent, ReactPlugin, Skill,
-    ToolOutcome, ToolRegistry,
+    AgentStatus, App, EventKind, FnTool, Learning, LearningSystem, LlmService, Observer,
+    ReactAgent, ReactPlugin, Skill, ToolOutcome, ToolRegistry,
 };
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
@@ -76,8 +76,12 @@ impl Case {
 pub struct Measurement {
     /// 由宿主指定的独立任务 ID。
     pub case: String,
-    /// 模型标识。与基线匹配后才能对照。
+    /// 请求配置的模型名，可能是路由别名。
     pub model: String,
+    /// 按轮次记录提供方实际返回的模型标识，空字符串表示该轮未报告。
+    pub response_models: Vec<String>,
+    /// 各轮输入和输出 token 是否都可用于比较。零值与缺报无法区分时按缺报处理。
+    pub usage_complete: Vec<bool>,
     /// 提供方标识。
     pub provider: String,
     /// 验收评分，运行失败为零分。
@@ -94,6 +98,17 @@ pub struct Measurement {
     pub elapsed: Duration,
     /// 实际执行的完整无错轨迹。
     pub trace: Vec<String>,
+}
+
+impl Measurement {
+    // 允许基线与候选轮数不同，但每轮都必须能归因到同一个模型。
+    fn actual_model(&self) -> Option<&str> {
+        let first = self.response_models.first()?;
+        (self.response_models.len() == self.spend.turns
+            && !first.trim().is_empty()
+            && self.response_models.iter().all(|model| model == first))
+        .then_some(first.as_str())
+    }
 }
 
 /// 按相同顺序测试过一组任务的策略。
@@ -113,7 +128,17 @@ impl Report {
         self.samples.iter().filter(|s| s.passed).count()
     }
 
-    /// 汇总耗费，依次为错误与拒绝、token、工具调用与模型轮数。
+    /// 是否每个样本的每次模型调用都有完整的 token 用量。
+    pub fn has_complete_usage(&self) -> bool {
+        !self.samples.is_empty()
+            && self.samples.iter().all(|s| {
+                s.spend.turns > 0
+                    && s.usage_complete.len() == s.spend.turns
+                    && s.usage_complete.iter().all(|&complete| complete)
+            })
+    }
+
+    /// 汇总耗费，依次为错误与拒绝、已知 token、工具调用与模型轮数。
     pub fn costs(&self) -> [u128; 4] {
         let mut costs = [0; 4];
         for s in &self.samples {
@@ -121,6 +146,14 @@ impl Report {
             costs[1] += s.spend.input_tokens as u128 + s.spend.output_tokens as u128;
             costs[2] += s.spend.tool_calls as u128;
             costs[3] += s.spend.turns as u128;
+        }
+        costs
+    }
+
+    fn comparable_costs(&self, include_tokens: bool) -> [u128; 4] {
+        let mut costs = self.costs();
+        if !include_tokens {
+            costs[1] = 0;
         }
         costs
     }
@@ -135,8 +168,12 @@ impl Report {
         }
         let mut better = false;
         for (next, old) in self.samples.iter().zip(&base.samples) {
+            let Some(actual) = next.actual_model() else {
+                return false;
+            };
             if next.case != old.case
                 || next.model != old.model
+                || old.actual_model() != Some(actual)
                 || next.provider != old.provider
                 || next.quality < old.quality
                 || old.passed && !next.passed
@@ -145,8 +182,9 @@ impl Report {
             }
             better |= next.quality > old.quality || next.passed && !old.passed;
         }
-        let a = self.costs();
-        let b = base.costs();
+        let include_tokens = self.has_complete_usage() && base.has_complete_usage();
+        let a = self.comparable_costs(include_tokens);
+        let b = base.comparable_costs(include_tokens);
         a[0] <= b[0] && (better || (a != b && a.iter().zip(b).all(|(&x, y)| x <= y)))
     }
 }
@@ -184,7 +222,7 @@ impl Benchmark {
         self
     }
 
-    fn supports(&self, skill: &Skill) -> bool {
+    pub(crate) fn supports(&self, skill: &Skill) -> bool {
         self.cases
             .iter()
             .all(|case| skill.visible(&case.tools.descriptors()))
@@ -225,6 +263,24 @@ impl Benchmark {
                 .map_err(|_| invalid("case timed out"))??;
             let elapsed = start.elapsed();
             let agent = app.world().get::<ReactAgent>(id).unwrap();
+            // 每个样本独占一个 App，观察器只包含本次评测的模型响应。
+            let (response_models, usage_complete) = app
+                .world()
+                .resource::<Observer>()
+                .ok_or_else(|| invalid("missing benchmark observer"))?
+                .events()
+                .iter()
+                .filter_map(|event| match &event.kind {
+                    EventKind::Model {
+                        model,
+                        input_tokens,
+                        output_tokens,
+                        failed: false,
+                        ..
+                    } => Some((model.clone(), *input_tokens > 0 && *output_tokens > 0)),
+                    _ => None,
+                })
+                .unzip();
             let done = agent.status() == AgentStatus::Finished;
             let quality = if done {
                 agent.answer().map_or(0, &case.grade)
@@ -247,6 +303,8 @@ impl Benchmark {
                 case: case.id.clone(),
                 provider,
                 model,
+                response_models,
+                usage_complete,
                 quality,
                 finished: done,
                 passed: done && quality == 100,
@@ -303,8 +361,7 @@ impl Competition {
         }
         let base = suite.run(self.base.as_ref(), &mut service).await?;
         let mut reports = vec![base];
-        let mut best = 0;
-        let mut winner = None;
+        let mut eligible = Vec::new();
         for skill in self.options {
             if !suite.supports(&skill) {
                 continue;
@@ -317,13 +374,20 @@ impl Competition {
                     .all(|s| s.passed && s.trace == skill.tools())
                 && next.costs()[0] == 0
                 && next.improves(&reports[0])
-                && (best == 0 || next.costs() < reports[best].costs())
             {
-                best = reports.len();
-                winner = Some(skill);
+                eligible.push((reports.len(), skill));
             }
             reports.push(next);
         }
+        // 全部入围者使用相同的排序指标，避免缺报者因总数偏低而胜出。
+        let include_tokens = reports[0].has_complete_usage()
+            && eligible
+                .iter()
+                .all(|(i, _)| reports[*i].has_complete_usage());
+        let winner = eligible
+            .into_iter()
+            .min_by_key(|(i, _)| reports[*i].comparable_costs(include_tokens))
+            .map(|(_, skill)| skill);
         Ok(Comparison {
             identity: self.identity,
             winner,

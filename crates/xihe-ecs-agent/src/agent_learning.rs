@@ -113,6 +113,9 @@ pub struct Experience {
     #[cfg_attr(feature = "persist", serde(skip, default = "next_key"))]
     key: ExperienceId,
     pub(crate) id: u64,
+    // 该条成功反馈已经参加过未晋级的自动评测。随经验一起淘汰和恢复。
+    #[cfg_attr(feature = "persist", serde(default))]
+    benchmarked: bool,
     /// 开始任务时的策略修订号。
     pub revision: u64,
     /// 智能体是否产出了最终回答。回答质量另由反馈确认。
@@ -236,24 +239,23 @@ impl Learning {
         }
         if self.policy.discovery_successes > 0 {
             let mut support = std::collections::HashMap::new();
-            for record in self
-                .records
-                .iter()
-                .rev()
-                .filter(|r| r.revision == self.evolution.revision())
-            {
+            for record in self.evolution.discovery_records(&self.records) {
                 let Some(skill) = &record.skill else { continue };
-                let count = support.entry(skill.tools()).or_insert(Some(0usize));
+                let streak = support
+                    .entry(skill.tools())
+                    .or_insert(Some((0usize, false)));
                 match record.feedback {
                     Some(Feedback::Accepted) => {
-                        if let Some(n) = count {
+                        if let Some((n, fresh)) = streak {
                             *n += 1;
-                            if *n == self.policy.discovery_successes {
+                            *fresh |= !record.benchmarked;
+                            if *n >= self.policy.discovery_successes && *fresh {
                                 add(skill.clone());
+                                *streak = None;
                             }
                         }
                     }
-                    Some(Feedback::Rejected | Feedback::Correct(_)) => *count = None,
+                    Some(Feedback::Rejected | Feedback::Correct(_)) => *streak = None,
                     _ => {}
                 }
             }
@@ -280,6 +282,34 @@ impl Learning {
         };
         self.install_verified(skill);
         true
+    }
+
+    fn finish_automatic_comparison(&mut self, comparison: &crate::Comparison) -> bool {
+        if comparison.winner().is_some() {
+            return self.apply_comparison(comparison);
+        }
+        if !Arc::ptr_eq(&comparison.identity, &self.identity) || self.trial.is_some() {
+            return false;
+        }
+        // 首份报告是基线。只消耗实际参加本轮评测的流程，保留其他流程和未决反馈。
+        let tested: std::collections::HashSet<_> = comparison.reports()[1..]
+            .iter()
+            .map(|report| report.strategy.as_slice())
+            .collect();
+        self.evolution.dismiss_tested_candidate(&tested);
+        for record in &mut self.records {
+            if record.revision == self.evolution.revision()
+                && record.feedback == Some(Feedback::Accepted)
+                && record
+                    .skill
+                    .as_ref()
+                    .is_some_and(|s| tested.contains(s.tools()))
+            {
+                record.benchmarked = true;
+            }
+        }
+        Arc::make_mut(&mut self.identity);
+        false
     }
 
     /// 从最早到最近的任务记录。
@@ -480,6 +510,7 @@ impl Learning {
         }
         self.records.push_back(Experience {
             id: self.started,
+            benchmarked: false,
             key: next_key(),
             revision: trial.revision,
             finished,
@@ -671,7 +702,8 @@ impl System for EvolutionSystem {
                 Some(learning.compete([]))
             })
             .await;
-        let Some(plan) = plan else { return Ok(()) };
+        let Some(mut plan) = plan else { return Ok(()) };
+        plan.options.retain(|skill| self.suite.supports(skill));
         if plan.options.is_empty() {
             self.previous = Some(plan.identity);
             return Ok(());
@@ -681,15 +713,12 @@ impl System for EvolutionSystem {
             _=ctx.stop_token().wait()=>return Ok(()),
             result=plan.run(&self.suite,&self.factory)=>result?,
         };
-        let installed = if comparison.winner().is_some() {
-            ctx.world
-                .with_component_mut::<Learning, _>(self.entity, |learning| {
-                    learning.is_some_and(|l| l.apply_comparison(&comparison))
-                })
-                .await
-        } else {
-            false
-        };
+        let installed = ctx
+            .world
+            .with_component_mut::<Learning, _>(self.entity, |learning| {
+                learning.is_some_and(|l| l.finish_automatic_comparison(&comparison))
+            })
+            .await;
         self.previous = Some(comparison.identity.clone());
         (self.report)(comparison.reports(), installed);
         Ok(())

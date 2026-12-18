@@ -254,3 +254,220 @@ async fn competing_strategies_require_quality_before_call_savings() {
         assert_eq!(comparison.winner(), Some(winner));
     }
 }
+
+#[tokio::test]
+async fn matching_aliases_cannot_hide_a_model_change_between_or_within_cases() {
+    use xihe::agent_llm::GenerationResponse;
+    let suite = Benchmark::new("solve", vec![lookup("a"), lookup("b")]).unwrap();
+    let skill = Skill::sequence(["lookup"]).unwrap();
+    for (base, first, last, eligible) in [
+        ("A", "B", "B", false),
+        ("A", "B", "A", false),
+        ("A", "A", "B", false),
+        (" ", " ", " ", false),
+        ("A", "A", "A", true),
+    ] {
+        let mut calls = 0;
+        let comparison = Learning::new()
+            .compete([skill.clone()])
+            .run(&suite, |id| {
+                calls += 1;
+                let script = if calls <= 2 {
+                    vec![Reply::Response(
+                        GenerationResponse::text("wrong").with_model(base),
+                    )]
+                } else {
+                    vec![
+                        Reply::Response(
+                            Reply::tool("lookup", json!({"key":id}))
+                                .response()
+                                .unwrap()
+                                .with_model(first),
+                        ),
+                        Reply::Response(GenerationResponse::text("A").with_model(last)),
+                    ]
+                };
+                LlmService::from_provider(MockProvider::with_script(script).with_model("alias"))
+            })
+            .await
+            .unwrap();
+        assert_eq!(comparison.reports()[1].passed(), 2);
+        let sample = &comparison.reports()[1].samples[0];
+        assert_eq!(sample.model, "alias");
+        assert_eq!(sample.response_models, [first, last]);
+        assert_eq!(
+            comparison.winner().is_some(),
+            eligible,
+            "baseline {base}, candidate {first}, {last}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_benchmarks_require_relevant_evidence_or_explicit_renomination() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let mut app = App::new();
+    let mut tools = ToolRegistry::new();
+    tools.register(LookupTool::new([("red", "A")]));
+    let lookup_turn = || Reply::tool("lookup", json!({"term":"red"}));
+    app.insert_resource(tools)
+        .insert_resource(LlmService::from_provider(MockProvider::with_script([
+            lookup_turn(),
+            Reply::text("A"),
+            lookup_turn(),
+            Reply::text("A"),
+            Reply::text("unrelated"),
+            lookup_turn(),
+            Reply::text("A"),
+            Reply::text("unrelated"),
+        ])));
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.add(LearningSystem::new().with_evaluator(|_, _, _| Some(Feedback::Accepted)))
+        .await
+        .unwrap();
+    let id = app.world_mut().spawn_with((
+        ReactAgent::new("one", ""),
+        Learning::new().require_benchmark(),
+    ));
+    let suite = Benchmark::new("solve", vec![lookup("blue"), lookup("green")]).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let system = EvolutionSystem::new(id, suite, move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        LlmService::from_provider(MockProvider::text("incorrect"))
+    });
+    app.add_system(SystemSpec::new("validate", system));
+    for expected in [0, 4, 4, 8, 8] {
+        app.world_mut()
+            .get_mut::<ReactAgent>(id)
+            .unwrap()
+            .push_question("next");
+        app.run(4).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), expected);
+        #[cfg(feature = "persist")]
+        if expected == 4 {
+            // 恢复后 Learning 的运行期身份改变，已评测的证据仍然不能触发重复调用。
+            let learning = app.world_mut().get_mut::<Learning>(id).unwrap();
+            *learning = serde_json::from_slice(&serde_json::to_vec(&*learning).unwrap()).unwrap();
+        }
+    }
+    let learning = app.world_mut().get_mut::<Learning>(id).unwrap();
+    assert!(learning.propose(Skill::sequence(["lookup"]).unwrap()));
+    app.run(1).await.unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 12);
+    let learning = app.world_mut().get_mut::<Learning>(id).unwrap();
+    assert!(learning.propose(Skill::sequence(["not_in_suite"]).unwrap()));
+    app.run(1).await.unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 12);
+}
+
+// 不经过 MockProvider 的自动 token 估算，直接模拟网关缺报某轮 usage。
+struct UsageProvider {
+    usage: serde_json::Value,
+    answer: &'static str,
+    tool: &'static str,
+}
+
+#[async_trait::async_trait]
+impl xihe::agent_llm::Provider for UsageProvider {
+    fn id(&self) -> &str {
+        "usage"
+    }
+    fn default_model(&self) -> &str {
+        "fixed"
+    }
+    async fn generate(
+        &self,
+        request: &xihe::agent_llm::GenerationRequest,
+    ) -> Result<xihe::agent_llm::GenerationResponse, xihe::agent_llm::LlmError> {
+        use xihe::agent_llm::*;
+        if request.messages.last().unwrap().role != Role::Tool {
+            return Ok(GenerationResponse::text("")
+                .with_model("fixed")
+                .with_usage(TokenUsage::new(10, 5))
+                .with_tool_calls(vec![ToolCall::new("test", self.tool, json!({"key":"a"}))]));
+        }
+        parse_completion(json!({
+            "model": "fixed",
+            "choices":[{"message":{"content": self.answer}}],
+            "usage": self.usage,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn one_missing_turn_cannot_win_on_token_cost() {
+    let suite = Benchmark::new("solve", vec![lookup("a")]).unwrap();
+    let run = |usage: serde_json::Value, answer| {
+        suite.run(None, move |_| {
+            LlmService::from_provider(UsageProvider {
+                usage: usage.clone(),
+                answer,
+                tool: "lookup",
+            })
+        })
+    };
+    let base = run(json!({"prompt_tokens":30,"completion_tokens":5}), "A")
+        .await
+        .unwrap();
+    let lower = run(json!({"prompt_tokens":20,"completion_tokens":5}), "A")
+        .await
+        .unwrap();
+    assert!(lower.has_complete_usage());
+    assert!(lower.improves(&base));
+    for missing in [
+        json!(null),
+        json!({"prompt_tokens": 1}),
+        json!({"completion_tokens": 1}),
+    ] {
+        let incomplete = run(missing, "A").await.unwrap();
+        assert_eq!(incomplete.samples[0].spend.turns, 2);
+        assert_eq!(incomplete.samples[0].usage_complete, [true, false]);
+        assert!(!incomplete.has_complete_usage());
+        assert!(!incomplete.improves(&base));
+    }
+    let partial_base = run(json!({"prompt_tokens":40}), "A").await.unwrap();
+    assert!(!lower.improves(&partial_base));
+    let wrong = run(json!(null), "wrong").await.unwrap();
+    assert!(lower.improves(&wrong));
+}
+
+#[tokio::test]
+async fn incomplete_usage_does_not_break_a_tie_between_qualified_skills() {
+    let case = |id| {
+        ["first", "second"]
+            .into_iter()
+            .fold(Case::exact(id, id, "A"), |case, tool| {
+                case.fixture(
+                    ToolDescriptor::new(tool, "lookup").with_required_string("key", "id"),
+                    vec![(json!({"key":"a"}), "A".into())],
+                )
+            })
+    };
+    let suite = Benchmark::new("solve", vec![case("one"), case("two")]).unwrap();
+    let first = Skill::sequence(["first"]).unwrap();
+    let second = Skill::sequence(["second"]).unwrap();
+    let mut calls = 0;
+    let comparison = Learning::new()
+        .compete([first.clone(), second])
+        .run(&suite, |_| {
+            let round = calls / 2;
+            calls += 1;
+            LlmService::from_provider(UsageProvider {
+                tool: if round == 2 { "second" } else { "first" },
+                answer: if round == 0 { "wrong" } else { "A" },
+                usage: if round == 2 {
+                    json!(null)
+                } else {
+                    json!({"prompt_tokens": 10, "completion_tokens": 5})
+                },
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(comparison.reports()[2].passed(), 2);
+    assert_eq!(comparison.winner(), Some(&first));
+}
