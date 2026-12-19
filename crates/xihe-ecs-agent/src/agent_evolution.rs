@@ -33,6 +33,8 @@ pub struct EvolutionHistory {
     versions: VecDeque<Strategy>,
     candidate: Option<Candidate>,
     revision: u64,
+    #[cfg_attr(feature = "persist", serde(default))]
+    pub(crate) rollbacks: u64,
     // 按任务顺序保留最近一次验收通过或未决样本过期之后的失败。
     last_success: u64,
     failures: Vec<u64>,
@@ -96,6 +98,7 @@ impl EvolutionHistory {
         if self.versions.pop_back().is_none() {
             return false;
         }
+        self.rollbacks += 1;
         self.reset(after);
         true
     }
@@ -117,7 +120,8 @@ impl EvolutionHistory {
     }
 
     fn pending(&self, sample: &Experience) -> bool {
-        sample.feedback.is_none()
+        !sample.control
+            && sample.feedback.is_none()
             && sample.revision == self.revision
             && self
                 .active()

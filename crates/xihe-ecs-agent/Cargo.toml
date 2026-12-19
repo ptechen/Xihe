@@ -9,7 +9,9 @@ repository.workspace = true
 readme = "../../README.md"
 
 [dependencies]
+tempfile = "3"
 arc-swap = "1.9"
+sha2 = "0.10"
 async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
@@ -23,13 +25,13 @@ reqwest = { version = "0.12", default-features = false, features = [
     "stream",
 ], optional = true }
 
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-ring-webpki"], optional = true }
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"], optional = true }
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
-tempfile = "3"
 tokio = { workspace = true, features = ["full", "test-util"] }
 
 [features]
@@ -41,9 +43,11 @@ openai = ["dep:reqwest"]
 # Blocking human-in-the-loop approvals.
 hitl = []
 # JSONL memory persistence and SQLite runtime checkpoints.
-persist = ["dep:rusqlite"]
+persist = ["dep:rusqlite", "serde/rc"]
 # Durable coordinator and mutually authenticated worker transport.
 cluster = ["persist", "tokio/net", "dep:tokio-rustls"]
+# Shared queue, leader terms and guarded runtime checkpoints.
+postgres = ["cluster", "dep:sqlx"]
 
 [lints]
 workspace = true
@@ -51,3 +55,11 @@ workspace = true
 [[example]]
 name = "cluster"
 required-features = ["cluster"]
+
+[[example]]
+name = "soak"
+required-features = ["persist"]
+
+[[example]]
+name = "evaluate"
+required-features = ["openai"]

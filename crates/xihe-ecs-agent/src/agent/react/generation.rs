@@ -14,7 +14,13 @@ impl Generation {
         permit: ModelPermit,
         progress: &mut Option<BatchProgress>,
     ) -> Outcome {
-        let response = if let Some(sink) = &self.stream_sink {
+        let response = if let Some(call) = self.scripted.take() {
+            Box::new(
+                GenerationResponse::text("")
+                    .with_model("xihe-workflow")
+                    .with_tool_calls(vec![call]),
+            )
+        } else if let Some(sink) = &self.stream_sink {
             match self.client.stream(&self.request).await {
                 Ok(mut stream) => {
                     let mut response = GenerationResponse {

@@ -89,25 +89,31 @@ pub use crate::ecs_schedule::{
 };
 
 #[cfg(feature = "persist")]
-pub use crate::agent::react::snapshot::SqliteCheckpoint;
+pub use crate::agent::react::snapshot::{RuntimeCheckpoint, SqliteCheckpoint};
 pub use crate::agent::{
     AgentError, AgentStatus, EchoTool, ExecutionPool, FnTool, Guardrails, Journal, LlmService,
     LookupTool, MemoryService, React, ReactAgent, ReplayProvider, ResponseFormat, Tool,
     ToolContext, ToolOutcome, ToolRegistry,
 };
-pub use crate::agent_evaluation::{Benchmark, Case, Comparison, Competition, Measurement, Report};
+pub use crate::agent_evaluation::{
+    Benchmark, Case, Comparison, Competition, Corpus, Experiment, Measurement, Partition, Report,
+};
 pub use crate::agent_evolution::{Candidate, EvolutionHistory, Strategy};
 pub use crate::agent_learning::{
-    AnswerStyle, EvolutionSystem, Experience, ExperienceId, Fact, Feedback, Learning,
-    LearningPolicy, LearningSystem, Procedure, Reflection, WorkingMemory,
+    AnswerStyle, CognitionSystem, Diagnosis, EvolutionSystem, Experience, ExperienceId, Fact,
+    Feedback, Learning, LearningPolicy, LearningStats, LearningSystem, Procedure, Reflection,
+    ReflectionSystem, TeamExchange, TeamFormation, TeamLibrary, TeamReport, TeamSystem,
+    WorkflowSystem, WorkingMemory,
 };
 pub use crate::agent_llm::{ChatClient, MockProvider, Reply, StreamChunk};
 pub use crate::agent_memory::{ConversationWindow, InMemoryStore, MemoryKind};
-pub use crate::agent_observer::{EventKind, Observer, Snapshot};
+pub use crate::agent_observer::{EventKind, Observer, RuntimeHealth, RuntimeMonitor, Snapshot};
 pub use crate::agent_orchestrator::{
-    Blackboard, FanOut, FanOutResult, FanOutTask, GraphDriver, GraphTask, Handoff,
-    HandoffWhenFinished, Roster, RouteTask, Router, SemanticRouter, Supervisor, SupervisorAssign,
-    TaskGraph, TaskState, WorkerProfile,
+    Agenda, AgendaDriver, Assessment, Blackboard, CapabilityScore, FanOut, FanOutResult,
+    FanOutTask, Goal, GoalDriver, GoalProgress, GoalState, GraphDriver, GraphTask, Handoff,
+    HandoffWhenFinished, PlanRevision, PlannedGoal, Planner, Roster, RouteTask, Router,
+    SemanticRouter, SubGoal, Supervisor, SupervisorAssign, TaskEvidence, TaskGraph, TaskState,
+    Verification, WorkerProfile,
 };
 pub use crate::agent_runtime::{
     App, Driver, LlmPlugin, ObserverPlugin, Plugin, ReactPlugin, StopReason, ToolsPlugin,

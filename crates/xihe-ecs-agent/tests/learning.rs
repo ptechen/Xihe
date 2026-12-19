@@ -964,3 +964,534 @@ async fn automatic_evaluation_requires_fresh_evidence_after_a_tool_failure() {
         );
     }
 }
+
+#[tokio::test]
+async fn trusted_knowledge_handles_conflicts_scopes_late_feedback_and_expiry() {
+    use xihe::agent_learning::{Claim, Scope};
+    let claim = |answer: &str| Claim {
+        scope: Scope::Project("p".into()),
+        key: "private".into(),
+        value: answer.into(),
+        source: "check".into(),
+        importance: 5,
+    };
+    let system = LearningSystem::new()
+        .with_evaluator(|_, _, a| (a != "skip").then_some(Feedback::Accepted))
+        .with_extractor(move |_, _, a| vec![claim(a)]);
+    let model =
+        MockProvider::with_script(["A", "B", "A", "skip", "skip", "skip", "skip"].map(Reply::text));
+    let (mut app, id) = setup(
+        model,
+        Learning::new().with_knowledge([Scope::Project("p".into())], 8, 3),
+        system,
+    )
+    .await;
+    ask(&mut app, id).await;
+    let key = learned(&app, id).experiences().back().unwrap().key();
+    assert!(!learner(&mut app, id).learn_fact(key, claim("A")));
+    assert!(!learner(&mut app, id).learn_fact(
+        key,
+        Claim {
+            scope: Scope::Team("p".into()),
+            ..claim("A")
+        }
+    ));
+    ask(&mut app, id).await;
+    assert_eq!(learned(&app, id).recalled()[0].value, "A");
+    assert!(learned(&app, id).recall("private", 1).is_empty());
+    ask(&mut app, id).await;
+    let facts = learned(&app, id).recall("private task", 1);
+    assert_eq!((facts[0].support, facts[0].observations), (2, 3));
+    assert_eq!(facts[0].value, "A");
+    for _ in 0..4 {
+        ask(&mut app, id).await;
+    }
+    assert!(learned(&app, id).recall("private", 1).is_empty());
+    let unverified = learned(&app, id).experiences().back().unwrap().key();
+    assert!(!learner(&mut app, id).learn_fact(unverified, claim("bad")));
+}
+
+#[tokio::test]
+async fn team_skills_need_new_independent_evidence_and_can_be_withdrawn() {
+    let (mut source, a) = setup(
+        MockProvider::with_script((0..3).flat_map(|_| echo("42"))),
+        Learning::new(),
+        check(),
+    )
+    .await;
+    for _ in 0..3 {
+        ask(&mut source, a).await;
+    }
+    let mut library = TeamLibrary::new(1, 2);
+    assert_eq!(library.publish("qa", learned(&source, a)), Some(1));
+    assert!(!library.offer_to("qa", learner(&mut source, a)));
+    for answer in ["42", "wrong"] {
+        let (mut receiver, b) = setup(
+            MockProvider::with_script(echo(answer)),
+            Learning::new(),
+            check(),
+        )
+        .await;
+        assert!(library.offer_to("qa", learner(&mut receiver, b)));
+        assert!(learned(&receiver, b).evolution().active().is_none());
+        ask(&mut receiver, b).await;
+        let learning = learned(&receiver, b);
+        let key = learning.experiences().back().unwrap().key();
+        let report = library.record("qa", learning, key).unwrap();
+        assert_eq!(report.verified, answer == "42");
+        assert!(library.record("qa", learning, key).is_none());
+    }
+    assert!(library.find("qa").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn continuous_evaluation_survives_live_work_and_samples_canaries() {
+    use xihe::agent_llm::ToolDescriptor;
+    let mut learning = Learning::with_policy(LearningPolicy {
+        rollback_failures: 1,
+        ..Default::default()
+    })
+    .with_canary(2, 2);
+    learning.propose(Skill::sequence(["echo"]).unwrap());
+    let model =
+        MockProvider::with_script(["42", "42", "wrong", "42", "42"].into_iter().flat_map(echo));
+    let (mut app, id) = setup(model, learning, check()).await;
+    let cases = ["a", "b"]
+        .into_iter()
+        .map(|id| {
+            Case::exact(id, "test", "42").fixture(
+                ToolDescriptor::new("echo", "echo").with_required_string("text", "text"),
+                vec![(json!({"text":"sensitive"}), "ok".into())],
+            )
+        })
+        .collect();
+    let job = EvolutionSystem::new(id, Benchmark::new("test", cases).unwrap(), {
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        move |_| {
+            if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2 {
+                LlmService::from_provider(
+                    MockProvider::text("no").with_latency(std::time::Duration::from_secs(5)),
+                )
+            } else {
+                LlmService::from_provider(MockProvider::with_script(echo("42")))
+            }
+        }
+    })
+    .background(&app, 1, 4)
+    .continuous("v1");
+    app.add_system(SystemSpec::new("validate", job));
+    app.run(1).await.unwrap();
+    ask(&mut app, id).await;
+    tokio::time::timeout(std::time::Duration::from_secs(30), app.run_events(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(learned(&app, id).canary_remaining(), 2);
+    for reused in [true, false, true, true] {
+        ask(&mut app, id).await;
+        assert_eq!(
+            learned(&app, id).experiences().back().unwrap().reused,
+            reused
+        );
+    }
+    assert_eq!(learned(&app, id).canary_remaining(), 0);
+}
+
+#[tokio::test]
+async fn mines_verified_readonly_recovery_without_payloads() {
+    use xihe::agent_skill::workflow::*;
+    let script = (0..2).flat_map(|_| {
+        [
+            Reply::tool("lookup", json!({"term":"key"})),
+            Reply::text("42"),
+            Reply::tool("lookup", json!({"term":"absent"})),
+            Reply::tool("echo", json!({"text":"secret"})),
+            Reply::text("42"),
+        ]
+    });
+    let (mut app, id) = setup(
+        MockProvider::with_script(script),
+        Learning::new().require_benchmark(),
+        check(),
+    )
+    .await;
+    for _ in 0..4 {
+        ask(&mut app, id).await
+    }
+    let mut tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    tools.register(LookupTool::new([("key", "42")]));
+    let l = learner(&mut app, id);
+    assert!(l.mine_workflow(&tools, 3).is_none());
+    let flow = l.mine_workflow(&tools, 2).unwrap();
+    assert!(!format!("{flow:?}").contains("secret"));
+    let mut history = WorkflowHistory::default();
+    history.publish(flow, 1);
+    let mut run = history
+        .start("new", &json!([{"term":"new"},{"text":"safe"}]), &tools)
+        .unwrap();
+    let call = run.proposal().unwrap().clone();
+    assert_eq!(call.name, "lookup");
+    assert!(run.observe(&call, &ToolOutcome::error("missing")));
+    assert_eq!(run.proposal().unwrap().arguments, json!({"text":"safe"}));
+}
+
+#[tokio::test]
+async fn knowledge_consolidates_traverses_and_forgets_contradicted_edges() {
+    use xihe::agent_learning::{Claim, Scope};
+    let scope = Scope::Project("lib".into());
+    let (mut app, id) = setup(
+        MockProvider::with_script((0..6).map(|_| Reply::text("42"))),
+        Learning::new()
+            .with_knowledge([scope.clone()], 12, 2)
+            .consolidate(2, 9),
+        check(),
+    )
+    .await;
+    for i in 0..6 {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        let key = l.experiences().back().unwrap().key();
+        if i < 2 || i == 5 {
+            for (k, v) in [
+                ("A/parent", if i == 5 { "C" } else { "B" }),
+                ("B/parent", "D"),
+            ] {
+                assert!(l.learn_fact(
+                    key,
+                    Claim {
+                        scope: scope.clone(),
+                        key: k.into(),
+                        value: v.into(),
+                        source: i.to_string(),
+                        importance: 10
+                    }
+                ));
+            }
+        }
+        if i == 4 {
+            assert_eq!(l.follow(&scope, "A", "parent", 8).len(), 2);
+            let found = l
+                .semantic_recall(
+                    &scope,
+                    "A/parent",
+                    &xihe::agent_memory::HashingEmbedder::new(256),
+                    0.5,
+                    1,
+                )
+                .await
+                .unwrap();
+            assert_eq!(found[0].support, 2);
+            assert!(l.follow(&Scope::Personal, "A", "parent", 8).is_empty());
+        }
+    }
+    let chain = learned(&app, id).follow(&scope, "A", "parent", 10);
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].value, "C");
+    let l = learner(&mut app, id);
+    let encoder = xihe::agent_memory::HashingEmbedder::new(256);
+    let mut index = xihe::agent_learning::SemanticIndex::new(scope.clone(), &encoder);
+    assert_eq!(index.search(l, "A/parent", 0.99, 1).await.unwrap().len(), 1);
+    assert!(l.forget_fact(&scope, "A/parent"));
+    assert!(
+        index
+            .search(l, "A/parent", 0.99, 1)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(l.follow(&scope, "A", "parent", 8).is_empty());
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
+async fn enrolled_team_automatically_transfers_and_restores_one_vote() {
+    let (mut app, a) = setup(
+        MockProvider::with_script((0..4).flat_map(|_| echo("42"))),
+        Learning::new(),
+        check(),
+    )
+    .await;
+    for _ in 0..3 {
+        ask(&mut app, a).await
+    }
+    let mut team = TeamExchange::new(1, 2);
+    assert!(team.enroll("worker", "qa"));
+    assert!(team.enroll("reader", "qa"));
+    let profile = WorkerProfile::default().offer("qa", 1, &[], "read");
+    let b = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("reader", ""), Learning::new(), profile));
+    app.insert_resource(team);
+    app.add_system(SystemSpec::new("exchange", TeamSystem));
+    app.run(1).await.unwrap();
+    assert!(learned(&app, b).evolution().candidate().is_some());
+    ask(&mut app, b).await;
+    let cp = SqliteCheckpoint::open(":memory:", "team").unwrap();
+    cp.save(app.world()).await.unwrap();
+    let mut restored = App::new();
+    let b = cp.restore(restored.world_mut()).await.unwrap()["reader"];
+    restored.add_system(SystemSpec::new("exchange", TeamSystem));
+    restored.run(2).await.unwrap();
+    let report = restored
+        .world()
+        .resource::<TeamExchange>()
+        .unwrap()
+        .library()
+        .report("qa")
+        .unwrap();
+    assert_eq!(report.accepted, 1);
+    assert!(report.verified);
+    assert_eq!(
+        restored
+            .world()
+            .get::<WorkerProfile>(b)
+            .unwrap()
+            .score("qa")
+            .unwrap()
+            .samples,
+        1
+    );
+}
+
+#[tokio::test]
+async fn automatic_mining_requires_independent_tasks_and_validation() {
+    let model = MockProvider::with_script([
+        Reply::tool("lookup", json!({"term":"key"})),
+        Reply::tool("echo", json!({"text":"one"})),
+        Reply::text("42"),
+        Reply::tool("echo", json!({"text":"two"})),
+        Reply::tool("lookup", json!({"term":"key"})),
+        Reply::text("42"),
+    ]);
+    let (mut app, id) = setup(model, Learning::new().with_mining(2), check()).await;
+    ask(&mut app, id).await;
+    assert!(learned(&app, id).common_skill(2).is_none());
+    ask(&mut app, id).await;
+    let state = learned(&app, id).evolution();
+    assert_eq!(state.candidate().unwrap().skill.tools().len(), 1);
+    assert!(state.active().is_none());
+}
+
+#[tokio::test]
+async fn withdrawn_publication_cancels_outstanding_nominations() {
+    let (mut app, a) = setup(
+        MockProvider::with_script((0..3).flat_map(|_| echo("42"))),
+        Learning::new(),
+        check(),
+    )
+    .await;
+    for _ in 0..3 {
+        ask(&mut app, a).await
+    }
+    let mut team = TeamExchange::new(1, 2);
+    team.enroll("worker", "qa");
+    team.enroll("reader", "qa");
+    let b = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("reader", ""), Learning::new()));
+    app.insert_resource(team);
+    app.add_system(SystemSpec::new("exchange", TeamSystem));
+    app.run(1).await.unwrap();
+    assert!(learned(&app, b).evolution().candidate().is_some());
+    assert!(learner(&mut app, a).rollback());
+    app.run(1).await.unwrap();
+    assert!(learned(&app, b).evolution().candidate().is_none());
+    assert!(
+        app.world()
+            .resource::<TeamExchange>()
+            .unwrap()
+            .library()
+            .find("qa")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn rolling_verdicts_and_inactivity_can_retire_a_skill() {
+    for stale in [false, true] {
+        let script = (0..3).flat_map(|_| echo("42")).chain(if stale {
+            vec![Reply::text("42"), Reply::text("42")]
+        } else {
+            ["wrong", "42", "wrong"]
+                .into_iter()
+                .flat_map(echo)
+                .collect()
+        });
+        let (mut app, id) = setup(
+            MockProvider::with_script(script),
+            Learning::new().with_retirement(3, 50, 2),
+            check(),
+        )
+        .await;
+        for _ in 0..3 {
+            ask(&mut app, id).await
+        }
+        assert!(learned(&app, id).evolution().active().is_some());
+        for _ in 0..if stale { 2 } else { 3 } {
+            ask(&mut app, id).await
+        }
+        assert_eq!(learned(&app, id).stats().rollbacks, 1);
+        assert!(learned(&app, id).evolution().active().is_none());
+    }
+}
+
+#[tokio::test]
+async fn verified_workflow_executes_with_fresh_arguments_and_retires_on_rejection() {
+    use xihe::agent_skill::workflow::WorkflowCase;
+    let model = MockProvider::with_script(
+        echo("42")
+            .into_iter()
+            .chain(echo("42"))
+            .chain([Reply::text("wrong")]),
+    );
+    let mut app = App::new();
+    let mut tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    app.insert_resource(tools)
+        .insert_resource(LlmService::from_provider(model.clone()));
+    let id = app.world_mut().spawn_with((
+        ReactAgent::new("worker", ""),
+        Learning::new().require_benchmark(),
+    ));
+    let cases = ["a", "b"]
+        .into_iter()
+        .map(|k| WorkflowCase {
+            id: k.into(),
+            inputs: json!([{"text":k}]),
+            expected: vec![("echo".into(), json!({"text":k}), ToolOutcome::text(k))],
+        })
+        .collect();
+    app.add_system(SystemSpec::new(
+        "workflow",
+        WorkflowSystem::new(id, 2, cases),
+    ));
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.add(check()).await.unwrap();
+    for _ in 0..2 {
+        ask(&mut app, id).await
+    }
+    assert!(
+        app.world_mut()
+            .get_mut::<ReactAgent>(id)
+            .unwrap()
+            .ask_workflow("fresh", json!([{"text":"new-value"}]))
+    );
+    app.run(5).await.unwrap();
+    let e = learned(&app, id).experiences().back().unwrap();
+    assert_eq!(e.workflow_version, Some(1));
+    assert_eq!(e.spend.tool_calls, 1);
+    assert_eq!(model.call_count(), 5);
+    assert!(format!("{:?}", model.last_request()).contains("new-value"));
+    assert_eq!(learned(&app, id).workflow_version(), None);
+}
+
+#[tokio::test]
+async fn context_is_scoped_and_a_rejected_strategy_can_only_nominate() {
+    use xihe::agent_learning::{Claim, Scope};
+    let model = MockProvider::with_script(
+        [Reply::text("42"), Reply::text("42")]
+            .into_iter()
+            .chain(echo("wrong")),
+    );
+    let mut app = App::new();
+    let mut tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    tools.register(LookupTool::new([("key", "42")]));
+    app.insert_resource(tools)
+        .insert_resource(LlmService::from_provider(model.clone()));
+    let scope = Scope::Project("here".into());
+    let id = app.world_mut().spawn_with((
+        ReactAgent::new("worker", ""),
+        Learning::new().require_benchmark().with_knowledge(
+            [scope.clone(), Scope::Personal],
+            16,
+            30,
+        ),
+    ));
+    app.add_system(SystemSpec::new(
+        "recall",
+        CognitionSystem::new(
+            id,
+            scope.clone(),
+            std::sync::Arc::new(xihe::agent_memory::HashingEmbedder::new(256)),
+            0.9,
+        )
+        .with_relation("parent", 2),
+    ));
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.add(check()).await.unwrap();
+    let critic = MockProvider::text(r#"{"cause":"verification","steps":["lookup"]}"#);
+    app.add_system(SystemSpec::new(
+        "critic",
+        ReflectionSystem::new(id, LlmService::from_provider(critic.clone()), ["lookup"]),
+    ));
+    for i in 0..2 {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        let key = l.experiences().back().unwrap().key();
+        for (s, k, v) in [
+            (scope.clone(), "city/parent", "region"),
+            (scope.clone(), "region/parent", "country"),
+            (Scope::Personal, "city/parent", "PRIVATE"),
+        ] {
+            assert!(l.learn_fact(
+                key,
+                Claim {
+                    scope: s,
+                    key: k.into(),
+                    value: v.into(),
+                    source: i.to_string(),
+                    importance: 10
+                }
+            ));
+        }
+    }
+    app.world_mut()
+        .get_mut::<ReactAgent>(id)
+        .unwrap()
+        .push_question("city/parent");
+    app.run(5).await.unwrap();
+    let r = model.last_request().unwrap();
+    assert!(format!("{r:?}").contains("country"));
+    assert!(!format!("{r:?}").contains("PRIVATE"));
+    assert!(!r.system_prompt().unwrap_or_default().contains("country"));
+    let l = learned(&app, id);
+    assert!(l.evolution().active().is_none());
+    assert_eq!(
+        l.diagnosis().unwrap().proposed.as_ref().unwrap().tools(),
+        ["lookup"]
+    );
+    assert!(!format!("{:?}", critic.last_request()).contains("sensitive"));
+    app.run(1).await.unwrap();
+    assert_eq!(critic.call_count(), 1);
+}
+
+#[tokio::test]
+async fn online_training_capture_excludes_unreviewed_rejected_and_held_out_samples() {
+    let model = MockProvider::with_script([Reply::text("42"), Reply::text("wrong")]);
+    let (mut app, id) = setup(model, Learning::new(), LearningSystem::new()).await;
+    let sample = |group| {
+        (0..100)
+            .map(|i| format!("question {i}"))
+            .find(|q| Corpus::partition(q) == group)
+            .unwrap()
+    };
+    let mut corpus = Corpus::default();
+    let train = sample(Partition::Train);
+    let holdout = sample(Partition::Holdout);
+    for verdict in [Feedback::Accepted, Feedback::Rejected] {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        let e = l.experiences().back().unwrap();
+        assert!(!corpus.capture(e, &train, "42").unwrap());
+        assert!(l.feedback(e.key(), verdict));
+        let e = l.experiences().back().unwrap();
+        assert!(!corpus.capture(e, &holdout, "42").unwrap());
+        assert_eq!(
+            corpus.capture(e, &train, "42").unwrap(),
+            verdict == Feedback::Accepted
+        );
+    }
+    assert_eq!(corpus.counts(), (1, 0));
+}

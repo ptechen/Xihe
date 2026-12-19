@@ -191,7 +191,7 @@ impl Selected<'_> {
                                 revisions: None,
                             });
                     if access.tracks(*id) {
-                        debug_assert!(!write);
+                        // 先记录借出前的令牌。lend(write) 将让下一位订阅者看见变化。
                         let revisions = projection.revisions.get_or_insert_with(Default::default);
                         let token = slot.observed.get_or_insert_with(|| Arc::new(()));
                         revisions[shard.index()] = Some(token.clone());

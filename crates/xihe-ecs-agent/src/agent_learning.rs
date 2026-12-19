@@ -2,8 +2,17 @@
 //! 在 ReAct 之后运行 [`LearningSystem`]。只有宿主提交的验收结果可以产生技能。
 //! 独立任务域应使用不同的实体。经验中不保存问题、回答、工具参数或返回值。
 
+mod automation;
+mod knowledge;
+mod reasoning;
+pub use reasoning::{CognitionSystem, Diagnosis, ReflectionSystem};
 mod layers;
+mod mining;
+pub use automation::WorkflowSystem;
+mod team;
+pub use knowledge::{Claim, Recall, Scope, SemanticIndex};
 pub use layers::{Fact, Procedure, WorkingMemory};
+pub use team::{TeamExchange, TeamFormation, TeamLibrary, TeamReport, TeamSystem};
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +20,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use crate::agent::{AgentStatus, ReactAgent, Spend, ToolOutcome};
+use crate::agent_evaluation::Journal;
 use crate::agent_evolution::EvolutionHistory;
 use crate::agent_llm::{ChatMessage, GenerationRequest, Role, ToolCall};
 use crate::agent_runtime::{App, Plugin};
@@ -130,6 +140,17 @@ pub struct Experience {
     pub skill: Option<Skill>,
     /// 只接受一次宿主反馈。
     pub feedback: Option<Feedback>,
+    /// 实际成功执行了本次任务开始时建议的技能。
+    #[cfg_attr(feature = "persist", serde(default))]
+    pub reused: bool,
+    /// 通过受控执行器实际使用的工作流版本。
+    #[cfg_attr(feature = "persist", serde(default))]
+    pub workflow_version: Option<u64>,
+    /// 处于灰度对照组，结果不计入新版本的回滚和成功计数。
+    #[cfg_attr(feature = "persist", serde(default))]
+    pub control: bool,
+    #[cfg_attr(feature = "persist", serde(default))]
+    recovered: Option<(Skill, usize)>,
 }
 
 impl Experience {
@@ -160,13 +181,78 @@ struct Trial {
     style: AnswerStyle,
     suggestion: Option<Skill>,
     trace: ToolTrace,
+    #[cfg_attr(feature = "persist", serde(default))]
+    failed_step: Option<usize>,
     replay: bool,
+}
+
+/// 任务和用量取自当前经验窗口，策略计数覆盖组件生命周期。
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct LearningStats {
+    /// 已采集任务数。
+    pub tasks: usize,
+    /// 有验收结论的任务数。
+    pub reviewed: usize,
+    /// 通过验收数。
+    pub accepted: usize,
+    /// 实际复用建议的任务数。
+    pub reused: usize,
+    /// 已报告的 token 总数。
+    pub tokens: u128,
+    /// 非过期的自动评测数。
+    pub comparisons: u64,
+    /// 自动评测晋级数。
+    pub promotions: u64,
+    /// 已回退次数。
+    pub rollbacks: u64,
+    /// 上一次自动晋级的逐任务平均质量提升，单位为百分制分数。
+    pub quality_gain: Option<f64>,
+}
+
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct EvaluationStats {
+    comparisons: u64,
+    promotions: u64,
+    gain: Option<f64>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Canary {
+    every: u64,
+    required: usize,
+    confirmed: usize,
+    since: u64,
 }
 
 /// 可选 ECS 组件。一个实例对应一个智能体的同类任务，显式导入才能跨实体复用。
 #[derive(Debug, Default)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub struct Learning {
+    #[cfg_attr(feature = "persist", serde(default))]
+    stats: EvaluationStats,
+    #[cfg_attr(feature = "persist", serde(skip))]
+    prepared: Option<Box<reasoning::Context>>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    diagnosis: Option<Diagnosis>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    imported: Option<Skill>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    progress: Option<Journal>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    canary: Option<Canary>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    mining: Option<usize>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    workflows: Option<Box<automation::Published>>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    retirement: Option<(usize, u8, usize)>,
+    #[cfg_attr(feature = "persist", serde(skip))]
+    member: Arc<()>,
+    #[cfg_attr(
+        feature = "persist",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    knowledge: Option<Box<knowledge::Knowledge>>,
     #[cfg_attr(
         feature = "persist",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -191,6 +277,20 @@ impl Clone for Learning {
         }
         Self {
             layers: self.layers.clone(),
+            member: Arc::default(),
+            stats: self.stats.clone(),
+            prepared: None,
+            diagnosis: self.diagnosis.clone(),
+            imported: self.imported.clone(),
+            canary: self.canary.clone(),
+            mining: self.mining,
+            workflows: self.workflows.clone(),
+            retirement: self.retirement,
+            progress: self
+                .progress
+                .as_ref()
+                .map(|p| Arc::new(std::sync::Mutex::new(p.lock().unwrap().clone()))),
+            knowledge: self.knowledge.clone(),
             benchmark_required: self.benchmark_required,
             identity: Arc::default(),
             policy: self.policy.clone(),
@@ -203,6 +303,72 @@ impl Clone for Learning {
 }
 
 impl Learning {
+    /// 独立评测晋级后每隔 every 个任务试用一次，达到指定的真实复用验收次数后全量启用。
+    pub fn with_canary(mut self, every: u64, required: usize) -> Self {
+        self.benchmark_required = true;
+        self.canary = Some(Canary {
+            every: every.max(1),
+            required: required.max(1),
+            confirmed: 0,
+            since: self.started,
+        });
+        self
+    }
+
+    /// 按最近 window 次已验收的实际复用监测成功率。低于百分比下限或连续 idle 个
+    /// 完整任务未复用时退回前一版本。零表示关闭相应条件，窗口不超过经验容量。
+    pub fn with_retirement(mut self, window: usize, minimum_percent: u8, idle: usize) -> Self {
+        let cap = self.policy.max_experiences.max(1);
+        self.retirement = Some((window.min(cap), minimum_percent.min(100), idle.min(cap)));
+        self
+    }
+
+    fn retire_if_needed(&mut self) {
+        let Some((window, minimum, idle)) = self.retirement else {
+            return;
+        };
+        if self.evolution.active().is_none() {
+            return;
+        }
+        let revision = self.evolution.revision();
+        let samples = || {
+            self.records
+                .iter()
+                .rev()
+                .filter(|e| e.revision == revision && e.finished && !e.control)
+        };
+        let stale = idle > 0 && samples().take_while(|e| !e.reused).take(idle).count() == idle;
+        let (n, success) = samples()
+            .filter(|e| e.reused)
+            .filter_map(|e| e.feedback.filter(|f| !matches!(f, Feedback::Prefer(_))))
+            .take(window)
+            .fold((0usize, 0usize), |(n, ok), f| {
+                (n + 1, ok + usize::from(f == Feedback::Accepted))
+            });
+        if stale || (window > 0 && n == window && success * 100 < n * usize::from(minimum)) {
+            self.rollback();
+        }
+    }
+
+    /// 当前实验已完成且可写入检查点的样本数。
+    pub fn evaluated_samples(&self) -> usize {
+        self.progress
+            .as_ref()
+            .map_or(0, |p| p.lock().unwrap().completed())
+    }
+
+    /// 当前策略还需要多少次灰度验收。
+    pub fn canary_remaining(&self) -> usize {
+        self.canary
+            .as_ref()
+            .filter(|_| {
+                self.evolution
+                    .active()
+                    .is_some_and(|a| a.version == self.evolution.revision())
+            })
+            .map_or(0, |c| c.required.saturating_sub(c.confirmed))
+    }
+
     /// 创建独立的学习组件。
     pub fn new() -> Self {
         Self::default()
@@ -217,6 +383,11 @@ impl Learning {
     }
 
     /// 只允许独立对照实验切换到新版本。原有反馈继续发现候选并触发回滚。
+    #[cfg(feature = "cluster")]
+    pub(crate) fn requires_benchmark(&self) -> bool {
+        self.benchmark_required
+    }
+    /// 仅允许独立评测晋级。
     pub fn require_benchmark(mut self) -> Self {
         self.benchmark_required = true;
         self
@@ -284,12 +455,39 @@ impl Learning {
         true
     }
 
-    fn finish_automatic_comparison(&mut self, comparison: &crate::Comparison) -> bool {
-        if comparison.winner().is_some() {
-            return self.apply_comparison(comparison);
-        }
-        if !Arc::ptr_eq(&comparison.identity, &self.identity) || self.trial.is_some() {
+    fn finish_automatic_comparison(
+        &mut self,
+        comparison: &crate::Comparison,
+        through: u64,
+        continuous: bool,
+    ) -> bool {
+        if !continuous
+            && (!Arc::ptr_eq(&comparison.identity, &self.identity) || self.trial.is_some())
+        {
             return false;
+        }
+        self.progress = None;
+        self.stats.comparisons += 1;
+        if let Some(winner) = comparison.winner() {
+            let base = &comparison.reports()[0].samples;
+            self.stats.gain = comparison
+                .reports()
+                .iter()
+                .skip(1)
+                .find(|r| r.strategy == winner.tools())
+                .map(|report| {
+                    report
+                        .samples
+                        .iter()
+                        .zip(base)
+                        .map(|(a, b)| f64::from(a.quality) - f64::from(b.quality))
+                        .sum::<f64>()
+                        / base.len() as f64
+                });
+            self.stats.promotions += 1;
+            // 在途任务使用开始时冻结的 Trial，迟到反馈也按当时的修订号隔离。
+            self.install_verified(winner.clone());
+            return true;
         }
         // 首份报告是基线。只消耗实际参加本轮评测的流程，保留其他流程和未决反馈。
         let tested: std::collections::HashSet<_> = comparison.reports()[1..]
@@ -298,7 +496,8 @@ impl Learning {
             .collect();
         self.evolution.dismiss_tested_candidate(&tested);
         for record in &mut self.records {
-            if record.revision == self.evolution.revision()
+            if record.id <= through
+                && record.revision == self.evolution.revision()
                 && record.feedback == Some(Feedback::Accepted)
                 && record
                     .skill
@@ -310,6 +509,28 @@ impl Learning {
         }
         Arc::make_mut(&mut self.identity);
         false
+    }
+
+    /// 计算验收、复用、回滚及自动晋级指标。未验收答案不算成功。
+    pub fn stats(&self) -> LearningStats {
+        let mut stats = LearningStats {
+            tasks: self.records.len(),
+            comparisons: self.stats.comparisons,
+            promotions: self.stats.promotions,
+            rollbacks: self.evolution.rollbacks,
+            quality_gain: self.stats.gain,
+            ..LearningStats::default()
+        };
+        for e in &self.records {
+            stats.reviewed += usize::from(matches!(
+                e.feedback,
+                Some(Feedback::Accepted | Feedback::Rejected | Feedback::Correct(_))
+            ));
+            stats.accepted += usize::from(e.feedback == Some(Feedback::Accepted));
+            stats.reused += usize::from(e.reused);
+            stats.tokens += u128::from(e.spend.input_tokens) + u128::from(e.spend.output_tokens);
+        }
+        stats
     }
 
     /// 从最早到最近的任务记录。
@@ -338,6 +559,7 @@ impl Learning {
     pub fn propose(&mut self, skill: Skill) -> bool {
         let changed = self.evolution.propose(skill, self.started);
         if changed {
+            self.progress = None;
             Arc::make_mut(&mut self.identity);
         }
         changed
@@ -345,6 +567,11 @@ impl Learning {
 
     pub(crate) fn install_verified(&mut self, skill: Skill) {
         Arc::make_mut(&mut self.identity);
+        self.progress = None;
+        if let Some(c) = &mut self.canary {
+            c.since = self.started;
+            c.confirmed = 0;
+        }
         self.evolution.install(skill, self.started, &self.policy);
     }
 
@@ -352,6 +579,7 @@ impl Learning {
     pub fn rollback(&mut self) -> bool {
         let changed = self.evolution.rollback(self.started);
         if changed {
+            self.progress = None;
             Arc::make_mut(&mut self.identity);
         }
         changed
@@ -368,10 +596,33 @@ impl Learning {
         }
         Arc::make_mut(&mut self.identity);
         record.feedback = Some(feedback);
+        if matches!(feedback, Feedback::Rejected | Feedback::Correct(_))
+            && let Some(v) = record.workflow_version
+            && let Some(w) = &mut self.workflows
+        {
+            w.withdraw(v, self.started);
+        }
+        if record.revision == self.evolution.revision() {
+            if feedback == Feedback::Accepted
+                && record.reused
+                && let Some(c) = &mut self.canary
+            {
+                c.confirmed = c.confirmed.saturating_add(1);
+            }
+            if matches!(feedback, Feedback::Rejected | Feedback::Correct(_)) {
+                self.progress = None;
+            }
+        }
         if let Some(memory) = &mut self.layers {
             memory.digest(record, self.started);
         }
-        if !matches!(feedback, Feedback::Prefer(_)) {
+        if !matches!(feedback, Feedback::Prefer(_))
+            && !(record.control
+                && self
+                    .evolution
+                    .active()
+                    .is_some_and(|a| record.skill.as_ref() == Some(&a.skill)))
+        {
             self.evolution.evaluate(
                 &self.records[index],
                 &self.records,
@@ -382,6 +633,25 @@ impl Learning {
         }
         self.evolution
             .check_rollback(&self.records, self.started, &self.policy);
+        self.retire_if_needed();
+        if let Some(minimum) = self.mining
+            && feedback == Feedback::Accepted
+            && self.evolution.candidate().is_none()
+            && self.records[index].revision == self.evolution.revision()
+            && self.records[index].skill.is_some()
+            && let Some(skill) = self.common_skill(minimum)
+            && self
+                .evolution
+                .active()
+                .is_none_or(|s| skill.tools().len() < s.skill.tools().len())
+            && self.records[index].skill.as_ref().is_some_and(|s| {
+                s.tools()
+                    .windows(skill.tools().len())
+                    .any(|w| w == skill.tools())
+            })
+        {
+            self.propose(skill);
+        }
         true
     }
 
@@ -398,6 +668,16 @@ impl Learning {
         if let Some(memory) = &mut self.layers {
             memory.expire(self.started);
         }
+        if let Some(memory) = &mut self.knowledge {
+            let question = agent
+                .conversation()
+                .turns()
+                .iter()
+                .rev()
+                .find(|t| t.speaker == crate::agent_memory::Speaker::User)
+                .map_or("", |t| t.content.as_str());
+            memory.begin(self.started, question);
+        }
         self.trial = Some(Trial {
             task: agent.task_id(),
             revision: self.evolution.revision(),
@@ -406,7 +686,13 @@ impl Learning {
                 .records
                 .back()
                 .filter(|_| self.policy.reflect)
-                .and_then(Experience::reflection)
+                .and_then(|e| {
+                    self.diagnosis
+                        .as_ref()
+                        .filter(|d| d.task == e.id && e.feedback == Some(Feedback::Rejected))
+                        .map(|d| d.cause)
+                        .or_else(|| e.reflection())
+                })
                 .or_else(|| {
                     let active = self.evolution.active().filter(|_| self.policy.reflect)?;
                     self.procedures()
@@ -414,8 +700,21 @@ impl Learning {
                         .find(|p| p.skill == active.skill)?
                         .reflection
                 }),
-            suggestion: self.evolution.active().map(|s| s.skill.clone()),
+            suggestion: self
+                .evolution
+                .active()
+                .filter(|_| {
+                    self.canary_remaining() == 0
+                        || self.canary.as_ref().is_some_and(|c| {
+                            self.started
+                                .saturating_sub(c.since)
+                                .saturating_sub(1)
+                                .is_multiple_of(c.every.max(1))
+                        })
+                })
+                .map(|s| s.skill.clone()),
             trace: ToolTrace::default(),
+            failed_step: None,
             replay,
         });
     }
@@ -469,6 +768,9 @@ impl Learning {
             trial.replay |= replay;
             for (call, outcome) in tools {
                 if !outcome.is_refused() {
+                    if !outcome.ok {
+                        trial.failed_step = Some(trial.trace.len());
+                    }
                     trial.trace.record(&call.name);
                 }
             }
@@ -492,6 +794,20 @@ impl Learning {
         if trial.task != agent.task_id() || trial.replay {
             return None;
         }
+        let control = self.canary.is_some()
+            && trial.suggestion.is_none()
+            && trial.revision == self.evolution.revision()
+            && self.evolution.active().is_some();
+        let workflow_version = agent.workflow.as_ref().map(|run| run.version());
+        if agent
+            .workflow
+            .as_ref()
+            .is_some_and(|r| r.route() == crate::agent_skill::workflow::Route::Failed)
+            && let Some(w) = &mut self.workflows
+            && let Some(v) = workflow_version
+        {
+            w.withdraw(v, self.started);
+        }
         let spend = agent.spend();
         let finished = agent.status() == AgentStatus::Finished;
         // 只有实际执行过的完整同名流程才能归因。审批拒绝和模型超时不计为策略失败。
@@ -499,8 +815,20 @@ impl Learning {
             .trace
             .finish(spend.tool_calls)
             .filter(|_| spend.denied == 0);
+        let recovered = if finished && agent.tool_errors() == 1 {
+            skill
+                .clone()
+                .zip(trial.failed_step)
+                .filter(|(s, i)| i + 1 < s.tools().len())
+        } else {
+            None
+        };
+        if agent.tool_errors() > 0 && trial.revision == self.evolution.revision() {
+            self.progress = None;
+        }
         if agent.tool_errors() > 0
             && let Some(attempt) = skill.take()
+            && !(control && self.evolution.active().is_some_and(|s| s.skill == attempt))
             && trial.revision == self.evolution.revision()
         {
             self.evolution.reject(&attempt, self.started, self.started);
@@ -517,6 +845,10 @@ impl Learning {
             spend,
             tool_errors: agent.tool_errors(),
             elapsed: agent.elapsed(),
+            recovered,
+            control,
+            workflow_version,
+            reused: skill.is_some() && skill == trial.suggestion,
             skill,
             feedback: None,
         });
@@ -526,6 +858,7 @@ impl Learning {
         }
         self.evolution
             .check_rollback(&self.records, self.started, &self.policy);
+        self.retire_if_needed();
         self.records.back()
     }
 }
@@ -537,6 +870,7 @@ pub type Evaluator = dyn Fn(Entity, &Experience, &str) -> Option<Feedback> + Sen
 #[derive(Clone, Default)]
 pub struct LearningSystem {
     evaluator: Option<Arc<Evaluator>>,
+    extractor: Option<Arc<dyn Fn(Entity, &Experience, &str) -> Vec<Claim> + Send + Sync>>,
     revisions: [Option<Arc<()>>; Shard::COUNT],
     pending: u16,
 }
@@ -545,6 +879,15 @@ impl LearningSystem {
     /// 只采集经验，交由宿主异步验收。
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 从已通过独立验收的答案抽取事实。回调在 ECS 视图之外运行。
+    pub fn with_extractor(
+        mut self,
+        extract: impl Fn(Entity, &Experience, &str) -> Vec<Claim> + Send + Sync + 'static,
+    ) -> Self {
+        self.extractor = Some(Arc::new(extract));
+        self
     }
 
     /// 使用宿主的快速同步验收器，参数为实体、执行指标和本次回答。
@@ -615,10 +958,18 @@ impl System for LearningSystem {
         if let Some(evaluate) = &self.evaluator {
             for (entity, sample, answer) in checks {
                 if let Some(feedback) = evaluate(entity, &sample, &answer) {
+                    let claims = match (&self.extractor, feedback) {
+                        (Some(extract), Feedback::Accepted) => extract(entity, &sample, &answer),
+                        _ => Vec::new(),
+                    };
                     ctx.world
                         .with_component_mut::<Learning, _>(entity, |learning| {
-                            if let Some(learning) = learning {
-                                learning.feedback(sample.key(), feedback);
+                            if let Some(learning) = learning
+                                && learning.feedback(sample.key(), feedback)
+                            {
+                                for claim in claims {
+                                    learning.learn_fact(sample.key(), claim);
+                                }
                             }
                         })
                         .await;
@@ -645,10 +996,28 @@ impl Plugin for LearningSystem {
 /// 评测期间不持有 ECS 视图。宿主显式选择样本集、模型工厂和报告处理器。
 pub struct EvolutionSystem {
     entity: Entity,
-    suite: crate::Benchmark,
-    factory: Box<dyn Fn(&str) -> crate::LlmService + Send + Sync>,
+    suite: Arc<crate::Benchmark>,
+    factory: Arc<dyn Fn(&str) -> crate::LlmService + Send + Sync>,
     report: Box<dyn Fn(&[crate::Report], bool) + Send + Sync>,
     previous: Option<Arc<()>>,
+    background: Option<(crate::CommandBuffer, usize, usize)>,
+    job: Option<EvaluationJob>,
+    version: Option<String>,
+
+    snapshot: Option<(Journal, u64, u64)>,
+    on_error: Box<dyn Fn(&crate::ecs_schedule::SystemError) + Send + Sync>,
+}
+
+struct EvaluationJob {
+    stop: crate::ecs_schedule::StopToken,
+    handle: tokio::task::JoinHandle<()>,
+    result: tokio::sync::oneshot::Receiver<SysResult<crate::Comparison>>,
+}
+
+impl Drop for EvaluationJob {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
 }
 
 impl EvolutionSystem {
@@ -660,11 +1029,62 @@ impl EvolutionSystem {
     ) -> Self {
         Self {
             entity,
-            suite,
-            factory: Box::new(factory),
+            suite: Arc::new(suite),
+            factory: Arc::new(factory),
+            background: None,
+            job: None,
+            version: None,
+
+            snapshot: None,
+            on_error: Box::new(|error| tracing::warn!(%error,"background evaluation failed")),
             report: Box::new(|_, _| {}),
             previous: None,
         }
+    }
+
+    /// 后台评测。传入所属应用的外部命令队列。每个系统只启动一场对照实验。
+    /// 样本预算包含基线。关停或恢复后，尚未消耗的证据可重新评测。
+    pub fn background(mut self, app: &App, parallelism: usize, max_samples: usize) -> Self {
+        self.background = Some((app.commands(), parallelism, max_samples));
+        self
+    }
+
+    /// 允许后台实验跨越普通任务和检查点。宿主必须在模型、输入、工具替身、
+    /// 评分器或预算变化时更换实验版本。负反馈、重新提名和策略切换会取消旧结果。
+    pub fn continuous(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into()).filter(|v| !v.trim().is_empty());
+        self
+    }
+
+    /// 后台评测失败时通知宿主。相同证据不会每帧反复扣费。
+    pub fn on_error(
+        mut self,
+        callback: impl Fn(&crate::ecs_schedule::SystemError) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_error = Box::new(callback);
+        self
+    }
+
+    async fn apply(&mut self, ctx: &SystemContext, comparison: crate::Comparison) {
+        let snapshot = self.snapshot.take();
+        let installed = ctx
+            .world
+            .with_component_mut::<Learning, _>(self.entity, |learning| {
+                let Some(l) = learning else { return false };
+                if let Some((log, revision, through)) = snapshot {
+                    if l.evolution.revision() != revision
+                        || !l.progress.as_ref().is_some_and(|p| Arc::ptr_eq(&log, p))
+                    {
+                        return false;
+                    }
+                    l.finish_automatic_comparison(&comparison, through, true)
+                } else {
+                    l.finish_automatic_comparison(&comparison, l.started, false)
+                }
+            })
+            .await;
+        self.previous = Some(comparison.identity.clone());
+        (self.report)(comparison.reports(), installed);
     }
 
     /// 在写回之后报告基线、候选和是否晋级。回调运行时不持有 ECS 视图。
@@ -686,12 +1106,28 @@ impl System for EvolutionSystem {
         Access::write_shard::<Learning>(Shard::of(self.entity))
     }
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
+        if let Some(job) = &mut self.job {
+            use tokio::sync::oneshot::error::TryRecvError;
+            let result = if job.stop.is_stopped() {
+                Err(TryRecvError::Closed)
+            } else {
+                job.result.try_recv()
+            };
+            match result {
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Closed) => self.previous = None,
+                Ok(Ok(comparison)) => self.apply(&ctx, comparison).await,
+                Ok(Err(error)) => (self.on_error)(&error),
+            }
+            self.job = None;
+        }
         let plan = ctx
             .world
             .with_component::<Learning, _>(self.entity, |learning| {
                 let learning = learning?;
                 if !learning.benchmark_required
-                    || learning.trial.is_some()
+                    || (learning.trial.is_some()
+                        && (self.version.is_none() || self.background.is_none()))
                     || self
                         .previous
                         .as_ref()
@@ -708,19 +1144,95 @@ impl System for EvolutionSystem {
             self.previous = Some(plan.identity);
             return Ok(());
         }
+        if let Some((queue, parallelism, max_samples)) = self.background.clone() {
+            use futures::FutureExt;
+            let suite = self.suite.clone();
+            let factory = self.factory.clone();
+            let stop = ctx.stop_token().clone();
+            let cancel = stop.clone();
+            let (send, result) = tokio::sync::oneshot::channel();
+            self.previous = Some(plan.identity.clone());
+            let mut checkpoint = None;
+            self.snapshot = None;
+            if let Some(version) = self.version.clone() {
+                let snap = ctx
+                    .world
+                    .with_component_mut::<Learning, _>(self.entity, |l| {
+                        let l = l.filter(|l| Arc::ptr_eq(&l.identity, &plan.identity))?;
+                        let log = Arc::new(std::sync::Mutex::new(
+                            l.progress
+                                .as_ref()
+                                .map(|p| p.lock().unwrap().clone())
+                                .unwrap_or_default(),
+                        ));
+                        l.progress = Some(log.clone());
+                        Some((log, l.evolution.revision(), l.started))
+                    })
+                    .await;
+                let Some((log, rev, through)) = snap else {
+                    return Ok(());
+                };
+                self.snapshot = Some((log.clone(), rev, through));
+                checkpoint = Some((version, rev, log));
+            }
+            let handle = tokio::spawn(async move {
+                let run = plan.resume(&suite, &*factory, parallelism, max_samples, checkpoint);
+                let outcome = tokio::select! {
+                    biased;
+                    _ = cancel.wait() => return,
+                    result = std::panic::AssertUnwindSafe(run).catch_unwind() =>
+                        result.unwrap_or_else(|_| Err(crate::ecs_schedule::SystemError::new("evolution", "evaluation panicked"))),
+                };
+                queue.enqueue(move |_| {
+                    let _ = send.send(outcome);
+                });
+            });
+            self.job = Some(EvaluationJob {
+                stop,
+                handle,
+                result,
+            });
+            return Ok(());
+        }
         let comparison = tokio::select! {
             biased;
             _=ctx.stop_token().wait()=>return Ok(()),
-            result=plan.run(&self.suite,&self.factory)=>result?,
+            result=plan.run(&self.suite,&*self.factory)=>result?,
         };
-        let installed = ctx
-            .world
-            .with_component_mut::<Learning, _>(self.entity, |learning| {
-                learning.is_some_and(|l| l.finish_automatic_comparison(&comparison))
-            })
-            .await;
-        self.previous = Some(comparison.identity.clone());
-        (self.report)(comparison.reports(), installed);
+        self.apply(&ctx, comparison).await;
         Ok(())
+    }
+}
+
+impl Learning {
+    /// 同步单一信任域中的远程只读候选。撤回不会改动本地独立晋级的策略。
+    pub fn receive_suggestion(
+        &mut self,
+        skill: Option<Skill>,
+        registry: &crate::ToolRegistry,
+    ) -> bool {
+        let skill = skill.filter(|s| s.tools().iter().all(|n| registry.is_readonly(n)));
+        if self.imported == skill {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(old) = self.imported.take()
+            && self.evolution.candidate().is_some_and(|c| c.skill == old)
+        {
+            self.evolution
+                .dismiss_tested_candidate(&std::collections::HashSet::from([old.tools()]));
+            Arc::make_mut(&mut self.identity);
+            self.progress = None;
+            changed = true;
+        }
+        if let Some(candidate) = skill
+            && self.evolution.candidate().is_none()
+            && self.trial.is_none()
+            && self.propose(candidate.clone())
+        {
+            self.imported = Some(candidate);
+            changed = true;
+        }
+        changed
     }
 }

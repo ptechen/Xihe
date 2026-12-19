@@ -126,6 +126,10 @@ struct State {
     saved_at: SystemTime,
     agents: Vec<SavedAgent>,
     graph: Option<TaskGraph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agenda: Option<crate::Agenda>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exchange: Option<crate::TeamExchange>,
     #[serde(default)]
     graph_runs: Option<u64>,
     journal: Option<JournalData>,
@@ -166,6 +170,8 @@ static CHECKPOINT_READS: LazyLock<Access> = LazyLock::new(|| {
         .and_read_component::<Learning>()
         .and_read_component::<crate::WorkerProfile>()
         .and_read_resource::<TaskGraph>()
+        .and_read_resource::<crate::Agenda>()
+        .and_read_resource::<crate::TeamExchange>()
         .and_read_resource::<Work>()
         .and_read_resource::<MemoryService>()
         .and_read_resource::<Journal>()
@@ -209,6 +215,8 @@ impl Capture {
                 saved_at: SystemTime::now(),
                 agents,
                 graph: world.resource::<TaskGraph>().cloned(),
+                agenda: world.resource::<crate::Agenda>().cloned(),
+                exchange: world.resource::<crate::TeamExchange>().cloned(),
                 graph_runs: world.resource::<Work>().map(|work| work.next_run),
                 // 在同一个组件读视图中冻结日志，避免异步读取记忆期间其他任务先完成写回。
                 journal: world.resource::<Journal>().map(|journal| {
@@ -229,11 +237,16 @@ impl Capture {
 
 // 索引只对应最近一次成功提交或恢复的快照，不跨进程复用运行时任务 ID。
 type Assignments = HashMap<TaskKey, String>;
+enum Storage {
+    Local(DatabaseWorker),
+    #[cfg(feature = "postgres")]
+    Shared(crate::agent_cluster::RemoteSlot),
+}
 struct Slot {
     // 只有需要从共享 World 采集的操作排队。避免多个等待者互相让出数据库许可。
     capture_gate: Mutex<()>,
     assignments: Arc<RwLock<Assignments>>,
-    worker: DatabaseWorker,
+    storage: Storage,
     name: String,
 }
 
@@ -246,6 +259,11 @@ impl EffectSink for Slot {
             id: task_id,
         };
         if let Some(name) = db.get(&task).cloned() {
+            #[cfg(feature = "postgres")]
+            if let Storage::Shared(remote) = &self.storage {
+                // 保留任务索引直到意图写入成功，防止同时发生的快照替换该索引。
+                return remote.mark(&self.name, &name).await;
+            }
             let ack = self.mark(name);
             drop(db);
             return ack.await;
@@ -255,6 +273,11 @@ impl EffectSink for Slot {
         // 等待期间，其他写入可能已为同批任务建立了快照。
         if let Some(name) = db.get(&task).cloned() {
             drop(view);
+            #[cfg(feature = "postgres")]
+            if let Storage::Shared(remote) = &self.storage {
+                // 保留任务索引直到意图写入成功，防止同时发生的快照替换该索引。
+                return remote.mark(&self.name, &name).await;
+            }
             let ack = self.mark(name);
             drop(db);
             return ack.await;
@@ -272,10 +295,18 @@ impl EffectSink for Slot {
 }
 
 impl Slot {
+    fn local(&self) -> &DatabaseWorker {
+        match &self.storage {
+            Storage::Local(db) => db,
+            #[cfg(feature = "postgres")]
+            Storage::Shared(_) => unreachable!("local checkpoint operation"),
+        }
+    }
+
     // 同一快照内只需标记一次。直到结果与新快照一起提交，恢复时都要按中断处理。
     fn mark(&self, name: String) -> impl Future<Output = SysResult> + Send {
         let slot = self.name.clone();
-        self.worker.submit(move |connection| {
+        self.local().submit(move |connection| {
             connection
                 .execute(
                     "INSERT INTO xihe_effects(slot,agent) VALUES (?1,?2)
@@ -313,31 +344,42 @@ impl Slot {
             capture.state.memory = Some(SavedMemory::capture(memory).await);
         }
         let slot = self.name.clone();
-        self.worker
+        let encode = move || -> SysResult<(Vec<u8>, Assignments)> {
+            let mut state = capture.state;
+            if let Some(graph) = &state.graph {
+                graph.validate()?;
+            }
+            state.validate_agents()?;
+            let mut tasks = HashMap::new();
+            for saved in &state.agents {
+                if saved.agent.status.is_open() && saved.agent.status != AgentStatus::Idle {
+                    let key = TaskKey {
+                        entity: saved.entity,
+                        id: saved.agent.task_id,
+                    };
+                    tasks.insert(key, saved.agent.name.clone());
+                }
+            }
+            if let Some(memory) = &mut state.memory {
+                memory.validate()?;
+            }
+            let payload = serde_json::to_vec(&state).map_err(error)?;
+            drop(state);
+            // 单独可解析的回答或工具参数嵌入快照后可能超出反序列化深度上限。
+            // 以恢复使用的类型和限制验证完整载荷，不覆盖上一个可恢复的槽位。
+            serde_json::from_slice::<State>(&payload).map_err(error)?;
+            Ok((payload, tasks))
+        };
+        #[cfg(feature = "postgres")]
+        if let Storage::Shared(remote) = &self.storage {
+            let (payload, tasks) = tokio::task::spawn_blocking(encode).await.map_err(error)??;
+            remote.write(&slot, payload).await?;
+            *assignments = tasks;
+            return Ok(());
+        }
+        self.local()
             .submit(move |connection| {
-                let mut state = capture.state;
-                if let Some(graph) = &state.graph {
-                    graph.validate()?;
-                }
-                state.validate_agents()?;
-                let mut tasks = HashMap::new();
-                for saved in &state.agents {
-                    if saved.agent.status.is_open() && saved.agent.status != AgentStatus::Idle {
-                        let key = TaskKey {
-                            entity: saved.entity,
-                            id: saved.agent.task_id,
-                        };
-                        tasks.insert(key, saved.agent.name.clone());
-                    }
-                }
-                if let Some(memory) = &mut state.memory {
-                    memory.validate()?;
-                }
-                let payload = serde_json::to_vec(&state).map_err(error)?;
-                drop(state);
-                // 单独可解析的回答或工具参数嵌入快照后可能超出反序列化深度上限。
-                // 以恢复使用的类型和限制验证完整载荷，不覆盖上一个可恢复的槽位。
-                serde_json::from_slice::<State>(&payload).map_err(error)?;
+                let (payload, tasks) = encode()?;
                 // 新快照含所有未结束调用的内存标记。替换快照和清除旧标记必须同生共死。
                 let tx = connection.transaction().map_err(error)?;
                 tx.execute(
@@ -356,16 +398,33 @@ impl Slot {
     }
 }
 
-/// 一个 SQLite 文件中的一个命名检查点。可手动保存，或作为每帧最后一个系统运行。
-/// 只恢复受信任的本地数据库。模型客户端、工具、系统和授权决定不会写入数据库。
+/// 兼容本地 SQLite 检查点的原有名称。
+pub type SqliteCheckpoint = RuntimeCheckpoint;
+
+/// 命名检查点。可手动保存，或作为每帧最后一个系统运行。
+/// 只恢复受信任的数据库。模型客户端、工具、系统和授权决定不会写入数据库。
 #[derive(Clone)]
-pub struct SqliteCheckpoint {
+pub struct RuntimeCheckpoint {
     slot: Arc<Slot>,
     services: HashMap<String, LlmService>,
     embedder: Option<Arc<dyn Embedder>>,
 }
 
-impl SqliteCheckpoint {
+impl RuntimeCheckpoint {
+    #[cfg(feature = "postgres")]
+    pub(crate) fn shared(name: String, remote: crate::agent_cluster::RemoteSlot) -> Self {
+        Self {
+            slot: Arc::new(Slot {
+                capture_gate: Mutex::new(()),
+                assignments: Arc::default(),
+                name,
+                storage: Storage::Shared(remote),
+            }),
+            services: HashMap::new(),
+            embedder: None,
+        }
+    }
+
     /// 创建或打开数据库。完整快照与相应的工具执行标记在同一个事务里更新。
     pub fn open(path: impl AsRef<Path>, slot: impl Into<String>) -> SysResult<Self> {
         let slot = slot.into();
@@ -390,7 +449,7 @@ impl SqliteCheckpoint {
                 capture_gate: Mutex::new(()),
                 name: slot,
                 assignments: Arc::default(),
-                worker: DatabaseWorker::start(db, "checkpoint")?,
+                storage: Storage::Local(DatabaseWorker::start(db, "checkpoint")?),
             }),
             services: HashMap::new(),
             embedder: None,
@@ -424,49 +483,70 @@ impl SqliteCheckpoint {
     pub async fn restore(&self, world: &mut World) -> SysResult<HashMap<String, Entity>> {
         let mut assignments = self.slot.assignments.write().await;
         let slot = self.slot.name.clone();
-        let mut state = self
-            .slot
-            .worker
-            .submit(move |connection| {
-                // 两次读取使用同一个数据库快照，避免读到新旧两代数据的组合。
-                let tx = connection.transaction().map_err(error)?;
-                let (version, bytes): (i64, Vec<u8>) = tx
-                    .query_row(
-                        "SELECT version,payload FROM xihe_checkpoints WHERE slot=?1",
-                        [&slot],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .map_err(error)?;
-                if version != 1 {
-                    return Err(error("unsupported checkpoint version"));
-                }
-                let mut effects = tx
-                    .prepare("SELECT agent FROM xihe_effects WHERE slot=?1")
-                    .map_err(error)?
-                    .query_map([&slot], |row| row.get::<_, String>(0))
-                    .map_err(error)?
-                    .collect::<Result<HashSet<_>, _>>()
-                    .map_err(error)?;
-                tx.commit().map_err(error)?;
-                let mut state: State = serde_json::from_slice(&bytes).map_err(error)?;
-                for saved in &mut state.agents {
-                    if effects.remove(&saved.agent.name) {
-                        if !saved.agent.status.is_open() || saved.agent.status == AgentStatus::Idle
-                        {
-                            return Err(error("tool intent references an inactive task"));
-                        }
-                        saved.agent.effect_pending = true;
-                    }
-                }
-                if !effects.is_empty() {
-                    return Err(error("tool intent references a missing agent"));
-                }
-                Ok(state)
-            })
-            .await?;
         if world.query::<&ReactAgent>().next().is_some()
             || world.resource::<TaskGraph>().is_some()
-            || (state.journal.is_some() && world.resource::<Journal>().is_some())
+            || world.resource::<crate::Agenda>().is_some()
+            || world.resource::<crate::TeamExchange>().is_some()
+        {
+            return Err(error("restore would overwrite existing state"));
+        }
+        let decode = |bytes: Vec<u8>, mut effects: HashSet<String>| -> SysResult<State> {
+            let mut state: State = serde_json::from_slice(&bytes).map_err(error)?;
+            for saved in &mut state.agents {
+                if effects.remove(&saved.agent.name) {
+                    if !saved.agent.status.is_open() || saved.agent.status == AgentStatus::Idle {
+                        return Err(error("tool intent references an inactive task"));
+                    }
+                    saved.agent.effect_pending = true;
+                }
+            }
+            if !effects.is_empty() {
+                return Err(error("tool intent references a missing agent"));
+            }
+            Ok(state)
+        };
+        #[cfg(feature = "postgres")]
+        let mut takeover = None;
+        let mut state = match &self.slot.storage {
+            #[cfg(feature = "postgres")]
+            Storage::Shared(remote) => {
+                let (bytes, effects, revision) = remote.load(&slot).await?;
+                takeover = Some((remote, revision));
+                tokio::task::spawn_blocking(move || decode(bytes, effects))
+                    .await
+                    .map_err(error)??
+            }
+            Storage::Local(worker) => {
+                let slot = slot.clone();
+                worker
+                    .submit(move |connection| {
+                        // 两次读取使用同一个数据库快照，避免读到新旧两代数据的组合。
+                        let tx = connection.transaction().map_err(error)?;
+                        let (version, bytes): (i64, Vec<u8>) = tx
+                            .query_row(
+                                "SELECT version,payload FROM xihe_checkpoints WHERE slot=?1",
+                                [&slot],
+                                |row| Ok((row.get(0)?, row.get(1)?)),
+                            )
+                            .map_err(error)?;
+                        if version != 1 {
+                            return Err(error("unsupported checkpoint version"));
+                        }
+                        let effects = tx
+                            .prepare("SELECT agent FROM xihe_effects WHERE slot=?1")
+                            .map_err(error)?
+                            .query_map([&slot], |row| row.get::<_, String>(0))
+                            .map_err(error)?
+                            .collect::<Result<HashSet<_>, _>>()
+                            .map_err(error)?;
+                        tx.commit().map_err(error)?;
+                        decode(bytes, effects)
+                    })
+                    .await?
+            }
+        };
+
+        if (state.journal.is_some() && world.resource::<Journal>().is_some())
             || (state.memory.is_some() && world.resource::<MemoryService>().is_some())
         {
             return Err(error("restore would overwrite existing state"));
@@ -514,6 +594,10 @@ impl SqliteCheckpoint {
                 agent.previous_elapsed = agent.previous_elapsed.saturating_add(gap);
                 agent.started = Some(Instant::now());
             }
+        }
+        #[cfg(feature = "postgres")]
+        if let Some((remote, version)) = takeover {
+            remote.take(&slot, version).await?
         }
         // 自此没有可失败的操作或 await，读取错误及取消不会留下部分恢复的世界。
         let mut index = HashMap::new();
@@ -585,6 +669,12 @@ impl SqliteCheckpoint {
         if let Some(journal) = journal {
             world.insert_resource(journal);
         }
+        if let Some(agenda) = state.agenda {
+            world.insert_resource(agenda);
+        }
+        if let Some(exchange) = state.exchange {
+            world.insert_resource(exchange);
+        }
         if let Some(graph) = state.graph {
             let wake = graph.needs_tick(world, &index);
             Work::ensure(world).set("task_graph", wake);
@@ -597,7 +687,7 @@ impl SqliteCheckpoint {
 }
 
 #[async_trait::async_trait]
-impl System for SqliteCheckpoint {
+impl System for RuntimeCheckpoint {
     fn name(&self) -> &str {
         "checkpoint"
     }
@@ -682,7 +772,7 @@ mod tests {
     async fn concurrent_first_intents_share_the_new_snapshot() {
         let checkpoint = SqliteCheckpoint::open(":memory:", "first").unwrap();
         let slot = &checkpoint.slot;
-        slot.worker
+        slot.local()
             .submit(|db| {
                 db.execute_batch(
                     "CREATE TRIGGER no_rewrite BEFORE UPDATE ON xihe_checkpoints

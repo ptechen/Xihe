@@ -4,18 +4,106 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Offer {
+    #[serde(default)]
+    remote_attempts: Option<u32>,
     cost: u32,
     needs: Vec<String>,
     instruction: String,
+}
+
+/// 宿主按验收结果累积的路由代价。开销由宿主换算成与 offer 相同的单位。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CapabilityScore {
+    /// 已验收任务总数。
+    pub samples: u64,
+    /// 其中成功的任务数。
+    pub accepted: u64,
+    total_cost: u64,
+    elapsed_ms: u64,
+}
+
+impl CapabilityScore {
+    /// 平均开销加每整秒延时的代价和按失败率折算的重做成本。
+    pub fn penalty(&self, cost: u32) -> u64 {
+        if self.samples == 0 {
+            return 0;
+        }
+        let failures = self.samples.saturating_sub(self.accepted);
+        self.total_cost
+            .saturating_add(self.elapsed_ms / 1000)
+            .saturating_add(failures.saturating_mul(u64::from(cost)))
+            / self.samples
+    }
 }
 
 /// 附加到常驻 ReactAgent 的能力。声明只用于路由，不能授予工具访问权。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WorkerProfile {
     offers: BTreeMap<String, Offer>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    scores: BTreeMap<String, CapabilityScore>,
+    #[serde(skip)]
+    load: u32,
 }
 
 impl WorkerProfile {
+    /// 当前工作者执行某能力的综合代价，含已验收历史和即时负载。
+    pub fn estimate(&self, cap: &str) -> Option<u64> {
+        let offer = self.offers.get(cap)?;
+        Some(
+            u64::from(offer.cost)
+                .saturating_add(u64::from(self.load))
+                .saturating_add(self.score(cap).map_or(0, |s| s.penalty(offer.cost))),
+        )
+    }
+
+    /// 设置宿主观测的额外排队成本。重启时重新采样。
+    pub fn set_load(&mut self, cost: u32) {
+        self.load = cost;
+    }
+
+    /// 记录已核实的协作结果，包含等待上游之后的执行成本和延迟。
+    pub fn record(
+        &mut self,
+        cap: &str,
+        accepted: bool,
+        cost: u32,
+        elapsed: std::time::Duration,
+    ) -> bool {
+        if !self.offers.contains_key(cap) {
+            return false;
+        }
+        let score = self.scores.entry(cap.to_owned()).or_default();
+        score.samples = score.samples.saturating_add(1);
+        score.accepted = score.accepted.saturating_add(u64::from(accepted));
+        score.total_cost = score.total_cost.saturating_add(u64::from(cost));
+        score.elapsed_ms = score
+            .elapsed_ms
+            .saturating_add(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX));
+        true
+    }
+
+    /// 查询此能力的历史表现。
+    pub fn score(&self, cap: &str) -> Option<&CapabilityScore> {
+        self.scores.get(cap)
+    }
+
+    /// 登记协调器上的能力。代理实体只用于规划，实际执行者由队列分派。
+    /// 只有具备幂等性的任务才可给出大于 1 的尝试次数。
+    #[cfg(feature = "cluster")]
+    pub fn remote_offer(
+        self,
+        cap: &str,
+        cost: u32,
+        needs: &[&str],
+        instruction: impl Into<String>,
+        attempts: u32,
+    ) -> Self {
+        let mut profile = self.offer(cap, cost, needs, instruction);
+        profile.offers.get_mut(cap).unwrap().remote_attempts = Some(attempts.max(1));
+        profile
+    }
+
     /// 一个能力在本工作者上的成本、前置能力和具体指令。成本最小为一。
     pub fn offer(
         mut self,
@@ -27,6 +115,7 @@ impl WorkerProfile {
         self.offers.insert(
             capability.into(),
             Offer {
+                remote_attempts: None,
                 cost: cost.max(1),
                 needs: needs.iter().map(|s| s.to_string()).collect(),
                 instruction: instruction.into(),
@@ -44,6 +133,8 @@ pub(super) struct Goal {
     round: usize,
     excluded: BTreeSet<(String, String)>,
     selected: BTreeMap<String, Offer>,
+    #[serde(default)]
+    pub(super) allowed: Option<BTreeSet<String>>,
 }
 
 impl TaskGraph {
@@ -55,9 +146,19 @@ impl TaskGraph {
         request: impl Into<String>,
         replans: usize,
     ) -> SysResult<Self> {
+        Self::plan_scoped(world, target.into(), request.into(), replans, None)
+    }
+    pub(super) fn plan_scoped(
+        world: &World,
+        target: String,
+        request: String,
+        replans: usize,
+        allowed: Option<BTreeSet<String>>,
+    ) -> SysResult<Self> {
         let goal = Goal {
-            target: target.into(),
-            request: request.into(),
+            target,
+            request,
+            allowed,
             remaining: replans,
             round: 0,
             excluded: BTreeSet::new(),
@@ -90,6 +191,7 @@ impl TaskGraph {
                 .and_then(|&id| world.get::<WorkerProfile>(id))
                 .and_then(|profile| profile.offers.get(&task.id));
             if offer.is_none() || offer != goal.selected.get(&task.id) {
+                self.frontier = None;
                 task.state = TaskState::Failed("worker capability changed".into());
             }
         }
@@ -105,7 +207,7 @@ impl TaskGraph {
         let Some(goal) = self.failed_goal() else {
             return false;
         };
-        if goal.remaining == 0 || self.nodes.values().any(|n| n.state == TaskState::Running) {
+        if goal.remaining == 0 || self.active_nodes().any(|n| n.state == TaskState::Running) {
             return false;
         }
         let mut goal = goal.clone();
@@ -126,6 +228,12 @@ impl TaskGraph {
 }
 
 impl Goal {
+    pub(super) fn matches_profile(&self, profile: &WorkerProfile) -> bool {
+        self.selected
+            .get(&self.target)
+            .is_some_and(|old| profile.offers.get(&self.target) == Some(old))
+    }
+
     pub(super) fn block_retries(&mut self) {
         self.remaining = 0;
     }
@@ -141,6 +249,9 @@ impl Goal {
                 continue;
             };
             for (cap, offer) in &profile.offers {
+                if self.allowed.as_ref().is_some_and(|set| !set.contains(cap)) {
+                    continue;
+                }
                 if cap.trim().is_empty()
                     || offer.needs.iter().collect::<HashSet<_>>().len() != offer.needs.len()
                 {
@@ -150,7 +261,8 @@ impl Goal {
                     .excluded
                     .contains(&(cap.clone(), agent.name().to_owned()))
                 {
-                    offers.push((cap.as_str(), agent.name(), offer));
+                    let cost = profile.estimate(cap).expect("registered offer");
+                    offers.push((cap.as_str(), agent.name(), offer, cost));
                 }
             }
         }
@@ -159,21 +271,17 @@ impl Goal {
         let completed = |cap: &str| matches!(previous.state(cap), Some(TaskState::Finished(_)));
         for _ in 0..offers.len() {
             let mut changed = false;
-            for &(cap, worker, offer) in &offers {
+            for &(cap, worker, offer, quote) in &offers {
                 if completed(cap) {
                     continue;
                 }
-                let Some(cost) = offer
-                    .needs
-                    .iter()
-                    .try_fold(u64::from(offer.cost), |sum, dep| {
-                        if completed(dep) {
-                            Some(sum)
-                        } else {
-                            sum.checked_add(best.get(dep.as_str())?.0)
-                        }
-                    })
-                else {
+                let Some(cost) = offer.needs.iter().try_fold(quote, |sum, dep| {
+                    if completed(dep) {
+                        Some(sum)
+                    } else {
+                        sum.checked_add(best.get(dep.as_str())?.0)
+                    }
+                }) else {
                     continue;
                 };
                 if best
@@ -190,6 +298,8 @@ impl Goal {
         }
         let mut graph = TaskGraph::new(previous.max_children);
         graph.run_id = previous.run_id;
+        graph.progress = previous.progress.clone();
+        graph.cluster_run = previous.cluster_run.clone();
         for (id, node) in &previous.nodes {
             if completed(id) {
                 graph.nodes.insert(id.clone(), node.clone());
@@ -209,6 +319,11 @@ impl Goal {
                 worker,
                 format!("{}\n{}", offer.instruction, self.request),
             );
+            task.remote = offer.remote_attempts.map(|attempts| Remote {
+                capability: cap.clone(),
+                attempts,
+                prompt: None,
+            });
             task.attempt = self.round;
             task.dependencies.clone_from(&offer.needs);
             todo.extend(offer.needs.iter().cloned());

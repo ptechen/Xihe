@@ -14,6 +14,11 @@ changes task guidance and leaves model weights unchanged. An agent is a
 component on an entity. The ReAct loop releases ECS guards before model and
 tool calls, then borrows the columns needed to write results back.
 
+For an overview of the optional systems and their installation order, see
+[Connecting the learning loop](#connecting-the-learning-loop). Deployment
+options include [PostgreSQL failover](#postgresql-failover), [runtime
+metrics](#runtime-metrics) and [local evaluation](#evaluation-and-training-data).
+
 ## Modules
 
 Everything lives in the `xihe` crate. Modules carry an `ecs_` or `agent_` prefix by domain; `agent` itself is the ReAct core.
@@ -73,6 +78,24 @@ Without a settings file, Xihe reads `OPENAI_API_KEY`, `OPENAI_BASE_URL` and
 a keyless server. A saved local or remote configuration can reuse the environment
 key only when its base URL matches the environment URL (default
 `https://api.openai.com/v1`). Legacy settings files with an `api_key` still load.
+
+### Session learning
+
+Enable **Learn this session** while the agent is idle. Review the last answer
+with **Helpful** or **Incorrect**. A tool approval allows one command to run.
+Only a separate answer review supplies positive training evidence. The panel
+shows review and skill reuse counts and offers **Roll back** for active
+guidance. Changing model configuration, disabling learning or closing the
+app clears the learning component. Existing conversation text can still be
+visible. Each command continues to require approval.
+
+**Save**, **Restore** and **Delete snapshot** act on the current launch directory,
+resolved model mode, endpoint and model. Restore replaces in-memory reviews.
+Saved learning survives session resets until explicitly deleted. Snapshots
+live in `$HOME/.xihe-learning-<digest>.json` and contain the learning component,
+excluding the terminal transcript, raw command arguments and API key. Treat
+these files as trusted local data. The frame chart shows the last frame of
+each of the previous 48 tasks, including time spent waiting for providers.
 
 ### Terminal tools
 
@@ -246,6 +269,138 @@ and systems after restore. Use `SkillPlan::Choose` and `SkillPlan::Chain`
 with `resolve` to build a candidate from named branches and host parameters.
 The result still goes through normal tool visibility and permission checks.
 
+### Background evaluation
+
+The [offline example](crates/xihe-ecs-agent/examples/evolution.rs) runs a
+competition on a Tokio task. The synchronous API remains available.
+
+```rust
+let system = EvolutionSystem::new(entity, suite, model_factory)
+    .background(&app, 2, 32)
+    .on_error(|error| eprintln!("{error}"));
+app.add_system(SystemSpec::new("evolve", system));
+```
+
+Each system runs one competition at a time. This example allows two candidate
+strategies in parallel and up to 32 samples in total, including the baseline.
+The host sets both values. A competition that exceeds the sample budget
+fails before calling a model. `Benchmark::with_token_budget` checks each
+sample's reported usage before the next turn. A single turn can exceed the
+threshold. `Competition::run_bounded` provides the same controls for manual runs.
+
+The app can settle while the experiment runs. Use `run_events` to wait for
+the result or drive another frame later. An external command delivers results
+at a frame boundary. The system checks the entity and learning identity before
+installation. A task, review or rollback during evaluation invalidates the
+comparison. Stopping the app cancels background work. After restoring a
+checkpoint, register a new system and run a frame to evaluate unconsumed
+evidence from scratch. Partially completed model calls may incur charges.
+
+### Continuous evaluation and rollout
+
+Opt in with `EvolutionSystem::background(...).continuous("suite-v1")`.
+Ordinary task starts and positive reviews can overlap a frozen experiment.
+Strategy changes, negative evidence, explicit nominations and entity replacement
+invalidate its result. A running task keeps its original strategy. Checkpoints
+save completed sample measurements. The same experiment version, strategy
+revision, ordered case IDs and ordered tool sequences permit resumption.
+**Change the experiment version** whenever the model, questions, fixtures,
+instructions, scorer or budgets change. Only restore trusted checkpoints.
+
+`Learning::with_canary(5, 3)` suggests a newly benchmarked skill on the first
+task and then every fifth task until three actual reuses pass review. Control
+tasks cannot trigger a rollback of the candidate. `with_retirement(10, 80, 30)`
+rolls back if fewer than 80% of the last ten reviewed reuses passed or if
+30 eligible completed tasks went by without reuse. Windows are bounded by the
+experience capacity. The [offline example](crates/xihe-ecs-agent/examples/evolution.rs)
+shows the opt-in configuration.
+
+### Versioned workflows
+
+Use [SkillWorkflow](crates/xihe-ecs-agent/src/agent_skill/workflow.rs) for
+host-defined procedures. Bind typed JSON values with `Argument::Input`,
+check preconditions with `requires` and compose forward-only steps with
+`then`. `WorkflowHistory::start` freezes the selected version and checks
+all branches against the task's visible tool registry. Send each proposal
+through the host's current permissions, budgets and approval flow. Pass
+its actual result to `observe`. Denials stop the workflow. Recovery is
+available for read-only calls. A clean successful path yields a tool-name
+candidate for independent validation. The [workflow tests](crates/xihe-ecs-agent/tests/workflow.rs)
+show input binding, verification, recovery and version rollback.
+
+`Learning::with_mining(3)` nominates common contiguous steps from three
+independently accepted tasks for benchmarking. `mine_workflow` also recognizes
+repeated read-only substitutions following a tool failure. It maps required
+schema fields to inputs by step index and field name, such as `/0/term`.
+`WorkflowHistory::publish_checked` tests the draft with supplied
+`WorkflowCase` fixtures without running tools. It requires two distinct
+cases, matching calls and arguments, successful exits and coverage of every
+step and recovery branch. The host still reviews each live proposal.
+
+### Connecting the learning loop
+
+Choose the following systems independently. The runtime keeps them opt-in.
+Install each entity-specific system with the new entity ID after a restore.
+
+| When | System | Behavior |
+| --- | --- | --- |
+| Before React | `WorkflowSystem::new(entity, minimum, cases)` | Derive workflows from at least two accepted tasks. Require successful fixtures covering every branch before publishing a version. |
+| Before React | `CognitionSystem::new(entity, scope, encoder, threshold)` | Use keyword and vector matches, then optionally follow a relation with `with_relation`. |
+| After React | `LearningSystem` | Collect completed outcomes and accept host verdicts. |
+| After LearningSystem | `ReflectionSystem::new(entity, critic, ["lookup"])` | Classify a rejection and nominate a different read-only sequence for independent testing. |
+| Before TeamSystem | `TeamFormation::new(["read", "write"])` | Enroll learning entities offering exactly one allowed capability. Suspend automatic members that lose eligibility. |
+| After TeamSystem | `SkillPublisher` | Send a verified tool-name sequence or withdrawal to the coordinator with a monotonic revision. |
+| Before local evaluation | `SkillSubscriber` | Receive suggestions via mutual TLS. Require local read-only tools and `Learning::require_benchmark()`. |
+| Last | `RuntimeCheckpoint` | Commit the frame and protect tool intents when persistence is enabled. |
+
+Ordinary questions use the model. Call
+`agent.ask_workflow("find slot", serde_json::json!([{"term":"green"}]))`
+to opt a task into a previously validated workflow. The host provides fresh
+arguments for each step. The current tool registry, approvals and budgets
+still apply. A rejected result withdraws the matching version. The final
+answer may still require the model. See the [execution and withdrawal
+tests](crates/xihe-ecs-agent/tests/learning.rs).
+
+Cognition is explicit permission to send the query and topic names to the
+configured encoder and up to four supported facts from one scope to the
+model as reference data. Each fact requires at least two supporting votes.
+The system checks visibility and expiry again before composing each request.
+Use trusted sources and enforce tool authorization independently of prompts.
+Reflection uses structured counters and tool names. A proposed sequence can
+enter the candidate queue only when independent benchmarking is required.
+Inspect `Learning::diagnosis()` to see the proposed cause and candidate.
+
+### Evaluation and training data
+
+`Corpus::partition(question)` assigns a normalized question to a stable group
+before discovery. About 20% are reserved for independent evaluation. Submit
+only reviewed, de-identified questions and answers with `add_reviewed`.
+`capture` accepts a completed and approved experience only in the training
+group. The host is responsible for matching the sanitized pair to the
+experience. Use `remove` to forget a question and regenerate downstream
+exports. Deduplication folds case and whitespace. Separate paraphrases and
+related tasks at the source when constructing a benchmark.
+
+`export_training(writer)` emits training-only JSONL in chat messages format.
+`fixture` installs static tool responses for held-out cases. Call
+`experiment(instruction, model_revision)` to build an exact-match benchmark.
+Include provider, model revision and sampling settings in the model revision
+string. The content version covers these inputs, the dataset and fixtures.
+`Experiment::into_evolution` carries the version into continuous evaluation.
+The runtime does not fine-tune or replace model weights.
+
+Run the [local evaluator](crates/xihe-ecs-agent/examples/evaluate.rs)
+against an existing OpenAI-compatible server on 127.0.0.1. Set
+`XIHE_EVAL_TOKEN` if authentication is required. The first command uses
+synthetic arithmetic. The second compares a baseline and a tool suggestion
+on the same synthetic warehouse tasks with a read-only lookup fixture.
+Both spend real inference tokens. Neither changes a live policy.
+
+```sh
+cargo run -p xihe --features openai --example evaluate -- 8000 MODEL_ID
+cargo run -p xihe --features openai --example evaluate -- 8000 MODEL_ID --tools
+```
+
 ### Layered memory
 
 `Learning::new().with_layers(32, 128)` keeps up to 32 facts and 32 procedure
@@ -259,6 +414,52 @@ requires its current version from `fact(key)`. A stale version fails without
 overwriting the value. `related_procedure(key)` looks up the associated
 summary. Fact values stay out of automatic prompts. SQLite checkpoints
 include these layers, so protect the checkpoint as application data.
+
+For evidence-based knowledge, use `Learning::with_knowledge(scopes, capacity,
+lifetime)`. Select personal, project or team scopes explicitly. These labels
+partition the agent's own evidence. The host controls who may access the
+component. A trusted `LearningSystem::with_extractor` can extract structured
+claims after acceptance. For delayed feedback use `learn_fact` with the
+experience key. Each task contributes at most one vote per scope and key
+in the retained evidence. A value needs a strict majority. Queries match
+topic terms and rank results by importance, support and age. `recalled()`
+exposes up to four matches frozen at task start. Sending evidence to the model
+requires explicit enrollment in `CognitionSystem`.
+
+Call `consolidate(minimum, lifetime)` after `with_knowledge` for a separate
+bounded archive. Unanimous evidence from at least two sources can outlive
+the short window. A contradictory observation removes the old summary.
+`forget_fact` clears a key from evidence, summaries and current recall.
+`follow` traverses same-scope `subject/relation` links and returns each
+supporting record. `SemanticIndex` caches topic vectors, rechecks access and
+validity on lookup and sends only the query and topic names to the chosen
+embedder. The bundled hashing embedder measures lexical overlap. Supply a
+semantic model for synonym matching.
+
+### Sharing verified skills
+
+Use one `TeamLibrary` per trust domain. Publish a locally active skill for a
+task family. `offer_to` nominates it on another agent, which must validate
+it under its own learning policy. `record` checks the receiving instance,
+task sequence and verdict. Each recipient can vote once per publication.
+The quorum controls team verification and withdrawal. Team rollback affects
+distribution. Each agent retains control over its installed version.
+Keep the library in the host process. After restart, rebuild it and collect
+fresh votes before republishing.
+
+For automatic transfer, insert a `TeamExchange` resource, enroll permanent
+worker names in one family each and install `TeamSystem` after `LearningSystem`.
+Names identify trusted principals across checkpoints. Never reassign a name
+to another principal. The exchange saves nominations, votes and publication
+history with the world. Withdrawal cancels outstanding team nominations.
+Reviewed outcomes also update matching `WorkerProfile` scores in units of
+turns. Use one source of scoring per task to avoid counting it again through
+`GoalDriver::with_cost`.
+
+`Learning::stats()` reports accepted and reviewed tasks, actual sequence reuse
+and reported tokens over the retained experience window. It also tracks
+lifetime automatic comparisons, promotions, the last winning quality change
+and rollback count. `TeamLibrary::report` exposes transfer and vote counts.
 
 ## Orchestration
 
@@ -609,6 +810,62 @@ work that cannot safely repeat. Unresolved writes block automatic replanning.
 Profiles, the request and graph state are included in SQLite checkpoints.
 An offer affects routing only. Each worker retains its own tool permissions.
 
+### Long-running goals
+
+```rust
+let plan = Goal {
+    first: SubGoal::new("report", "Summarize the verified facts"),
+    revisions: 2,
+}.plan(app.world())?;
+app.insert_resource(plan);
+app.add_system(SystemSpec::new("graph", GraphDriver));
+let verify = GoalDriver::new(|evidence| {
+    if evidence.answer == "expected result" {
+        Verification::Accept
+    } else {
+        Verification::Retry
+    }
+}).with_cost(|spend| spend.turns as u32);
+app.add_system(SystemSpec::new("verify", verify));
+```
+
+Install the verifier immediately after the graph driver. The verifier sees
+the answer outside ECS views and may accept it, reject it, request another
+worker or continue with a new `SubGoal`. Retries and new goals share the
+revision budget with automatic replanning. Only permit retries for tasks
+that are safe to repeat. A new goal builds a fresh dependency graph.
+Pass on only verified inputs. Use `TaskGraph::progress().unwrap().outcome()`
+for the overall result. The checkpoint stores the current goal and decisions.
+Reinstall the verification callback on restore.
+
+`with_cost` maps local model spend into the same units as worker offers.
+Future plans incorporate verified cost, delay and failure history. Use
+`WorkerProfile::record` for host-supplied measurements and `set_load` for
+live queue pressure. Load is sampled again after restart.
+
+### Persistent agenda
+
+Insert an empty `TaskGraph` and an `Agenda::new(capacity)`. Add `GraphDriver`,
+`GoalDriver`, and `AgendaDriver` in that order. Run agenda discovery after
+feedback collection. `enqueue(goal, priority, &dependencies)` accepts existing
+goal IDs as prerequisites. Higher numbers run first among ready goals.
+Independent branches inside a goal can run concurrently. A failed prerequisite
+fails dependent goals. `on_rejection(worker, subgoal, priority, limit)`
+authorizes bounded follow-up work from reviewed failures. Completed goals
+may be evicted when no pending goal depends on them. The queue, active ID
+and consumed feedback survive [checkpoint recovery](crates/xihe-ecs-agent/tests/team.rs).
+
+### Model-assisted goals
+
+`Planner::new(service, objective, allowed).start(revisions).await?.plan(world)?`
+chooses a typed initial goal and expands its prerequisites. Register
+`planner.driver(assess)` after the graph driver. The host returns
+`Assessment::Complete`, `Advance`, `Retry` or `Stop`. Advance sends the previous
+answer to the planning provider. Use a trusted provider for this data.
+Only request retries for repeatable tasks. Both prerequisites and new goals
+must be in the allowed capability set. On restore bind the original objective
+and permissions. See the [planning tests](crates/xihe-ecs-agent/tests/team.rs).
+
 ## SQLite checkpoints
 
 Enable `persist` and register the checkpoint as the last system for automatic
@@ -731,12 +988,159 @@ This handles process restarts and endpoint outages while the database is
 available. Storage replication and host-level failover require separate
 infrastructure.
 
+### Process failover
+
+Processes using the same local SQLite database can opt into exclusive
+leadership with `campaign(node, ttl)` or `wait_primary(node, ttl, stop)`.
+Start the listener only after acquisition. From the first election onward
+all queue operations require the returned primary handle. TLS serving renews
+its term every third of the TTL. Other hosts must call `renew_primary`.
+Every transaction checks the epoch and deadline. Use the same clock and
+database across processes. `backup` creates a consistent offline snapshot
+at a new absolute path. Stop the old writers before restoring a snapshot.
+Reconcile any external effects since the snapshot before resuming work.
+Keep SQLite on local storage.
+
+### PostgreSQL failover
+
+Enable `postgres` for the [shared coordinator](crates/xihe-ecs-agent/src/agent_cluster/postgres.rs).
+Run one PostgreSQL write endpoint per trust domain. Protect the database
+and its backups as they contain task prompts, results and checkpoint data.
+The database operator controls replication, backup, promotion and fencing of
+the old database writer. Use synchronous replication for acknowledged data
+that must survive a primary loss. Xihe checks its own leader epoch and
+deadlines with the database clock inside transactions. PostgreSQL instances
+that can accept divergent writes violate this contract.
+
+1. Open `Coordinator::postgres(url, lease).await` against the current writer.
+   TCP connections verify the server certificate and hostname. Configure
+   trusted roots in the connection options. Initialization creates tables
+   and indexes in the application's schema.
+2. Use `wait_primary(node, ttl, stop)` on each coordinator. Only the elected
+   handle can serve workers, submit work and open shared checkpoint slots.
+   Allow time for database and network latency when selecting both leases.
+3. Save via `leader.checkpoint("team")?` and install that handle as the
+   checkpoint system. On takeover open a fresh handle, rebind private
+   services, then restore into an empty World. A revision check fences
+   stale writers even within the same epoch. Interrupted side effects
+   require reconciliation. External systems still need idempotency keys.
+4. Restore the same graph run ID. For a running observer, send the new
+   handle through `ClusterDriver::failover_handle().send_replace(leader)`.
+   Already accepted jobs remain under observation during outages. A missing
+   accepted job requires checking the queue identity and data recovery.
+5. Configure worker standby endpoints with the same identity and enrollment.
+   The worker switches during connection setup. Reconcile lost acknowledgements
+   before retrying side effects. Give each skill family one publisher and
+   persist its next revision in host-managed state.
+
+Run the opt-in physical recovery test on a Unix host with PostgreSQL tools
+on PATH. It creates temporary clusters using private Unix sockets, checks WAL
+replay, stops the primary, promotes the replica and verifies the recovered
+jobs, checkpoint, execution intents and publication ordering.
+
+```sh
+cargo test -p xihe --features postgres --lib physical_standby_recovers_jobs_and_fences_old_attempts -- --ignored
+```
+
+### Mixed task graphs
+
+Use `GraphTask::remote` for an explicit remote dependency. For automatic
+planning, attach a `WorkerProfile::remote_offer` to an idle proxy agent.
+The proxy represents the queue for a capability. The coordinator grants
+leases to authenticated workers. `Coordinator::discover(window)` reports
+recently active workers and outstanding jobs by capability. Convert a
+sample to a profile with `Availability::profile`, then refresh the load
+before planning. A recent observation cannot guarantee a worker is online.
+
+Install `ClusterDriver::new(&app, coordinator, run_id, poll_interval)` in
+place of `GraphDriver`. Use a fresh run ID for each distinct graph. Restore
+with the same ID and queue. Generated job IDs encode the run, goal offset,
+node and attempt as JSON and must fit the queue's 128-byte ID limit.
+Background watchers deliver results through the external command queue.
+After starting the graph with a normal frame, drive `run_events` for
+asynchronous completions. Stopping local observation leaves submitted
+jobs in the durable queue. See the [recovery test](crates/xihe-ecs-agent/tests/cluster.rs).
+
+A trusted coordinator can publish a quorum-verified sequence with
+`sync_skill(capability, &library)`. Call it again after withdrawal to remove
+or replace that suggestion. `RemoteWorker::suggested_skill` retrieves only
+the capability mapped to its certificate. Pass it to `Learning::propose`
+for local validation. Arguments, answers and permissions stay local.
+Use `sync_skill_at` with a strictly increasing publication sequence for
+ordered updates, including withdrawals. Once enabled, the capability rejects
+unversioned writes. `submit_many` commits a batch atomically. `status_many`
+returns states in request order in a single transaction. Remote graph nodes
+dispatched together share one polling task.
+
+### Measuring scheduling
+
+Enable `app.schedule_mut().profile_frames(true)` and read `frame_timing()`
+for the last successful schedule duration, time spent selecting due systems
+and their count. To run the offline 10,000-entity notification workload use
+`cargo test -p xihe --test event_runtime profile_sparse -- --nocapture`.
+This workload measures component updates and excludes inference.
+
+The [scale workload](crates/xihe-ecs-agent/examples/scale.rs) checks 1,000
+writes per frame for a million lightweight entities and 100,000 agents.
+The [soak workload](crates/xihe-ecs-agent/examples/soak.rs) injects failed
+reviews, checks the experience bound and restores a team every 250 tasks.
+Its arguments are minimum task count and optional minimum duration in seconds.
+Both workloads run offline.
+
+```sh
+cargo run --offline -p xihe --example scale -- 50
+cargo run --offline -p xihe --features persist --example soak -- 100000
+```
+
+## Runtime metrics
+
+Call `RuntimeMonitor::observe` after each task with an observer snapshot,
+elapsed time and success flag. The last 128 tasks determine P95 latency
+and failure rate. The Desktop timing panel shows this window, token counts
+and tool refusals. It warns when P95 exceeds 60 seconds or unsuccessful
+tasks exceed 10%. Cancellations count as unsuccessful.
+
+To opt into file export, set `XIHE_METRICS_DIR` to a private existing
+directory, one writer per directory. Desktop and the soak example publish
+numeric `xihe.json` and Prometheus textfile `xihe.prom` snapshots. Each
+file is replaced atomically. Check `xihe_last_update_seconds` for staleness.
+The following command exercises the offline workload for at least 24 hours
+and at least 100,000 tasks. The example restores its in-memory SQLite
+checkpoint every 250 tasks.
+
+```sh
+cargo run --offline -p xihe --features persist --example soak -- 100000 86400
+```
+
+## Local MCP and Python SDK
+
+Build the [stdio server](crates/xihe-ecs-agent/src/bin/xihe-mcp.rs) and
+run the [Python client](sdk/python/xihe.py) test from the repository root.
+
+```sh
+cargo build --offline -p xihe --bin xihe-mcp
+python3 -B sdk/python/test_xihe.py
+```
+
+Configure an MCP client to launch the absolute path of `target/debug/xihe-mcp`
+with no arguments. The server implements the tools subset of
+[MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
+over stdio. `xihe_validate_graph` checks dependencies and returns topological
+order. `xihe_plan` selects workers in a fresh world using supplied offers.
+Both accept up to 256 entries and 64 dependencies per entry, with a 256 KiB
+message limit. `xihe_simulate` executes up to 32 nodes with a mock worker
+inside a separate World. `xihe_metrics` reads a typed numeric snapshot from
+the host-configured directory and accepts no path arguments. The Python
+client exposes `plan`, `validate`, `simulate` and `metrics` with only the
+standard library. These operations cannot invoke production tools or models.
+
 ## Features
 
 - `openai` — the HTTP provider in `xihe::agent_llm`
 - `hitl` — a terminal approver for tools that require a person
 - `persist` — JSONL memory snapshots and SQLite task checkpoints
 - `cluster` — SQLite job coordination and mutual TLS transport, includes `persist`
+- `postgres` — shared job coordination and runtime checkpoints, includes `cluster`
 
 ```bash
 cargo test --workspace --all-features

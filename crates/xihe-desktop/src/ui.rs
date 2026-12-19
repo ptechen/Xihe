@@ -81,6 +81,12 @@ pub struct XiheApp {
     agent_open: bool,
     agent_input: String,
     agent_log: Vec<AgentEntry>,
+    learn: bool,
+    frames: std::collections::VecDeque<f32>,
+    health: Option<xihe::RuntimeHealth>,
+    storage: String,
+    review: Option<xihe::ExperienceId>,
+    learned: Option<(xihe::LearningStats, Vec<String>)>,
 }
 
 impl XiheApp {
@@ -118,6 +124,12 @@ impl XiheApp {
             agent_open: false,
             agent_input: String::new(),
             agent_log: Vec::new(),
+            learn: false,
+            frames: Default::default(),
+            health: None,
+            storage: String::new(),
+            review: None,
+            learned: None,
         }
     }
 
@@ -201,6 +213,11 @@ impl XiheApp {
     fn drain_engine(&mut self) {
         while let Ok(event) = self.engine.events.try_recv() {
             match event {
+                UiEvent::Storage(message) => self.storage = message,
+                UiEvent::Learning { stats, skill, key } if self.learn => {
+                    self.review = key;
+                    self.learned = Some((stats, skill));
+                }
                 UiEvent::Stream { text, .. } => {
                     if let Some(AgentEntry::Stream(buffer)) = self.agent_log.last_mut() {
                         buffer.push_str(&text);
@@ -232,7 +249,20 @@ impl XiheApp {
                         decided: ApprovalState::Pending,
                     });
                 }
-                UiEvent::EpisodeDone { reason, .. } => {
+                UiEvent::EpisodeDone {
+                    reason,
+                    last_frame_ms,
+                    health,
+                    ..
+                } => {
+                    self.health = Some(health);
+                    if let Some(ms) = last_frame_ms {
+                        if self.frames.len() == 48 {
+                            self.frames.pop_front();
+                        }
+                        self.frames.push_back(ms);
+                    }
+
                     self.finish_task();
                     if matches!(reason, xihe::StopReason::Stopped { .. }) {
                         self.agent_log.push(AgentEntry::Cancelled);
@@ -245,6 +275,107 @@ impl XiheApp {
                 _ => {}
             }
         }
+    }
+
+    fn learning_bar(&mut self, ui: &mut egui::Ui) {
+        if let Some(last) = self.frames.back() {
+            ui.collapsing(
+                format!("Last frame {last:.2} ms · includes waiting"),
+                |ui| {
+                    if let Some(h) = self.health {
+                        ui.label(format!(
+                            "{} tasks · P95 {} ms · {} failures in last {}",
+                            h.tasks, h.p95_ms, h.failures, h.window
+                        ));
+                        let c = h.counters;
+                        ui.label(format!(
+                            "{} model calls · {} tokens · {} tools · {} refusals",
+                            c.model_calls,
+                            c.tokens(),
+                            c.tool_calls,
+                            c.tool_refusals
+                        ));
+                        if h.alert {
+                            ui.colored_label(
+                                ui.visuals().warn_fg_color,
+                                "P95 over 60 s or more than 10% unsuccessful tasks",
+                            );
+                        }
+                    }
+                    let max = self.frames.iter().copied().fold(0.01f32, f32::max);
+                    let (area, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 36.),
+                        egui::Sense::hover(),
+                    );
+                    let step = area.width() / 48.;
+                    for (i, &ms) in self.frames.iter().enumerate() {
+                        let x = area.left() + step * i as f32;
+                        let rect = egui::Rect::from_min_max(
+                            egui::pos2(x, area.bottom() - ms / max * area.height()),
+                            egui::pos2(x + step * 0.8, area.bottom()),
+                        );
+                        ui.painter()
+                            .rect_filled(rect, 1., ui.visuals().hyperlink_color);
+                    }
+                    ui.weak(format!("Last frame per task · peak {max:.2} ms"));
+                },
+            );
+        }
+        const HELP: &str = "Learn tool sequences from your reviews. Turning this off clears session guidance. Saved snapshots remain until deleted.";
+        ui.add_enabled_ui(matches!(self.task, TaskState::Idle), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .checkbox(&mut self.learn, "Learn this session")
+                    .on_hover_text(HELP)
+                    .changed()
+                {
+                    self.review = None;
+                    self.storage.clear();
+                    self.learned = None;
+                    let _ = self.engine.commands.send(UiCommand::Learning(self.learn));
+                }
+                if let Some(key) = self.review {
+                    let options = [
+                        ("Helpful", xihe::Feedback::Accepted),
+                        ("Incorrect", xihe::Feedback::Rejected),
+                    ];
+                    for (label, rating) in options {
+                        if ui.small_button(label).clicked()
+                            && self
+                                .engine
+                                .commands
+                                .send(UiCommand::Review(key, rating))
+                                .is_ok()
+                        {
+                            self.review = None;
+                        }
+                    }
+                }
+            });
+            if let Some((stats, skill)) = &self.learned {
+                ui.weak(format!(
+                    "{} of {} reviewed answers accepted · {} skill reuses",
+                    stats.accepted, stats.reviewed, stats.reused
+                ));
+                ui.weak(format!("{} tokens · {} promotions · {} rollbacks",stats.tokens,stats.promotions,stats.rollbacks));
+                ui.horizontal_wrapped(|ui|{
+                    for (label,cmd) in [("Save",UiCommand::SaveLearning),("Restore",UiCommand::LoadLearning),("Delete snapshot",UiCommand::ForgetLearning)]{
+                        if ui.small_button(label).on_hover_text("Local learning snapshot for this launch directory and model. Restore replaces session reviews.").clicked(){
+                            let _=self.engine.commands.send(cmd);
+                        }
+                    }
+                });
+                if !self.storage.is_empty(){ui.weak(&self.storage);}
+                if !skill.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(skill.join(" → "));
+                        if ui.small_button("Roll back").clicked() {
+                            let _ = self.engine.commands.send(UiCommand::Rollback);
+                        }
+                    });
+                }
+            }
+        });
     }
 
     fn draw_agent_panel(&mut self, ctx: &egui::Context) {
@@ -277,6 +408,7 @@ impl XiheApp {
                     return;
                 }
                 ui.separator();
+                self.learning_bar(ui);
                 let mut ask = None;
                 egui::ScrollArea::vertical()
                     .max_height((ui.available_height() - 40.0).max(0.0))
@@ -404,6 +536,7 @@ impl XiheApp {
                 if let Some(text) = ask
                     && !text.trim().is_empty()
                 {
+                    self.review = None;
                     self.agent_log.push(AgentEntry::User(text.clone()));
                     if self.engine.commands.send(UiCommand::Ask(text)).is_ok() {
                         self.task = TaskState::Running;
@@ -1008,6 +1141,8 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(UiCommand::Cancel)));
         assert!(app.task == TaskState::Cancelling);
         tx.send(UiEvent::EpisodeDone {
+            last_frame_ms: None,
+            health: Default::default(),
             reason: xihe::StopReason::Stopped {
                 reason: "cancelled by user".into(),
             },

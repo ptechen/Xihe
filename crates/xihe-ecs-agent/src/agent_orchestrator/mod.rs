@@ -1,6 +1,6 @@
 //! ReAct 循环之上的多智能体模式。
 //!
-//! 编排器自己不调用模型。它把任务写到智能体实体上并读回它们的回答，
+//! 除可选的目标规划器外，编排器把任务写到智能体实体上并读回它们的回答，
 //! 因此运行单个智能体的同一个 [`crate::agent::React`] 系统也运行一个团队。
 //! 这里的模式就是为此所做的簿记：
 //!
@@ -11,8 +11,14 @@
 //! - [`FanOut`] —— 同一任务发给若干智能体，归约为一个回答。
 
 mod graph;
+#[cfg(feature = "cluster")]
+pub use graph::ClusterDriver;
 mod semantic;
-pub use graph::{GraphDriver, GraphTask, TaskGraph, TaskState, WorkerProfile};
+pub use graph::{
+    Agenda, AgendaDriver, Assessment, CapabilityScore, Goal, GoalDriver, GoalProgress, GoalState,
+    GraphDriver, GraphTask, PlanRevision, PlannedGoal, Planner, SubGoal, TaskEvidence, TaskGraph,
+    TaskState, Verification, WorkerProfile,
+};
 pub use semantic::SemanticRouter;
 
 use std::fmt::{self, Display, Formatter};

@@ -147,3 +147,281 @@ async fn planned_teams_survive_restoration() {
         Some(&TaskState::Finished("ok".into()))
     );
 }
+
+#[test]
+fn verified_performance_and_live_load_adjust_the_plan() {
+    let mut world = World::new();
+    let slow = add(&mut world, "slow", "report", 2, &[]);
+    let fast = add(&mut world, "fast", "report", 3, &[]);
+    let plan = |world: &World| TaskGraph::plan(world, "report", "test", 0).unwrap();
+    assert_eq!(plan(&world).worker("report"), Some("slow"));
+    let profile = world.get_mut::<WorkerProfile>(slow).unwrap();
+    assert!(profile.record("report", false, 2, std::time::Duration::from_secs(1)));
+    assert_eq!(profile.score("report").unwrap().penalty(2), 5);
+    assert_eq!(plan(&world).worker("report"), Some("fast"));
+    world.get_mut::<WorkerProfile>(fast).unwrap().set_load(10);
+    assert_eq!(plan(&world).worker("report"), Some("slow"));
+}
+
+#[tokio::test]
+async fn goal_verification_replans_then_decomposes_with_one_shared_budget() {
+    for budget in [0, 1, 2] {
+        let mut app = App::new();
+        add(app.world_mut(), "a", "read", 1, &[]);
+        add(app.world_mut(), "b", "read", 1, &[]);
+        add(app.world_mut(), "c", "report", 1, &[]);
+        let graph = Goal {
+            first: SubGoal::new("read", "find"),
+            revisions: budget,
+        }
+        .plan(app.world())
+        .unwrap();
+        let model = MockProvider::with_script(["wrong", "facts", "final"].map(Reply::text));
+        app.insert_resource(graph)
+            .insert_resource(LlmService::from_provider(model.clone()));
+        app.add_system(SystemSpec::new("graph", GraphDriver));
+        app.add_system(SystemSpec::new(
+            "verify",
+            GoalDriver::new(|sample: &TaskEvidence| match sample.answer.as_str() {
+                "wrong" => Verification::Retry,
+                "facts" => Verification::Continue(SubGoal::new("report", "write about facts")),
+                "final" => Verification::Accept,
+                _ => panic!("unexpected answer"),
+            })
+            .with_cost(|spend| spend.turns as u32),
+        ));
+        app.add(ReactPlugin::new(4)).await.unwrap();
+        assert_eq!(app.run(15).await.unwrap(), StopReason::Settled);
+        let graph = app.world().resource::<TaskGraph>().unwrap();
+        let progress = graph.progress().unwrap();
+        let next = TaskGraph::plan(app.world(), "read", "new", 0).unwrap();
+        assert_eq!(next.worker("read"), Some("b"));
+        assert_eq!(progress.history().len(), budget + 1);
+        assert_eq!(progress.outcome().unwrap().is_ok(), budget == 2);
+        assert_eq!(model.call_count(), budget + 1);
+        let restored: TaskGraph =
+            serde_json::from_slice(&serde_json::to_vec(graph).unwrap()).unwrap();
+        assert_eq!(restored.progress().unwrap().history().len(), budget + 1);
+        app.run(1).await.unwrap();
+        assert_eq!(model.call_count(), budget + 1);
+    }
+}
+
+#[tokio::test]
+async fn planner_decomposes_verified_output_and_fails_closed() {
+    for (target, budget, success) in [
+        ("report", 1, true),
+        ("shell", 1, false),
+        ("report", 0, false),
+    ] {
+        let mut app = App::new();
+        add(app.world_mut(), "a", "read", 1, &[]);
+        add(app.world_mut(), "b", "report", 1, &[]);
+        let model = MockProvider::with_script([
+            Reply::text(r#"{"target":"read","request":"find"}"#),
+            Reply::text(serde_json::json!({"target":target,"request":"compile facts"}).to_string()),
+        ]);
+        let planner = Planner::new(
+            LlmService::from_provider(model.clone()),
+            "investigate",
+            ["read", "report"],
+        );
+        let graph = planner
+            .start(budget)
+            .await
+            .unwrap()
+            .plan(app.world())
+            .unwrap();
+        app.insert_resource(graph)
+            .insert_resource(LlmService::from_provider(MockProvider::with_script(
+                ["facts", "final"].map(Reply::text),
+            )));
+        app.add_system(SystemSpec::new("dispatch", GraphDriver));
+        app.add_system(SystemSpec::new(
+            "assess",
+            planner.driver(|e| {
+                if e.answer == "final" {
+                    Assessment::Complete
+                } else {
+                    Assessment::Advance
+                }
+            }),
+        ));
+        app.add(ReactPlugin::new(4)).await.unwrap();
+        app.run(12).await.unwrap();
+        let progress = app
+            .world()
+            .resource::<TaskGraph>()
+            .unwrap()
+            .progress()
+            .unwrap();
+        assert_eq!(progress.outcome().unwrap().is_ok(), success);
+        assert_eq!(model.call_count(), budget + 1);
+    }
+}
+
+#[tokio::test]
+async fn implicit_dependencies_require_planner_permission() {
+    let mut world = World::new();
+    add(&mut world, "writer", "report", 1, &["admin"]);
+    add(&mut world, "administrator", "admin", 1, &[]);
+    let model = MockProvider::text(r#"{"target":"report","request":"write"}"#);
+    let planner = Planner::new(LlmService::from_provider(model), "report", ["report"]);
+    assert!(planner.start(2).await.unwrap().plan(&world).is_err());
+}
+
+#[tokio::test]
+async fn restored_plan_does_not_disclose_evidence_to_another_objective() {
+    let mut app = App::new();
+    add(app.world_mut(), "reader", "read", 1, &[]);
+    let p = Planner::new(
+        LlmService::from_provider(MockProvider::text(r#"{"target":"read","request":"find"}"#)),
+        "first",
+        ["read"],
+    );
+    let g = p.start(1).await.unwrap().plan(app.world()).unwrap();
+    let restored: TaskGraph = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+    let other = MockProvider::text("unexpected");
+    let driver = Planner::new(LlmService::from_provider(other.clone()), "second", ["read"])
+        .driver(|_| Assessment::Advance);
+    app.insert_resource(restored)
+        .insert_resource(LlmService::from_provider(MockProvider::text("private")));
+    app.add_system(SystemSpec::new("graph", GraphDriver));
+    app.add_system(SystemSpec::new("decide", driver));
+    app.add(ReactPlugin::new(2)).await.unwrap();
+    app.run(8).await.unwrap();
+    assert!(
+        app.world()
+            .resource::<TaskGraph>()
+            .unwrap()
+            .progress()
+            .unwrap()
+            .outcome()
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(other.call_count(), 0);
+}
+
+#[tokio::test]
+async fn agenda_respects_priority_dependencies_and_survives_roundtrip() {
+    let mut app = App::new();
+    add(app.world_mut(), "one", "read", 1, &[]);
+    let mut queue = Agenda::new(8);
+    let task = |q| Goal {
+        first: SubGoal::new("read", q),
+        revisions: 0,
+    };
+    let a = queue.enqueue(task("a"), 1, &[]).unwrap();
+    let b = queue.enqueue(task("b"), 0, &[]).unwrap();
+    let c = queue.enqueue(task("c"), 10, &[a]).unwrap();
+    queue.reprioritize(b, 5);
+    let queue: Agenda = serde_json::from_slice(&serde_json::to_vec(&queue).unwrap()).unwrap();
+    let model = MockProvider::with_script(["B", "A", "C"].map(Reply::text));
+    app.insert_resource(queue)
+        .insert_resource(TaskGraph::default())
+        .insert_resource(LlmService::from_provider(model.clone()));
+    app.add_system(SystemSpec::new("graph", GraphDriver));
+    app.add_system(SystemSpec::new(
+        "verify",
+        GoalDriver::new(|e| {
+            if e.answer == e.goal.request.to_uppercase() {
+                Verification::Accept
+            } else {
+                Verification::Reject("order".into())
+            }
+        }),
+    ));
+    app.add_system(SystemSpec::new("queue", AgendaDriver));
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.run(20).await.unwrap();
+    for id in [a, b, c] {
+        assert_eq!(
+            app.world().resource::<Agenda>().unwrap().state(id),
+            Some(&GoalState::Done(Ok(())))
+        )
+    }
+    assert_eq!(model.call_count(), 3);
+}
+
+#[tokio::test]
+async fn team_formation_adapts_to_load_and_respects_capability_scope() {
+    let mut world = World::new();
+    let a = add(&mut world, "north", "read", 1, &[]);
+    let b = add(&mut world, "south", "read", 2, &[]);
+    for id in [a, b] {
+        world.insert(id, Learning::new());
+    }
+    world.insert_resource(TeamExchange::new(1, 2));
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut formation = TeamFormation::new(["read"]);
+    formation.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        assert_eq!(
+            w.resource::<TeamExchange>().unwrap().preferred("read"),
+            Some("north")
+        );
+        w.get_mut::<WorkerProfile>(a).unwrap().set_load(100);
+    })
+    .await;
+    formation.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        assert_eq!(
+            w.resource::<TeamExchange>().unwrap().preferred("read"),
+            Some("south")
+        );
+        assert!(
+            w.resource::<TeamExchange>()
+                .unwrap()
+                .preferred("write")
+                .is_none()
+        );
+    })
+    .await;
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
+async fn agenda_restores_remediation_and_consumes_a_rejection_once() {
+    let mut app = App::new();
+    let id = add(app.world_mut(), "reader", "read", 1, &[]);
+    app.world_mut().insert(id, Learning::new());
+    app.insert_resource(LlmService::from_provider(MockProvider::text("wrong")));
+    app.add(ReactPlugin::new(2)).await.unwrap();
+    app.add(LearningSystem::new().with_evaluator(|_, _, _| Some(Feedback::Rejected)))
+        .await
+        .unwrap();
+    app.world_mut()
+        .get_mut::<ReactAgent>(id)
+        .unwrap()
+        .push_question("read");
+    app.run(4).await.unwrap();
+    let mut agenda = Agenda::default();
+    agenda.on_rejection("reader", SubGoal::new("read", "repair"), 10, 2);
+    app.insert_resource(agenda)
+        .insert_resource(TaskGraph::default());
+    app.add_system(SystemSpec::new("agenda", AgendaDriver));
+    app.run(1).await.unwrap();
+    assert_eq!(app.world().resource::<Agenda>().unwrap().active(), Some(1));
+    let db = SqliteCheckpoint::open(":memory:", "agenda").unwrap();
+    db.save(app.world()).await.unwrap();
+    let mut restored = App::new();
+    db.restore(restored.world_mut()).await.unwrap();
+    let model = MockProvider::echo("repaired");
+    restored.insert_resource(LlmService::from_provider(model.clone()));
+    restored.add_system(SystemSpec::new("graph", GraphDriver));
+    restored.add_system(SystemSpec::new(
+        "verify",
+        GoalDriver::new(|e| {
+            assert_eq!(e.goal.request, "repair");
+            Verification::Accept
+        }),
+    ));
+    restored.add_system(SystemSpec::new("agenda", AgendaDriver));
+    restored.add(ReactPlugin::new(3)).await.unwrap();
+    restored.run(10).await.unwrap();
+    let q = restored.world().resource::<Agenda>().unwrap();
+    assert_eq!(q.state(1), Some(&GoalState::Done(Ok(()))));
+    assert!(q.state(2).is_none());
+    assert_eq!(model.call_count(), 1);
+}

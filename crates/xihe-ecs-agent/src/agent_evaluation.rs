@@ -73,6 +73,7 @@ impl Case {
 
 /// 单次执行的计量。报告不携带原始问题、回复或工具参数。
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "persist", derive(serde::Deserialize))]
 pub struct Measurement {
     /// 由宿主指定的独立任务 ID。
     pub case: String,
@@ -197,8 +198,23 @@ pub struct Benchmark {
     cases: Vec<Case>,
     instruction: String,
     timeout: Duration,
+    token_budget: Option<u64>,
 }
 
+/// 每个实验独享，避免后台工作线程访问 World。检查点只保存计量，不保存用例内容。
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct Progress {
+    key: (String, u64, Vec<String>, Vec<Vec<String>>),
+    rows: Vec<Vec<Measurement>>,
+}
+pub(crate) type Journal = std::sync::Arc<std::sync::Mutex<Progress>>;
+
+impl Progress {
+    pub(crate) fn completed(&self) -> usize {
+        self.rows.iter().map(Vec::len).sum()
+    }
+}
 impl Benchmark {
     /// 验证非空任务集和 ID 唯一性。
     pub fn new(instruction: impl Into<String>, cases: Vec<Case>) -> SysResult<Self> {
@@ -215,12 +231,19 @@ impl Benchmark {
             cases,
             instruction: instruction.into(),
             timeout: Duration::from_secs(60),
+            token_budget: None,
         })
     }
 
     /// 设置单个样本的最长运行时间。
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// 单个样本的 token 阈值。受提供方用量报告影响，在下一次调用前检查。
+    pub fn with_token_budget(mut self, tokens: std::num::NonZeroU64) -> Self {
+        self.token_budget = Some(tokens.get());
         self
     }
 
@@ -236,11 +259,23 @@ impl Benchmark {
         skill: Option<&Skill>,
         mut service: impl FnMut(&str) -> LlmService,
     ) -> SysResult<Report> {
+        self.sample(skill, &mut service, None, 0).await
+    }
+
+    async fn sample(
+        &self,
+        skill: Option<&Skill>,
+        mut service: impl FnMut(&str) -> LlmService,
+        journal: Option<&Journal>,
+        row: usize,
+    ) -> SysResult<Report> {
         if skill.is_some_and(|skill| !self.supports(skill)) {
             return Err(invalid("benchmark lacks required tools"));
         }
-        let mut samples = Vec::with_capacity(self.cases.len());
-        for case in &self.cases {
+        let mut samples = journal
+            .map(|log| log.lock().unwrap().rows[row].clone())
+            .unwrap_or_default();
+        for case in self.cases.iter().skip(samples.len()) {
             let llm = service(&case.id);
             if llm.is_replay() {
                 return Err(invalid("replay is not fresh evaluation evidence"));
@@ -255,10 +290,13 @@ impl Benchmark {
             if let Some(skill) = skill {
                 learning.install_verified(skill.clone());
             }
-            let id = app.world_mut().spawn_with((
-                ReactAgent::new("benchmark", &self.instruction).ask(&case.question),
-                learning,
-            ));
+            let mut agent = ReactAgent::new("benchmark", &self.instruction);
+            if let Some(tokens) = self.token_budget {
+                agent = agent.with_guardrails(crate::Guardrails::new().with_token_budget(tokens));
+            }
+            let id = app
+                .world_mut()
+                .spawn_with((agent.ask(&case.question), learning));
             let start = std::time::Instant::now();
             tokio::time::timeout(self.timeout, app.run(8))
                 .await
@@ -315,6 +353,9 @@ impl Benchmark {
                 elapsed,
                 trace,
             });
+            if let Some(log) = journal {
+                log.lock().unwrap().rows[row].push(samples.last().unwrap().clone());
+            }
         }
         Ok(Report {
             suite: self.identity.clone(),
@@ -362,13 +403,94 @@ impl Competition {
             return Err(invalid("insufficient independent validation cases"));
         }
         let base = suite.run(self.base.as_ref(), &mut service).await?;
+        let mut candidates = Vec::new();
+        for skill in self.options {
+            if suite.supports(&skill) {
+                let next = suite.run(Some(&skill), &mut service).await?;
+                candidates.push((skill, next));
+            }
+        }
+        Ok(Self::rank(self.identity, base, candidates))
+    }
+
+    /// 单独完成基线后并行验证候选，结果始终按提名顺序排序。预算包含基线。
+    pub async fn run_bounded(
+        self,
+        suite: &Benchmark,
+        service: impl Fn(&str) -> LlmService + Sync,
+        parallelism: usize,
+        max_samples: usize,
+    ) -> SysResult<Comparison> {
+        self.resume(suite, service, parallelism, max_samples, None)
+            .await
+    }
+    pub(crate) async fn resume(
+        mut self,
+        suite: &Benchmark,
+        service: impl Fn(&str) -> LlmService + Sync,
+        parallelism: usize,
+        max_samples: usize,
+        checkpoint: Option<(String, u64, Journal)>,
+    ) -> SysResult<Comparison> {
+        use futures::{StreamExt, TryStreamExt};
+        self.options.retain(|skill| suite.supports(skill));
+        if parallelism == 0
+            || suite.cases.len() < self.minimum
+            || (self.options.len() + 1) > max_samples / suite.cases.len()
+        {
+            return Err(invalid(
+                "invalid concurrency or insufficient evaluation budget",
+            ));
+        }
+        let journal = checkpoint.map(|(version, revision, log)| {
+            let strategies: Vec<_> = std::iter::once(
+                self.base
+                    .as_ref()
+                    .map(|s| s.tools().to_vec())
+                    .unwrap_or_default(),
+            )
+            .chain(self.options.iter().map(|s| s.tools().to_vec()))
+            .collect();
+            let cases: Vec<_> = suite.cases.iter().map(|c| c.id.clone()).collect();
+            let key = (version, revision, cases, strategies);
+            let mut data = log.lock().unwrap();
+            if data.key != key
+                || data.rows.len() != key.3.len()
+                || data.rows.iter().any(|row| {
+                    row.len() > suite.cases.len()
+                        || row.iter().zip(&suite.cases).any(|(m, c)| m.case != c.id)
+                })
+            {
+                *data = Progress {
+                    rows: vec![vec![]; key.3.len()],
+                    key,
+                };
+            }
+            drop(data);
+            log
+        });
+        let log = journal.as_ref();
+        let base = suite.sample(self.base.as_ref(), &service, log, 0).await?;
+        let factory = &service;
+        let candidates = futures::stream::iter(self.options.into_iter().enumerate())
+            .map(|(i, skill)| async move {
+                let report = suite.sample(Some(&skill), factory, log, i + 1).await?;
+                Ok::<_, SystemError>((skill, report))
+            })
+            .buffered(parallelism)
+            .try_collect()
+            .await?;
+        Ok(Self::rank(self.identity, base, candidates))
+    }
+
+    fn rank(
+        identity: std::sync::Arc<()>,
+        base: Report,
+        candidates: Vec<(Skill, Report)>,
+    ) -> Comparison {
         let mut reports = vec![base];
         let mut eligible = Vec::new();
-        for skill in self.options {
-            if !suite.supports(&skill) {
-                continue;
-            }
-            let next = suite.run(Some(&skill), &mut service).await?;
+        for (skill, next) in candidates {
             if next
                 .samples
                 .iter()
@@ -389,10 +511,13 @@ impl Competition {
             .into_iter()
             .min_by_key(|(i, _)| reports[*i].comparable_costs(include_tokens))
             .map(|(_, skill)| skill);
-        Ok(Comparison {
-            identity: self.identity,
+        Comparison {
+            identity,
             winner,
             reports,
-        })
+        }
     }
 }
+
+mod corpus;
+pub use corpus::{Corpus, Experiment, Partition};

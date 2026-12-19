@@ -72,6 +72,16 @@ impl Calls {
         let Some(agent) = world.get::<ReactAgent>(self.ctx.agent) else {
             return Ok(Some(ToolOutcome::refused("agent no longer exists")));
         };
+        if agent
+            .workflow
+            .as_ref()
+            .is_some_and(|run| run.proposal().is_some())
+            && !self.registry.is_readonly(&call.name)
+        {
+            return Ok(Some(ToolOutcome::refused(
+                "workflow requires a read-only tool",
+            )));
+        }
         if require_intent && !agent.effect_pending {
             return Ok(Some(ToolOutcome::refused("tool intent no longer current")));
         }

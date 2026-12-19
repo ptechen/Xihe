@@ -10,6 +10,7 @@ pub mod guardrail;
 pub mod hitl;
 pub mod llm;
 pub mod memory;
+pub(crate) mod names;
 pub mod output;
 pub mod pool;
 pub mod react;

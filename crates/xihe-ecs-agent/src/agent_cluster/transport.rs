@@ -114,10 +114,15 @@ impl Coordinator {
             .map_err(error)?;
         let tls = TlsAcceptor::from(Arc::new(config));
         let mut pending = JoinSet::new();
+        let mut heartbeat = tokio::time::interval(Duration::from_millis(
+            self.term.map_or(1000, |(_, ms)| ms as u64 / 3),
+        ));
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
                 _=stop.wait()=>break,
+                _=heartbeat.tick(),if self.term.is_some()=>self.renew_primary().await?,
                 Some(_)=pending.join_next(),if !pending.is_empty()=>{},
                 incoming=listener.accept(),if pending.len() < self.connection_limit=>{
                     let (socket,_)=incoming.map_err(error)?;
@@ -232,6 +237,18 @@ impl RemoteWorker {
         .map_err(error)??;
         *preferred = index;
         Ok((sent_at, response))
+    }
+
+    /// 只获取证书登记能力上的团队技能。调用者仍须通过 Learning::propose 进行独立验证。
+    pub async fn suggested_skill(&self) -> SysResult<Option<crate::Skill>> {
+        let mut endpoint = 0;
+        match self.rpc(Request::Skill, &mut endpoint, None).await?.1 {
+            Response::Skill(Some(tools)) => crate::Skill::sequence(tools)
+                .map(Some)
+                .ok_or_else(|| error("invalid skill")),
+            Response::Skill(None) => Ok(None),
+            _ => Err(error("invalid skill response")),
+        }
     }
 
     /// 持续拉取任务。关停在当前任务确认后生效，调用者决定空闲轮询间隔。

@@ -199,6 +199,17 @@ enum Flush {
     Manual,
 }
 
+/// 可选的逐帧调度计时，不包括驱动器在帧之间的等待。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameTiming {
+    /// 本次 schedule 执行耗时，包含系统、命令提交和等待。
+    pub elapsed: Duration,
+    /// 各阶段筛选可执行系统的总耗时，不含系统本身。
+    pub selection: Duration,
+    /// 通过周期与隔离筛选的系统数。
+    pub due: usize,
+}
+
 /// 有序的系统，由驱动器每帧执行一次。
 ///
 /// 各阶段按顺序运行；在 [`Stage::Parallel`] 内部，成员用 `join_all`
@@ -207,6 +218,7 @@ enum Flush {
 /// 在该阶段开始前先提交已有命令。其他同帧依赖可显式调用 SystemContext::apply_commands。
 #[derive(Debug)]
 pub struct Schedule {
+    timing: Option<FrameTiming>,
     stages: Vec<Stage>,
     // 编排时确定每个并行阶段的访问并集，仅在部分系统到期时临时缩小。
     batch_access: HashMap<usize, BatchAccess>,
@@ -228,6 +240,7 @@ impl Schedule {
     /// 默认在帧末刷新命令的空调度器。
     pub fn new() -> Self {
         Self {
+            timing: None,
             stages: Vec::new(),
             batch_access: HashMap::new(),
             last_run: HashMap::new(),
@@ -236,6 +249,17 @@ impl Schedule {
             isolate: false,
             failed: HashSet::new(),
         }
+    }
+
+    /// 启用或关闭逐帧计时。默认关闭，启用时从零开始。
+    pub fn profile_frames(&mut self, enabled: bool) -> &mut Self {
+        self.timing = enabled.then(FrameTiming::default);
+        self
+    }
+
+    /// 最近一次成功执行的调度耗时。
+    pub fn frame_timing(&self) -> Option<FrameTiming> {
+        self.timing
     }
 
     /// 选择启用对失败系统的遏制：它被记录并在本次运行的剩余部分被跳过，
@@ -533,6 +557,8 @@ impl Schedule {
             );
             scoped
         };
+        let started = self.timing.map(|_| std::time::Instant::now());
+        let mut timing = FrameTiming::default();
         let frame = ctx.frame_number();
         if ctx.woken.is_some() {
             self.event_frame = self.event_frame.wrapping_add(1);
@@ -545,6 +571,7 @@ impl Schedule {
         let mut completed = true;
         let stage_count = self.stages.len();
         for (index, stage) in self.stages.iter_mut().enumerate() {
+            let selection = started.map(|_| std::time::Instant::now());
             let flags = cadence(
                 &self.last_run,
                 &self.failed,
@@ -553,6 +580,10 @@ impl Schedule {
                 event,
                 |member| deferred.push((index, member)),
             );
+            if let Some(start) = selection {
+                timing.selection += start.elapsed();
+                timing.due += flags.iter().filter(|due| **due).count();
+            }
             match stage {
                 Stage::Sequential(specs) => {
                     if index > 0
@@ -657,6 +688,10 @@ impl Schedule {
             }
         }
         self.failed.extend(newly_failed);
+        if let Some(start) = started {
+            timing.elapsed = start.elapsed();
+            self.timing = Some(timing);
+        }
         Ok(completed)
     }
 }

@@ -497,3 +497,269 @@ async fn incomplete_usage_does_not_break_a_tie_between_qualified_skills() {
     assert_eq!(comparison.reports()[2].passed(), 2);
     assert_eq!(comparison.winner(), Some(&first));
 }
+
+#[tokio::test(start_paused = true)]
+async fn background_evaluation_wakes_idle_runtime_and_rechecks_identity() {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    for invalidate in [false, true] {
+        let mut app = App::new();
+        let mut learning = Learning::new().require_benchmark();
+        learning.propose(Skill::sequence(["lookup"]).unwrap());
+        let id = app.world_mut().spawn_with((learning,));
+        let suite = Benchmark::new("solve", vec![lookup("a"), lookup("b")]).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let evolution = EvolutionSystem::new(id, suite, move |case| {
+            if seen.fetch_add(1, Ordering::Relaxed) < 2 {
+                LlmService::from_provider(
+                    MockProvider::text("wrong").with_latency(Duration::from_secs(10)),
+                )
+            } else {
+                correct(case)
+            }
+        })
+        .background(&app, 2, 4);
+        app.add_system(SystemSpec::new("evolve", evolution));
+        let start = tokio::time::Instant::now();
+        app.run(1).await.unwrap();
+        app.commands().insert(id, 42u32);
+        app.run_events(1).await.unwrap();
+        assert_eq!(app.world().get::<u32>(id), Some(&42));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        if invalidate {
+            app.world_mut()
+                .get_mut::<Learning>(id)
+                .unwrap()
+                .propose(Skill::sequence(["new"]).unwrap());
+        }
+        tokio::time::timeout(Duration::from_secs(30), app.run_events(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        let stats = app.world().get::<Learning>(id).unwrap().stats();
+        assert_eq!(stats.promotions, u64::from(!invalidate));
+        assert_eq!(stats.quality_gain, (!invalidate).then_some(100.0));
+        assert_eq!(
+            app.world()
+                .get::<Learning>(id)
+                .unwrap()
+                .evolution()
+                .active()
+                .is_some(),
+            !invalidate
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn bounded_competition_checks_budget_and_runs_candidates_concurrently() {
+    use std::time::Duration;
+    let suite = Benchmark::new("solve", vec![lookup("a"), lookup("b")]).unwrap();
+    let plan = || {
+        Learning::new().compete([
+            Skill::sequence(["lookup"]).unwrap(),
+            Skill::sequence(["lookup", "lookup"]).unwrap(),
+        ])
+    };
+    assert!(
+        plan()
+            .run_bounded(&suite, |_| panic!("must refuse before spending"), 2, 5)
+            .await
+            .is_err()
+    );
+    let start = tokio::time::Instant::now();
+    let result = plan()
+        .run_bounded(
+            &suite,
+            |_| {
+                LlmService::from_provider(
+                    MockProvider::text("wrong").with_latency(Duration::from_secs(1)),
+                )
+            },
+            2,
+            6,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.reports().len(), 3);
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
+async fn interrupted_evaluation_restarts_only_unconsumed_evidence() {
+    use std::time::Duration;
+    let mut app = App::new();
+    let mut learning = Learning::new().require_benchmark();
+    learning.propose(Skill::sequence(["lookup"]).unwrap());
+    let id = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("one", ""), learning));
+    let suite = || Benchmark::new("solve", vec![lookup("a"), lookup("b")]).unwrap();
+    let model = MockProvider::text("wrong").with_latency(Duration::from_secs(10));
+    let slow = model.clone();
+    let started = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = started.clone();
+    let job = EvolutionSystem::new(id, suite(), move |_| {
+        signal.notify_one();
+        LlmService::from_provider(slow.clone())
+    })
+    .background(&app, 1, 4);
+    app.add_system(SystemSpec::new("validate", job));
+    app.run(1).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
+    let cp = SqliteCheckpoint::open(":memory:", "trials").unwrap();
+    cp.save(app.world()).await.unwrap();
+    app.stop_token().stop("cancel");
+    drop(app);
+    let mut restored = App::new();
+    let named = cp.restore(restored.world_mut()).await.unwrap();
+    let id = named["one"];
+    let job = EvolutionSystem::new(id, suite(), correct).background(&restored, 1, 4);
+    restored.add_system(SystemSpec::new("validate", job));
+    restored.run(1).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), restored.run_events(1))
+        .await
+        .unwrap()
+        .unwrap();
+    let state = restored.world().get::<Learning>(id).unwrap();
+    assert_eq!(state.stats().comparisons, 1);
+    assert_eq!(state.stats().promotions, 0);
+    assert!(state.evolution().candidate().is_none());
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(model.call_count(), 0);
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
+async fn continuous_checkpoints_resume_only_the_matching_experiment() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    for version in ["r1", "r2"] {
+        let mut app = App::new();
+        let mut learning = Learning::new().with_canary(3, 2);
+        learning.propose(Skill::sequence(["lookup"]).unwrap());
+        let id = app
+            .world_mut()
+            .spawn_with((ReactAgent::new("worker", ""), learning));
+        let suite = || Benchmark::new("solve", vec![lookup("a"), lookup("b")]).unwrap();
+        let signal = Arc::new(tokio::sync::Notify::new());
+        let notify = signal.clone();
+        let job = EvolutionSystem::new(id, suite(), move |case| {
+            if case == "b" {
+                notify.notify_one();
+                return LlmService::from_provider(
+                    MockProvider::text("wrong").with_latency(std::time::Duration::from_secs(20)),
+                );
+            }
+            LlmService::from_provider(MockProvider::text("wrong"))
+        })
+        .background(&app, 1, 4)
+        .continuous("r1");
+        app.add_system(SystemSpec::new("validate", job));
+        app.run(1).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), signal.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            app.world().get::<Learning>(id).unwrap().evaluated_samples(),
+            1
+        );
+        let cp = SqliteCheckpoint::open(":memory:", "resume").unwrap();
+        cp.save(app.world()).await.unwrap();
+        drop(app);
+        let mut app = App::new();
+        let id = cp.restore(app.world_mut()).await.unwrap()["worker"];
+        let n = Arc::new(AtomicUsize::new(0));
+        let calls = n.clone();
+        let remaining = if version == "r1" { 1 } else { 2 };
+        let job = EvolutionSystem::new(id, suite(), move |case| {
+            if calls.fetch_add(1, Ordering::Relaxed) < remaining {
+                LlmService::from_provider(MockProvider::text("wrong"))
+            } else {
+                correct(case)
+            }
+        })
+        .background(&app, 1, 4)
+        .continuous(version);
+        app.add_system(SystemSpec::new("validate", job));
+        app.run(1).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), app.run_events(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(n.load(Ordering::Relaxed), remaining + 2);
+        let state = app.world().get::<Learning>(id).unwrap();
+        assert_eq!(state.canary_remaining(), 2);
+        assert_eq!(state.evaluated_samples(), 0);
+    }
+}
+
+#[tokio::test]
+async fn corpus_separates_holdout_and_versions_content_and_fixtures() {
+    let sample = |partition| {
+        (0..100)
+            .map(|n| format!("Check {n}"))
+            .find(|q| Corpus::partition(q) == partition)
+            .unwrap()
+    };
+    let train = sample(Partition::Train);
+    let holdout = sample(Partition::Holdout);
+    let mut c = Corpus::default();
+    c.add_reviewed(&train, "train answer").unwrap();
+    assert!(c.experiment("instruction", "model").is_err());
+    c.add_reviewed(&holdout, "holdout answer").unwrap();
+    assert!(
+        c.add_reviewed(&format!("  {} ", holdout.to_uppercase()), "wrong")
+            .is_err()
+    );
+    assert_eq!(c.counts(), (1, 1));
+    let mut bytes = Vec::new();
+    assert_eq!(c.export_training(&mut bytes).unwrap(), 1);
+    let data = String::from_utf8(bytes).unwrap();
+    assert!(data.contains("train answer") && !data.contains("holdout answer"));
+    let experiment = c.experiment("instruction", "model").unwrap();
+    let report = experiment
+        .benchmark()
+        .run(None, |_| {
+            LlmService::from_provider(MockProvider::echo("holdout answer"))
+        })
+        .await
+        .unwrap();
+    assert_eq!(report.passed(), 1);
+    assert!(!serde_json::to_string(&report).unwrap().contains(&holdout));
+    let version = experiment.version();
+    assert_eq!(
+        version,
+        c.experiment("instruction", "model").unwrap().version()
+    );
+    assert_ne!(
+        version,
+        c.experiment("instruction", "other").unwrap().version()
+    );
+    c.fixture(
+        ToolDescriptor::new("check", "check"),
+        vec![(json!({}), "yes".into())],
+    );
+    let next = c.experiment("instruction", "model").unwrap();
+    assert_ne!(version, next.version());
+    assert!(c.remove(&holdout));
+    c.add_reviewed(&holdout, "changed").unwrap();
+    assert_ne!(
+        next.version(),
+        c.experiment("instruction", "model").unwrap().version()
+    );
+}

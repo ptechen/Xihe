@@ -106,6 +106,14 @@ pub(super) async fn plan_one(
             if let Some(learning) = world.get::<Learning>(entity)
                 && let Some(sequence) = learning.sequence(task.id)
             {
+                if !service.is_replay()
+                    && !agent
+                        .workflow
+                        .as_ref()
+                        .is_some_and(|w| w.proposal().is_some())
+                {
+                    learning.apply_context(task.id, &mut request);
+                }
                 if let Some(source) =
                     crate::agent::ReplayProvider::source(service.client().provider().as_ref())
                 {
@@ -120,7 +128,30 @@ pub(super) async fn plan_one(
                     Learning::apply_advice(&mut request, &text);
                 }
             }
+            let mut scripted = None;
+            if !service.is_replay()
+                && let Some(run) = &agent.workflow
+            {
+                if run.route() == crate::agent_skill::workflow::Route::Failed {
+                    return Some(Step::Fail {
+                        entity,
+                        error: AgentError::config("verified workflow stopped"),
+                    });
+                }
+                if let Some(call) = run.proposal() {
+                    if !calls.registry.is_readonly(&call.name)
+                        || !request.tools.iter().any(|d| d.name == call.name)
+                    {
+                        return Some(Step::Fail {
+                            entity,
+                            error: AgentError::config("workflow tool no longer allowed"),
+                        });
+                    }
+                    scripted = Some(call.clone());
+                }
+            }
             Some(Step::Generate(Box::new(Generation {
+                scripted,
                 entity,
                 turn,
                 client: service.shared(),

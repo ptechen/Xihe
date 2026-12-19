@@ -305,6 +305,16 @@ impl ParkedApproval {
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "persist", serde(remote = "Self"))]
 pub struct ReactAgent {
+    #[cfg_attr(
+        feature = "persist",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub(crate) workflow: Option<Box<crate::agent_skill::workflow::WorkflowRun>>,
+    #[cfg_attr(
+        feature = "persist",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub(crate) workflow_input: Option<serde_json::Value>,
     name: String,
     #[cfg_attr(feature = "persist", serde(default = "ReactAgent::missing_task_id"))]
     task_id: u64,
@@ -365,6 +375,8 @@ impl ReactAgent {
         Self {
             name: name.into(),
             task_id: 0,
+            workflow: None,
+            workflow_input: None,
             graph_node: None,
             attempt: 0,
             child_run: None,
@@ -491,6 +503,16 @@ impl ReactAgent {
         self
     }
 
+    /// 只为本次新任务允许已独立验证的只读流程。参数不写入学习记录。
+    pub fn ask_workflow(&mut self, question: impl Into<String>, input: serde_json::Value) -> bool {
+        if self.status != AgentStatus::Idle && !self.status.is_terminal() {
+            return false;
+        }
+        self.push_question(question);
+        self.workflow_input = Some(input);
+        true
+    }
+
     /// 追加问题。审批期间保留原调用和决定，整批工具结束后按顺序提交新输入。
     pub fn push_question(&mut self, question: impl Into<String>) {
         if self.awaiting.is_none() {
@@ -520,6 +542,8 @@ impl ReactAgent {
         let fresh = self.status.is_terminal() || self.status == AgentStatus::Idle;
         if fresh {
             self.task_id = next_task_id();
+            self.workflow = None;
+            self.workflow_input = None;
             self.graph_node = None;
             self.resident_session = None;
             self.child_run = None;
@@ -724,6 +748,9 @@ impl ReactAgent {
 
     /// 追加一个工具结果，无论工具运行了还是拒绝了。
     pub fn record_tool_result(&mut self, call: &ToolCall, outcome: &ToolOutcome) {
+        if let Some(run) = &mut self.workflow {
+            run.observe(call, outcome);
+        }
         if !outcome.is_refused() {
             if !outcome.ok {
                 self.tool_errors += 1;
@@ -1118,6 +1145,7 @@ async fn run_step(
 
 /// 欠世界一次模型调用的步骤。
 struct Generation {
+    scripted: Option<ToolCall>,
     entity: Entity,
     turn: usize,
     client: Arc<ChatClient>,

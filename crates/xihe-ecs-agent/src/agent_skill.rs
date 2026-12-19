@@ -54,6 +54,9 @@ pub(crate) struct ToolTrace {
 }
 
 impl ToolTrace {
+    pub(crate) fn len(&self) -> usize {
+        self.tools.len()
+    }
     pub(crate) fn record(&mut self, name: &str) {
         if self.discarded {
             return;
@@ -128,3 +131,6 @@ impl SkillPlan {
         (steps.len() <= MAX_STEPS).then_some(())
     }
 }
+
+/// 带前置条件、参数和验收分支的宿主工作流。
+pub mod workflow;

@@ -17,7 +17,10 @@ use xihe::agent_llm::{MockProvider, OpenAiConfig, OpenAiProvider, Reply, StreamC
 use xihe::agent_observer::{Observer, Snapshot};
 use xihe::ecs_core::Entity;
 use xihe::ecs_schedule::SystemSpec;
-use xihe::{AgentStatus, App, ExecutionPool, ObserverPlugin, StopReason, ToolsPlugin};
+use xihe::{
+    AgentStatus, App, ExecutionPool, ExperienceId, Feedback, Learning, LearningStats,
+    LearningSystem, ObserverPlugin, StopReason, ToolsPlugin,
+};
 
 use crate::blocks::Block;
 use crate::config::{ModelConfig, ModelMode};
@@ -40,11 +43,26 @@ pub struct TerminalLink {
     pub blocks: watch::Receiver<Arc<Vec<Block>>>,
 }
 
+#[path = "learning_store.rs"]
+mod learning_store;
+
 /// GUI 发给引擎的命令。
 #[derive(Debug)]
 pub enum UiCommand {
     /// 一条新的用户消息。
     Ask(String),
+    /// 按会话启用学习，关闭时删除学习数据。
+    Learning(bool),
+    /// 将当前项目与模型的学习状态写入本机。
+    SaveLearning,
+    /// 恢复当前项目与模型的学习状态。
+    LoadLearning,
+    /// 删除本机保存的学习快照。
+    ForgetLearning,
+    /// 只验收对应回答，不授予执行权限。
+    Review(ExperienceId, Feedback),
+    /// 回退当前学习版本。
+    Rollback,
     /// 对某次审批的决定。
     Decide {
         /// 审批请求编号。
@@ -113,8 +131,24 @@ pub enum UiEvent {
         /// 回答全文。
         text: String,
     },
+    /// 当前会话的学习状态及可验收的回答。
+    Learning {
+        /// 任务统计。
+        stats: LearningStats,
+        /// 当前工具建议，未启用时为空。
+        skill: Vec<String>,
+        /// 最近一条可验收回答的凭据。
+        key: Option<ExperienceId>,
+    },
+
+    /// 快照操作结果。
+    Storage(String),
     /// 一回合结束。
     EpisodeDone {
+        /// 端到端任务监控。
+        health: xihe::RuntimeHealth,
+        /// 末帧耗时，毫秒，含等待。
+        last_frame_ms: Option<f32>,
         /// 停止原因。
         reason: StopReason,
         /// 观测快照。
@@ -270,6 +304,7 @@ async fn build_app(
     chunk_tx: mpsc::Sender<StreamChunk>,
 ) -> Result<DesktopEngine, String> {
     let mut app = App::new();
+    app.schedule_mut().profile_frames(true);
     app.insert_resource(ExecutionPool::default());
     app.add(ToolsPlugin).await.map_err(|e| e.to_string())?;
     app.add(ObserverPlugin).await.map_err(|e| e.to_string())?;
@@ -312,12 +347,35 @@ async fn build_app(
         })
         .with_bounded_stream(chunk_tx);
     app.add_system(SystemSpec::new("react", react));
+    app.add(LearningSystem::new())
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(DesktopEngine {
         app,
         bus,
         terminal,
         entity,
     })
+}
+
+fn report_learning(app: &App, bus: &EventBus, id: Entity, review: bool) {
+    if let Some(state) = app.world().get::<Learning>(id) {
+        let key = state
+            .experiences()
+            .back()
+            .filter(|e| review && e.finished && e.feedback.is_none())
+            .map(|e| e.key());
+        let skill = state
+            .evolution()
+            .active()
+            .map(|s| s.skill.tools().to_vec())
+            .unwrap_or_default();
+        bus.send(UiEvent::Learning {
+            stats: state.stats(),
+            skill,
+            key,
+        });
+    }
 }
 
 async fn run_worker(
@@ -327,6 +385,8 @@ async fn run_worker(
     mut cmd_rx: mpsc::UnboundedReceiver<UiCommand>,
     ev_tx: mpsc::UnboundedSender<UiEvent>,
 ) {
+    let mut monitor = xihe::RuntimeMonitor::new(std::time::Duration::from_secs(60), 10);
+    let metrics_dir = std::env::var_os("XIHE_METRICS_DIR").map(std::path::PathBuf::from);
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
     let (chunk_tx, mut chunk_rx) = mpsc::channel::<StreamChunk>(64);
     let DesktopEngine {
@@ -364,8 +424,56 @@ async fn run_worker(
         };
         let task = match command {
             Some(UiCommand::Ask(text)) => text,
+            Some(UiCommand::Learning(enabled)) => {
+                if enabled {
+                    if app.world().get::<Learning>(entity).is_none() {
+                        app.world_mut()
+                            .insert(entity, Learning::new().with_layers(32, 128));
+                    }
+                    report_learning(&app, &bus, entity, false);
+                } else {
+                    app.world_mut().remove::<Learning>(entity);
+                }
+                continue;
+            }
+            Some(
+                action @ (UiCommand::SaveLearning
+                | UiCommand::LoadLearning
+                | UiCommand::ForgetLearning),
+            ) => {
+                if let Some(l) = app.world_mut().get_mut::<Learning>(entity) {
+                    let result = learning_store::apply(&config, l, &action);
+                    let loaded = result.is_ok() && matches!(action, UiCommand::LoadLearning);
+                    bus.send(UiEvent::Storage(
+                        result.unwrap_or_else(|e| format!("Snapshot error: {e}")),
+                    ));
+                    if loaded {
+                        report_learning(&app, &bus, entity, false);
+                    }
+                }
+                continue;
+            }
+            Some(UiCommand::Review(key, feedback)) => {
+                if let Some(learning) = app.world_mut().get_mut::<Learning>(entity)
+                    && learning.feedback(key, feedback)
+                {
+                    report_learning(&app, &bus, entity, false);
+                }
+                continue;
+            }
+            Some(UiCommand::Rollback) => {
+                if let Some(learning) = app.world_mut().get_mut::<Learning>(entity) {
+                    learning.rollback();
+                    report_learning(&app, &bus, entity, false);
+                }
+                continue;
+            }
             Some(UiCommand::Reconfigure(next)) => {
                 if next != config {
+                    if let Some(learning) = app.world_mut().get_mut::<Learning>(entity) {
+                        *learning = Learning::new().with_layers(32, 128);
+                        report_learning(&app, &bus, entity, false);
+                    }
                     active_config = None;
                     config = next;
                 }
@@ -403,6 +511,7 @@ async fn run_worker(
             status: AgentStatus::Working,
         });
         let stop = app.stop_token().clone();
+        let started = std::time::Instant::now();
         let mut shutdown = false;
         let result = {
             // 驱动期间 World 暂存在 Driver 中。停止后仍要等它归还 World。
@@ -426,7 +535,7 @@ async fn run_worker(
                                 let _ = tx.send(decision);
                             }
                         }
-                        Some(next @ (UiCommand::Ask(_) | UiCommand::Reconfigure(_))) => queued.push_back(next),
+                        Some(next) => queued.push_back(next),
                     },
                     Some(chunk) = chunk_rx.recv() => bus.send_chunk(chunk),
                     result = &mut run => break result,
@@ -475,18 +584,43 @@ async fn run_worker(
                     agent: "agent".into(),
                     text: text.into(),
                 });
+                report_learning(&app, &bus, entity, true);
             } else if let Some(error) = agent.error() {
                 bus.send(UiEvent::Error(error.into()));
             }
         }
+        let snapshot = app
+            .world()
+            .resource::<Observer>()
+            .map(Observer::snapshot)
+            .unwrap_or_default();
+        let success = result.is_ok()
+            && !stop.is_stopped()
+            && app
+                .world()
+                .get::<ReactAgent>(entity)
+                .is_some_and(|agent| agent.answer().is_some());
+        let health = monitor.observe(snapshot, started.elapsed(), success);
+        if let Some(dir) = metrics_dir.clone()
+            && !matches!(
+                tokio::task::spawn_blocking(move || health.publish(&dir)).await,
+                Ok(Ok(()))
+            )
+        {
+            bus.send(UiEvent::Storage("Metrics export failed".into()));
+        }
         match result {
             Ok(reason) => {
-                let snapshot = app
-                    .world()
-                    .resource::<Observer>()
-                    .map(|observer| observer.snapshot())
-                    .unwrap_or_default();
-                bus.send(UiEvent::EpisodeDone { reason, snapshot });
+                let last_frame_ms = app
+                    .schedule_mut()
+                    .frame_timing()
+                    .map(|timing| timing.elapsed.as_secs_f32() * 1000.);
+                bus.send(UiEvent::EpisodeDone {
+                    health,
+                    reason,
+                    snapshot,
+                    last_frame_ms,
+                });
             }
             Err(error) => bus.send(UiEvent::Error(error.to_string())),
         }

@@ -314,3 +314,46 @@ fn approval_cannot_overwrite_a_real_shell_line_after_ctrl_a() {
     assert_eq!(h.state.blocks().last().unwrap().id, prompt.id);
     h.session.write_input(b"\x03").unwrap();
 }
+
+#[test]
+fn session_learning_needs_explicit_feedback_and_keeps_command_approval() {
+    let mut h = harness();
+    h.engine.commands.send(UiCommand::Learning(true)).unwrap();
+    for n in 1..=4 {
+        h.events.clear();
+        h.ask("list files");
+        let UiEvent::ApprovalNeeded { id, .. } =
+            h.wait_event(|e| matches!(e, UiEvent::ApprovalNeeded { .. }))
+        else {
+            unreachable!()
+        };
+        h.decide(id, Decision::Approved);
+        h.wait_event(|e| matches!(e, UiEvent::EpisodeDone { .. }));
+        let UiEvent::Learning {
+            key: Some(key),
+            stats,
+            ..
+        } = h.wait_event(|e| matches!(e, UiEvent::Learning { key: Some(_), .. }))
+        else {
+            unreachable!()
+        };
+        assert_eq!(stats.accepted, n - 1);
+        if n == 4 {
+            assert_eq!(stats.reused, 1);
+        }
+        h.engine
+            .commands
+            .send(UiCommand::Review(key, xihe::Feedback::Accepted))
+            .unwrap();
+        let UiEvent::Learning { skill, .. } =
+            h.wait_event(|e| matches!(e,UiEvent::Learning{stats,..} if stats.accepted==n))
+        else {
+            unreachable!()
+        };
+        assert_eq!(!skill.is_empty(), n >= 3);
+    }
+    h.engine.commands.send(UiCommand::Rollback).unwrap();
+    h.wait_event(
+        |e| matches!(e,UiEvent::Learning{stats,skill,..} if stats.rollbacks==1 && skill.is_empty()),
+    );
+}

@@ -79,7 +79,7 @@ pub struct Access {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Types {
-    tracked: Option<TypeId>,
+    tracked: Vec<TypeId>,
     reads: HashSet<TypeId>,
     writes: HashSet<TypeId>,
     columns: BTreeMap<Key, Modes>,
@@ -175,15 +175,21 @@ impl Access {
         access
     }
 
-    // 版本订阅仅用于运行时的整列只读索引。在移交分片的同一临界区内取得令牌。
+    // 版本订阅用于运行时的整列索引。在移交分片的同一临界区内取得令牌。
     pub(crate) fn tracked_component<T: 'static>() -> Self {
-        let mut access = Self::read_component::<T>();
-        Arc::make_mut(&mut access.types).tracked = Some(TypeId::of::<T>());
+        Self::empty().and_tracked_component::<T>()
+    }
+
+    pub(crate) fn and_tracked_component<T: 'static>(self) -> Self {
+        let mut access = self.and_read_component::<T>();
+        Arc::make_mut(&mut access.types)
+            .tracked
+            .push(TypeId::of::<T>());
         access
     }
 
     pub(super) fn tracks(&self, id: TypeId) -> bool {
-        self.types.tracked == Some(id)
+        self.types.tracked.contains(&id)
     }
 
     /// 读取一个分片中的 T 组件。

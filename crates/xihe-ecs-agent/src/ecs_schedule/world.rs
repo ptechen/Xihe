@@ -42,15 +42,21 @@ impl Deref for WorldView {
     }
 }
 
-impl WorldView {
-    // 调用方持有整列只读视图。索引仅保存版本令牌，不保留组件或目录的借用。
+impl World {
+    pub(crate) fn tracks_component<T: Component>(&self) -> bool {
+        self.storages
+            .projections
+            .get(&TypeId::of::<T>())
+            .is_some_and(|p| p.revisions.is_some())
+    }
+    // 令牌记录借用开始时的版本。写分片借出时同步失效，下一次访问必定重读。索引仅保存版本令牌，不保留组件或目录的借用。
     pub(crate) fn changed_shards<T: Component>(
         &self,
         previous: &mut [Option<Arc<()>>; Shard::COUNT],
         mut visit: impl FnMut(Shard, &SparseSet<T>),
     ) -> u16 {
         let id = TypeId::of::<T>();
-        let column = self.world.storages.projections.get(&id);
+        let column = self.storages.projections.get(&id);
         let mut changed = 0;
         for shard in Shard::all() {
             let prior = &mut previous[shard.index()];
@@ -64,7 +70,7 @@ impl WorldView {
                 }
                 continue;
             };
-            debug_assert!(!part.writable());
+
             if prior.as_ref().is_none_or(|old| !Arc::ptr_eq(old, revision)) {
                 visit(shard, part.as_any().downcast_ref().expect("component type"));
                 *prior = Some(revision.clone());
@@ -73,7 +79,8 @@ impl WorldView {
         }
         changed
     }
-
+}
+impl WorldView {
     // 视图借用的是完整分片。即使尚未 get_mut，同一分片中的其他实体也无法读取。
     fn announce_writes(&self, access: &Access) {
         if self.layout.edits.get().is_none() {

@@ -51,7 +51,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.add(LearningSystem::new()).await?;
     let entity = app.world_mut().spawn_with((
         ReactAgent::new("warehouse", "Find slot."),
-        Learning::new().with_layers(8, 50).require_benchmark(),
+        Learning::new()
+            .with_layers(8, 50)
+            .with_mining(2)
+            .with_canary(2, 2)
+            .with_retirement(8, 75, 20),
     ));
     let suite = Benchmark::new(
         "Find slot.",
@@ -64,6 +68,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect(),
     )?;
     let system = EvolutionSystem::new(entity, suite, |_| LlmService::from_provider(Warehouse))
+        .background(&app, 2, 8)
+        .continuous("warehouse-v1")
         .on_report(|reports, promoted| {
             for r in reports {
                 println!(
@@ -94,7 +100,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ));
         app.run(1).await?;
     }
+    // 普通帧可以先落定，后台评测完成时通过外部命令唤醒事件帧。
+    tokio::time::timeout(std::time::Duration::from_secs(5), app.run_events(1)).await??;
     let memory = app.world().get::<Learning>(entity).unwrap();
+    println!("评测统计 {:?}", memory.stats());
     assert_eq!(
         memory.evolution().active().unwrap().skill.tools(),
         ["lookup"]

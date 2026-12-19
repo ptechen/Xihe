@@ -1,7 +1,15 @@
 //! 可选的持久化任务协调器。按能力拉取任务，领取、续租和完成均由协调器的时钟裁决。
 //! 同一任务只有当前有效的租约可以写回。重发无法撤销外部副作用，默认不重发。
 
+#[cfg(feature = "postgres")]
+mod postgres;
+#[cfg(feature = "postgres")]
+pub(crate) use postgres::RemoteSlot;
+mod primary;
+mod sharing;
 mod transport;
+pub use crate::agent_orchestrator::ClusterDriver;
+pub use sharing::{SkillPublisher, SkillSubscriber};
 pub use transport::{Enrollment, Identity, RemoteWorker};
 
 use crate::ecs_schedule::{SysResult, SystemError};
@@ -85,6 +93,7 @@ struct Lease {
 
 #[derive(Serialize, Deserialize)]
 enum Request {
+    Skill,
     Claim,
     Renew {
         id: String,
@@ -98,19 +107,67 @@ enum Request {
 }
 #[derive(Serialize, Deserialize)]
 enum Response {
+    Skill(Option<Vec<String>>),
     Claimed(Option<Lease>),
     Ack(bool),
 }
 
-/// 一个持久化队列。克隆句柄共享 SQLite 线程。
+/// 最近请求过任务或续租的节点数与当前排队量。仅供规划参考。
+#[derive(Debug, Clone)]
+pub struct Availability {
+    /// 注册能力名。
+    pub capability: String,
+    /// 观测窗口内的唯一工作者数。
+    pub workers: u32,
+    /// 已领取和排队的任务数。
+    pub pending: u32,
+}
+
+impl Availability {
+    /// 将当前每个工作者的积压量作为远程报价的附加代价。
+    pub fn profile(
+        &self,
+        base: u32,
+        needs: &[&str],
+        instruction: impl Into<String>,
+        attempts: u32,
+    ) -> crate::WorkerProfile {
+        let mut profile = crate::WorkerProfile::default().remote_offer(
+            &self.capability,
+            base,
+            needs,
+            instruction,
+            attempts,
+        );
+        profile.set_load(self.pending.div_ceil(self.workers.max(1)));
+        profile
+    }
+}
+
+#[derive(Clone)]
+enum Backend {
+    Sqlite(DatabaseWorker),
+    #[cfg(feature = "postgres")]
+    Pg(sqlx::PgPool),
+}
+/// 一个持久化队列。克隆句柄共享 SQLite 线程或 PostgreSQL 连接池。
 #[derive(Clone)]
 pub struct Coordinator {
-    db: DatabaseWorker,
+    db: Backend,
     lease_ms: i64,
     connection_limit: usize,
+    term: Option<(i64, i64)>,
 }
 
 impl Coordinator {
+    fn sqlite(&self) -> SysResult<&DatabaseWorker> {
+        match &self.db {
+            Backend::Sqlite(worker) => Ok(worker),
+            #[cfg(feature = "postgres")]
+            Backend::Pg(_) => Err(error("use PostgreSQL native backups")),
+        }
+    }
+
     /// 打开持久化队列。租约范围为 300 毫秒至一天，建议为网络延迟预留充足时间。
     /// 工作者每隔约三分之一租期续租。示例用 30 秒租期，约每 10 秒续租一次。
     pub fn open(path: impl AsRef<Path>, lease: Duration) -> SysResult<Self> {
@@ -122,13 +179,94 @@ impl Coordinator {
             id TEXT PRIMARY KEY, capability TEXT NOT NULL, prompt TEXT NOT NULL, attempts INTEGER NOT NULL,
             state TEXT NOT NULL DEFAULT 'queued', attempt INTEGER NOT NULL DEFAULT 0,
             worker TEXT, deadline INTEGER, output TEXT);
+            CREATE TABLE IF NOT EXISTS xihe_primary(slot INTEGER PRIMARY KEY CHECK(slot=1),term INTEGER NOT NULL,node TEXT NOT NULL,deadline INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS xihe_publications(capability TEXT PRIMARY KEY,revision INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS xihe_workers(worker TEXT PRIMARY KEY,capability TEXT NOT NULL,seen INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS xihe_skills(capability TEXT PRIMARY KEY,tools TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS xihe_jobs_ready ON xihe_jobs(capability,state);
             CREATE INDEX IF NOT EXISTS xihe_jobs_deadline ON xihe_jobs(deadline) WHERE state='running';").map_err(error)?;
         Ok(Self {
-            db: DatabaseWorker::start(db, "cluster")?,
+            db: Backend::Sqlite(DatabaseWorker::start(db, "cluster")?),
             lease_ms: lease.as_millis() as i64,
             connection_limit: 128,
+            term: None,
         })
+    }
+
+    /// 按协调器时间聚合已认证节点。窗口长度由宿主选择。
+    pub async fn discover(&self, window: Duration) -> SysResult<Vec<Availability>> {
+        let millis = i64::try_from(window.as_millis()).map_err(error)?;
+        #[cfg(feature = "postgres")]
+        if let Some(pg) = self.pg() {
+            return pg.discover(millis).await;
+        }
+        self.transaction(move|tx,now|{
+            let mut statement=tx.prepare("SELECT w.capability,COUNT(*),(SELECT COUNT(*) FROM xihe_jobs j WHERE j.capability=w.capability AND j.state IN ('queued','running'))
+                FROM xihe_workers w WHERE w.seen>=?1 GROUP BY w.capability ORDER BY w.capability").map_err(error)?;
+            statement.query_map([now.saturating_sub(millis)],|row|Ok(Availability{capability:row.get(0)?,workers:row.get(1)?,pending:row.get(2)?})).map_err(error)?
+                .collect::<Result<Vec<_>,_>>().map_err(error)
+        }).await
+    }
+
+    /// 同步已通过本地团队验收的工具名序列。撤回或未通过时清除可下载的建议。
+    pub async fn sync_skill(
+        &self,
+        capability: &str,
+        library: &crate::TeamLibrary,
+    ) -> SysResult<bool> {
+        self.publish_skill(capability, library, None).await
+    }
+
+    /// 用宿主管理的递增序号同步发布或撤回。已启用序号的能力拒绝乱序和无序号写入。
+    pub async fn sync_skill_at(
+        &self,
+        capability: &str,
+        library: &crate::TeamLibrary,
+        revision: u64,
+    ) -> SysResult<bool> {
+        self.publish_skill(
+            capability,
+            library,
+            Some(i64::try_from(revision).map_err(error)?),
+        )
+        .await
+    }
+
+    async fn publish_skill(
+        &self,
+        capability: &str,
+        library: &crate::TeamLibrary,
+        revision: Option<i64>,
+    ) -> SysResult<bool> {
+        if !valid_key(capability) {
+            return Err(error("invalid capability"));
+        }
+        let payload = library
+            .report(capability)
+            .filter(|r| r.verified)
+            .and_then(|_| library.find(capability))
+            .map(|skill| serde_json::to_string(skill.tools()))
+            .transpose()
+            .map_err(error)?;
+        let cap = capability.to_owned();
+        #[cfg(feature = "postgres")]
+        if let Some(pg) = self.pg() {
+            return pg.publish(cap, revision, payload).await;
+        }
+        self.transaction(move|db,_|{
+            let previous:Option<i64>=db.query_row("SELECT revision FROM xihe_publications WHERE capability=?1",[&cap],|row|row.get(0)).optional().map_err(error)?;
+            if previous.is_some() && previous>=revision {return Err(error("stale skill publication"))}
+            if let Some(revision)=revision{
+                db.execute("INSERT INTO xihe_publications VALUES(?1,?2) ON CONFLICT(capability) DO UPDATE SET revision=excluded.revision",params![cap,revision]).map_err(error)?;
+            }
+            if let Some(tools)=payload{
+                db.execute("INSERT INTO xihe_skills(capability,tools) VALUES(?1,?2) ON CONFLICT(capability) DO UPDATE SET tools=excluded.tools",params![cap,tools]).map_err(error)?;
+                Ok(true)
+            }else{
+                db.execute("DELETE FROM xihe_skills WHERE capability=?1",[cap]).map_err(error)?;
+                Ok(false)
+            }
+        }).await
     }
 
     /// 设置本监听器同时处理的网络请求数，默认 128。执行任务期间不占用连接。
@@ -139,53 +277,51 @@ impl Coordinator {
 
     /// 同一业务键和相同内容重复提交返回 false。不同内容冲突时拒绝覆盖。
     pub async fn submit(&self, job: Job) -> SysResult<bool> {
-        if !valid_key(&job.id)
-            || !valid_key(&job.capability)
-            || job.prompt.len() > MAX_TEXT
-            || job.max_attempts == 0
-        {
+        Ok(self.submit_many(vec![job]).await?[0])
+    }
+
+    /// 在一个事务内提交任务。冲突或非法任务使整批回滚，返回值与输入顺序一致。
+    pub async fn submit_many(&self, jobs: Vec<Job>) -> SysResult<Vec<bool>> {
+        if jobs.iter().any(|job| {
+            !valid_key(&job.id)
+                || !valid_key(&job.capability)
+                || job.prompt.len() > MAX_TEXT
+                || job.max_attempts == 0
+        }) {
             return Err(error("invalid job"));
         }
-        self.db
-            .submit(move |db| {
-                let inserted = db
-                    .execute(
-                        "INSERT INTO xihe_jobs(id,capability,prompt,attempts) VALUES(?1,?2,?3,?4)
-                ON CONFLICT(id) DO NOTHING",
-                        params![job.id, job.capability, job.prompt, job.max_attempts],
-                    )
-                    .map_err(error)?;
-                if inserted == 1 {
-                    return Ok(true);
-                }
-                let old = db
-                    .query_row(
-                        "SELECT id,capability,prompt,attempts FROM xihe_jobs WHERE id=?1",
-                        [&job.id],
-                        read_job,
-                    )
-                    .map_err(error)?;
-                if old != job {
-                    return Err(error("conflicting job ID"));
-                }
-                Ok(false)
-            })
-            .await
+        if jobs.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(feature = "postgres")]
+        if let Some(pg) = self.pg() {
+            return pg.submit(jobs).await;
+        }
+        self.transaction(move|tx,_|{
+            let mut insert=tx.prepare_cached("INSERT INTO xihe_jobs(id,capability,prompt,attempts) VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO NOTHING").map_err(error)?;
+            let mut fetch=tx.prepare_cached("SELECT id,capability,prompt,attempts FROM xihe_jobs WHERE id=?1").map_err(error)?;
+            let mut result=Vec::with_capacity(jobs.len());
+            for job in jobs{
+                let fresh=insert.execute(params![job.id,job.capability,job.prompt,job.max_attempts]).map_err(error)?==1;
+                if !fresh && fetch.query_row([&job.id],read_job).map_err(error)?!=job{return Err(error("conflicting job ID"))}
+                result.push(fresh);
+            }
+            Ok(result)
+        }).await
     }
 
     async fn transaction<R: Send + 'static>(
         &self,
         op: impl FnOnce(&Transaction<'_>, i64) -> SysResult<R> + Send + 'static,
     ) -> SysResult<R> {
-        self.db
+        let term = self.term;
+        self.sqlite()?
             .submit(move |db| {
                 let tx = db
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(error)?;
-                let elapsed = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_err(error)?;
-                let now = i64::try_from(elapsed.as_millis()).map_err(error)?;
+                let now = primary::now()?;
+                primary::check(&tx, term, now)?;
                 tx.execute(
                     "UPDATE xihe_jobs SET
                        state=CASE WHEN attempt<attempts THEN 'queued' ELSE 'failed' END,
@@ -204,35 +340,59 @@ impl Coordinator {
 
     /// 读取进度，同时清理逾期租约。未知任务返回 None。
     pub async fn status(&self, id: &str) -> SysResult<Option<JobState>> {
-        let id = id.to_owned();
+        Ok(self.status_many(&[id.to_owned()]).await?.pop().flatten())
+    }
+
+    /// 同一个事务内按输入顺序读取一批任务。整批只清理一次到期租约。
+    pub async fn status_many(&self, ids: &[String]) -> SysResult<Vec<Option<JobState>>> {
+        #[cfg(feature = "postgres")]
+        if let Some(pg) = self.pg() {
+            return pg.status(ids).await;
+        }
+        let ids = ids.to_owned();
         self.transaction(move |tx, _| {
-            tx.query_row(
-                "SELECT state,worker,attempt,output FROM xihe_jobs WHERE id=?1",
-                [id],
-                |row| {
-                    Ok(match row.get::<_, String>(0)?.as_str() {
-                        "queued" => JobState::Queued,
-                        "running" => JobState::Running {
-                            worker: row.get(1)?,
-                            attempt: row.get(2)?,
-                        },
-                        "done" => JobState::Finished(row.get(3)?),
-                        "failed" => JobState::Failed(row.get(3)?),
-                        _ => return Err(rusqlite::Error::InvalidQuery),
+            let mut stmt = tx
+                .prepare_cached("SELECT state,worker,attempt,output FROM xihe_jobs WHERE id=?1")
+                .map_err(error)?;
+            ids.into_iter()
+                .map(|id| {
+                    stmt.query_row([id], |row| {
+                        Ok(match row.get::<_, String>(0)?.as_str() {
+                            "queued" => JobState::Queued,
+                            "running" => JobState::Running {
+                                worker: row.get(1)?,
+                                attempt: row.get(2)?,
+                            },
+                            "done" => JobState::Finished(row.get(3)?),
+                            "failed" => JobState::Failed(row.get(3)?),
+                            _ => return Err(rusqlite::Error::InvalidQuery),
+                        })
                     })
-                },
-            )
-            .optional()
-            .map_err(error)
+                    .optional()
+                    .map_err(error)
+                })
+                .collect()
         })
         .await
     }
 
     async fn handle(&self, worker: String, cap: String, req: Request) -> SysResult<Response> {
+        #[cfg(feature = "postgres")]
+        if let Some(pg) = self.pg() {
+            return pg.handle(worker, cap, req).await;
+        }
         let duration_ms = self.lease_ms;
         self.transaction(move |tx, now| {
             let until = now.checked_add(duration_ms).ok_or_else(|| error("clock overflow"))?;
+            if matches!(req,Request::Claim|Request::Renew{..}){
+                tx.execute("INSERT INTO xihe_workers(worker,capability,seen) VALUES(?1,?2,?3)
+                    ON CONFLICT(worker) DO UPDATE SET capability=excluded.capability,seen=excluded.seen",params![worker,cap,now]).map_err(error)?;
+            }
             match req {
+                Request::Skill=>{
+                    let tools:Option<String>=tx.query_row("SELECT tools FROM xihe_skills WHERE capability=?1",[cap],|row|row.get(0)).optional().map_err(error)?;
+                    Ok(Response::Skill(tools.map(|v|serde_json::from_str(&v)).transpose().map_err(error)?))
+                }
                 Request::Claim => {
                     let job = tx.query_row(
                         "SELECT id,capability,prompt,attempts FROM xihe_jobs
@@ -304,13 +464,15 @@ mod tests {
     }
 
     async fn expire(c: &Coordinator) {
-        c.db.submit(|db| {
-            db.execute("UPDATE xihe_jobs SET deadline=0 WHERE state='running'", [])
-                .map_err(error)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+        c.sqlite()
+            .unwrap()
+            .submit(|db| {
+                db.execute("UPDATE xihe_jobs SET deadline=0 WHERE state='running'", [])
+                    .map_err(error)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

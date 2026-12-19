@@ -218,3 +218,33 @@ async fn check_stopped_frame(separate_stage: bool) {
     assert_eq!(app.world().get::<u32>(id), Some(&1));
     assert_eq!(wakes.pending(), 0);
 }
+
+#[tokio::test]
+async fn profile_sparse_agent_frames_at_scale() {
+    let mut app = App::new();
+    let wakes = app.wakes();
+    app.schedule_mut().profile_frames(true);
+    app.add_system(SystemSpec::on_wake::<u32>("update", |_, count, _| {
+        *count += 1
+    }));
+    let agents: Vec<_> = (0..10_000)
+        .map(|i| {
+            app.world_mut()
+                .spawn_with((ReactAgent::new(format!("worker-{i}"), ""), 0u32))
+        })
+        .collect();
+    for stride in [100, 10, 1] {
+        for id in agents.iter().step_by(stride) {
+            wakes.mark(*id);
+        }
+        app.run_events(1).await.unwrap();
+        let timing = app.schedule_mut().frame_timing().unwrap();
+        assert!(timing.selection <= timing.elapsed);
+        assert_eq!(timing.due, 1);
+        println!(
+            "{} notifications on 10000 agents: {timing:?}",
+            agents.len() / stride
+        );
+    }
+    assert_eq!(app.world().query::<&u32>().sum::<u32>(), 11_100);
+}

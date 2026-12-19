@@ -128,7 +128,8 @@ pub struct Event {
 }
 
 /// 从事件日志派生的计数器。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Snapshot {
     /// 录制的帧数。
     pub frames: u64,
@@ -527,3 +528,6 @@ mod tests {
         assert_eq!(observer.snapshot().agent_failures, 5);
     }
 }
+
+mod health;
+pub use health::{RuntimeHealth, RuntimeMonitor};
