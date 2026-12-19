@@ -1,0 +1,678 @@
+//! 在本机回环网络验证真实 TLS 连接、工作节点隔离和独占派发。
+#![cfg(feature = "cluster")]
+use std::time::Duration;
+use tokio::net::TcpListener;
+use xihe::{LlmService, MockProvider, agent_cluster::*, ecs_schedule::StopToken};
+
+fn identity(name: &str) -> (Identity, Vec<u8>) {
+    let pair = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();
+    let der = pair.cert.der().to_vec();
+    (
+        Identity::new(der.clone(), pair.signing_key.serialize_der()),
+        der,
+    )
+}
+
+#[tokio::test]
+async fn encrypted_workers_are_scoped_and_renew_while_running() {
+    let broker = Coordinator::open(":memory:", Duration::from_millis(900)).unwrap();
+    let server = broker.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (server_key, server_cert) = identity("localhost");
+    let (a, a_cert) = identity("worker-a");
+    let (b, b_cert) = identity("worker-b");
+    let (unregistered, _) = identity("stranger");
+    let stop = StopToken::new();
+    let shutdown = stop.clone();
+    let task = tokio::spawn(async move {
+        server
+            .serve(
+                listener,
+                server_key,
+                vec![
+                    Enrollment {
+                        worker: "a".into(),
+                        capability: "text".into(),
+                        certificate: a_cert,
+                    },
+                    Enrollment {
+                        worker: "b".into(),
+                        capability: "math".into(),
+                        certificate: b_cert,
+                    },
+                ],
+                shutdown,
+            )
+            .await
+    });
+    let worker =
+        |key| RemoteWorker::new(addr, "localhost".into(), server_cert.clone(), key).unwrap();
+    let a = worker(a);
+    let b = worker(b);
+    let denied = worker(unregistered);
+    let job = Job::new("test", "text", "what?");
+    assert!(broker.submit(job.clone()).await.unwrap());
+    assert!(!broker.submit(job).await.unwrap());
+    assert!(
+        broker
+            .submit(Job::new("test", "text", "other"))
+            .await
+            .is_err()
+    );
+    assert!(
+        denied
+            .run_once(|_| async { panic!("unknown worker") })
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        b.run_once(|_| async { panic!("wrong capability") })
+            .await
+            .unwrap(),
+        None
+    );
+    let model = MockProvider::text("answer");
+    let llm = LlmService::from_provider(model.clone());
+    let (one, two) = tokio::join!(
+        a.react_once(llm.clone(), "respond"),
+        a.react_once(llm, "respond")
+    );
+    let claims = [one.unwrap(), two.unwrap()];
+    assert_eq!(claims.iter().flatten().count(), 1);
+    assert_eq!(model.call_count(), 1);
+    assert_eq!(
+        broker.status("test").await.unwrap(),
+        Some(JobState::Finished("answer".into()))
+    );
+    broker
+        .submit(Job::new("long", "math", "1+1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        b.run_once(|job| async move {
+            assert_eq!(job.prompt, "1+1");
+            tokio::time::sleep(Duration::from_millis(1300)).await;
+            Ok("2".into())
+        })
+        .await
+        .unwrap()
+        .as_deref(),
+        Some("long")
+    );
+    assert_eq!(
+        broker.status("long").await.unwrap(),
+        Some(JobState::Finished("2".into()))
+    );
+    stop.stop("finished");
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn standby_handles_handshake_disconnect_but_not_invalid_server_identity() {
+    let broker = Coordinator::open(":memory:", Duration::from_secs(5)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (server_key, certificate) = identity("localhost");
+    let (worker_key, client_cert) = identity("worker");
+    let stop = StopToken::new();
+    let shutdown = stop.clone();
+    let server = tokio::spawn(async move {
+        broker
+            .serve(
+                listener,
+                server_key,
+                vec![Enrollment {
+                    worker: "w".into(),
+                    capability: "read".into(),
+                    certificate: client_cert,
+                }],
+                shutdown,
+            )
+            .await
+    });
+
+    let cut = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary = cut.local_addr().unwrap();
+    let disconnect = tokio::spawn(async move {
+        let (mut socket, _) = cut.accept().await.unwrap();
+        // 收到 ClientHello 后断开，确保 TCP 已连接但尚未发送业务请求。
+        assert!(
+            tokio::io::AsyncReadExt::read(&mut socket, &mut [0; 4096])
+                .await
+                .unwrap()
+                > 0
+        );
+    });
+    let worker = RemoteWorker::new(primary, "localhost".into(), certificate.clone(), worker_key)
+        .unwrap()
+        .with_standby(addr);
+    assert_eq!(
+        worker.run_once(|_| async { unreachable!() }).await.unwrap(),
+        None
+    );
+    disconnect.await.unwrap();
+
+    let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (key, _) = identity("other");
+    let wrong_name = RemoteWorker::new(addr, "wrong.test".into(), certificate, key)
+        .unwrap()
+        .with_standby(unused.local_addr().unwrap());
+    assert!(
+        wrong_name
+            .run_once(|_| async { unreachable!() })
+            .await
+            .is_err()
+    );
+    assert!(futures::poll!(Box::pin(unused.accept())).is_pending());
+    stop.stop("done");
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn standby_uses_the_same_durable_queue_and_stops_after_ack() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("jobs.sqlite");
+    let lease = Duration::from_millis(600);
+    let primary = Coordinator::open(&file, lease).unwrap();
+    let standby = Coordinator::open(&file, lease).unwrap();
+    let (server_key, certificate) = identity("localhost");
+    let (worker_key, client_cert) = identity("worker");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let unavailable = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = unavailable.local_addr().unwrap();
+    drop(unavailable);
+    let stop = StopToken::new();
+    let shutdown = stop.clone();
+    primary
+        .submit(Job::new("read", "read", "one"))
+        .await
+        .unwrap();
+    let worker = RemoteWorker::new(endpoint, "localhost".into(), certificate, worker_key)
+        .unwrap()
+        .with_standby(addr);
+    let done = StopToken::new();
+    let run = worker.serve(done.clone(), Duration::from_millis(20), |job| {
+        done.stop("complete");
+        async move {
+            // 强制跨过首次租期，既验证续租，也验证最终提交。
+            tokio::time::sleep(lease + Duration::from_millis(100)).await;
+            Ok(job.prompt)
+        }
+    });
+    tokio::pin!(run);
+    // 让工作节点先尝试主节点，再等待备用节点的 TLS 握手。等待期间尚未签发租约。
+    tokio::select! {
+        biased;
+        result = &mut run => panic!("worker exited before standby started: {result:?}"),
+        _ = tokio::time::sleep(lease + Duration::from_millis(50)) => {}
+    }
+    // 领取后主地址可以建立 TCP 连接，但始终不响应 TLS 握手。
+    // 后续请求必须优先使用已签发租约的备用节点。
+    let silent_primary = TcpListener::bind(endpoint).await.unwrap();
+    let task = tokio::spawn(async move {
+        standby
+            .serve(
+                listener,
+                server_key,
+                vec![Enrollment {
+                    worker: "w".into(),
+                    capability: "read".into(),
+                    certificate: client_cert,
+                }],
+                shutdown,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(4), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(futures::poll!(Box::pin(silent_primary.accept())).is_pending());
+    assert_eq!(
+        primary.status("read").await.unwrap(),
+        Some(JobState::Finished("one".into()))
+    );
+    stop.stop("done");
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn distributed_graph_restores_remote_result_once_and_runs_local_dependent() {
+    use xihe::{
+        App, GraphTask, ReactAgent, ReactPlugin, SqliteCheckpoint, SystemSpec, TaskGraph, TaskState,
+    };
+    let db = Coordinator::open(":memory:", Duration::from_secs(5)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (server_key, cert) = identity("localhost");
+    let (worker_key, client) = identity("worker");
+    let stop = StopToken::new();
+    let server = db.clone();
+    let shutdown = stop.clone();
+    let serving = tokio::spawn(async move {
+        server
+            .serve(
+                listener,
+                server_key,
+                vec![Enrollment {
+                    worker: "one".into(),
+                    capability: "read".into(),
+                    certificate: client,
+                }],
+                shutdown,
+            )
+            .await
+    });
+    let worker = RemoteWorker::new(addr, "localhost".into(), cert, worker_key).unwrap();
+    assert!(
+        worker
+            .run_once(|_| async { unreachable!() })
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let available = db.discover(Duration::from_secs(60)).await.unwrap();
+    assert_eq!(
+        (available[0].capability.as_str(), available[0].workers),
+        ("read", 1)
+    );
+    assert!(worker.suggested_skill().await.unwrap().is_none());
+    let (mut publisher, author) = verified_team().await;
+    let team = publisher
+        .world()
+        .resource::<xihe::TeamExchange>()
+        .unwrap()
+        .library();
+    assert!(db.sync_skill("read", team).await.unwrap());
+    publisher.add_system(SystemSpec::new(
+        "publish",
+        SkillPublisher::new(db.clone(), "read", 1),
+    ));
+    publisher.run(1).await.unwrap();
+    let skill = worker.suggested_skill().await.unwrap().unwrap();
+    assert_eq!(skill.tools(), ["echo"]);
+    use xihe::{EchoTool, Learning, System, SystemContext, ToolRegistry, World, WorldHandle};
+    let mut local = World::new();
+    let id = local.spawn_with((Learning::new().require_benchmark(),));
+    let mut tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    local.insert_resource(tools);
+    let ctx = SystemContext::new(WorldHandle::new(local));
+    let mut subscriber = SkillSubscriber::new(worker.clone(), id, Duration::ZERO);
+    subscriber.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        let e = w.get::<Learning>(id).unwrap().evolution();
+        assert!(e.active().is_none());
+        assert_eq!(e.candidate().unwrap().skill.tools(), ["echo"]);
+    })
+    .await;
+    let mut recipient = xihe::Learning::new();
+    assert!(recipient.propose(skill));
+    assert!(recipient.evolution().active().is_none());
+    assert!(
+        publisher
+            .world_mut()
+            .get_mut::<Learning>(author)
+            .unwrap()
+            .rollback()
+    );
+    publisher.run(1).await.unwrap();
+    subscriber.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        assert!(
+            w.get::<Learning>(id)
+                .unwrap()
+                .evolution()
+                .candidate()
+                .is_none()
+        )
+    })
+    .await;
+    assert!(worker.suggested_skill().await.unwrap().is_none());
+    let mut app = App::new();
+    let mut graph = TaskGraph::default();
+    graph
+        .add(GraphTask::remote("read", "read", "find facts"))
+        .unwrap();
+    graph
+        .add(GraphTask::new("write", "writer", "write").after("read"))
+        .unwrap();
+    app.world_mut().spawn_with((ReactAgent::new("writer", ""),));
+    let setup = |app: &mut App| {
+        let driver =
+            ClusterDriver::new(app, db.clone(), "test-run", Duration::from_millis(5)).unwrap();
+        app.add_system(SystemSpec::new("distributed", driver));
+    };
+    app.insert_resource(graph);
+    setup(&mut app);
+    app.run(3).await.unwrap();
+    assert_eq!(
+        app.world().resource::<TaskGraph>().unwrap().state("read"),
+        Some(&TaskState::Running)
+    );
+    let cp = SqliteCheckpoint::open(":memory:", "team").unwrap();
+    cp.save(app.world()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if worker
+                .run_once(|job| async move {
+                    assert_eq!(job.prompt, "find facts");
+                    Ok("verified fact".into())
+                })
+                .await
+                .unwrap()
+                .is_some()
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(app);
+    let mut restored = App::new();
+    cp.restore(restored.world_mut()).await.unwrap();
+    setup(&mut restored);
+    let model = MockProvider::text("done");
+    restored.insert_resource(LlmService::from_provider(model.clone()));
+    restored.add(ReactPlugin::new(4)).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !matches!(
+            restored
+                .world()
+                .resource::<TaskGraph>()
+                .unwrap()
+                .state("write"),
+            Some(TaskState::Finished(_))
+        ) {
+            restored.run_events(1).await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert!(format!("{:?}", model.last_request().unwrap().messages).contains("verified fact"));
+    assert_eq!(model.call_count(), 1);
+    assert!(
+        worker
+            .run_once(|_| async { unreachable!() })
+            .await
+            .unwrap()
+            .is_none()
+    );
+    stop.stop("done");
+    serving.await.unwrap().unwrap();
+}
+
+async fn verified_team() -> (xihe::App, xihe::Entity) {
+    use xihe::{
+        App, EchoTool, Feedback, Learning, LearningSystem, ReactAgent, ReactPlugin, Reply,
+        SystemSpec, TeamExchange, TeamSystem, ToolRegistry,
+    };
+    let mut app = App::new();
+    let mut tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    let model = MockProvider::with_script((0..4).flat_map(|_| {
+        [
+            Reply::tool("echo", serde_json::json!({"text":"a"})),
+            Reply::text("a"),
+        ]
+    }));
+    app.insert_resource(LlmService::from_provider(model))
+        .insert_resource(tools);
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.add(
+        LearningSystem::new()
+            .with_evaluator(|_, _, answer| (answer == "a").then_some(Feedback::Accepted)),
+    )
+    .await
+    .unwrap();
+    let author = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("author", ""), Learning::new()));
+    let reader = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("reader", ""), Learning::new()));
+    let mut team = TeamExchange::new(1, 2);
+    team.enroll("author", "read");
+    team.enroll("reader", "read");
+    app.insert_resource(team);
+    app.add_system(SystemSpec::new("team", TeamSystem));
+    for id in [author, author, author, reader] {
+        app.world_mut()
+            .get_mut::<ReactAgent>(id)
+            .unwrap()
+            .push_question("echo a");
+        app.run(4).await.unwrap();
+    }
+    assert!(
+        app.world()
+            .resource::<TeamExchange>()
+            .unwrap()
+            .library()
+            .report("read")
+            .unwrap()
+            .verified
+    );
+    (app, author)
+}
+
+#[tokio::test]
+async fn remote_capacity_routes_plans_and_prevents_unsafe_local_dispatch() {
+    use xihe::{App, GraphDriver, ReactAgent, SystemSpec, TaskGraph, WorkerProfile};
+    let mut app = App::new();
+    let profile = Availability {
+        capability: "read".into(),
+        workers: 2,
+        pending: 1,
+    }
+    .profile(1, &[], "find", 1);
+    let proxy = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("proxy", ""), profile));
+    app.world_mut().spawn_with((
+        ReactAgent::new("local", ""),
+        WorkerProfile::default().offer("read", 3, &[], "find"),
+    ));
+    let graph = TaskGraph::plan(app.world(), "read", "input", 0).unwrap();
+    assert_eq!(graph.worker("read"), Some("proxy"));
+    app.insert_resource(graph);
+    app.add_system(SystemSpec::new("local-only", GraphDriver));
+    assert!(app.run(1).await.is_err());
+    assert_eq!(
+        app.world().get::<ReactAgent>(proxy).unwrap().status(),
+        xihe::AgentStatus::Idle
+    );
+    app.world_mut()
+        .get_mut::<WorkerProfile>(proxy)
+        .unwrap()
+        .set_load(5);
+    assert_eq!(
+        TaskGraph::plan(app.world(), "read", "input", 0)
+            .unwrap()
+            .worker("read"),
+        Some("local")
+    );
+}
+
+#[tokio::test]
+async fn primary_handoff_fences_stale_writers_and_restores_snapshots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("coord.db");
+    let copy = tmp.path().join("snapshot.db");
+    let ttl = Duration::from_millis(350);
+    let a = Coordinator::open(&db, ttl).unwrap();
+    let b = Coordinator::open(&db, ttl).unwrap();
+    let leader = a.campaign("first", ttl).await.unwrap().unwrap();
+    assert!(b.campaign("second", ttl).await.unwrap().is_none());
+    assert!(a.submit(Job::new("bad", "read", "old")).await.is_err());
+    leader.renew_primary().await.unwrap();
+    leader.submit(Job::new("good", "read", "ok")).await.unwrap();
+    let library = xihe::TeamLibrary::new(1, 2);
+    leader.sync_skill_at("read", &library, 2).await.unwrap();
+    assert!(leader.sync_skill_at("read", &library, 1).await.is_err());
+    assert!(leader.sync_skill("read", &library).await.is_err());
+    let next = b
+        .wait_primary("second", ttl, &StopToken::new())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(next.epoch() > leader.epoch());
+    assert!(leader.renew_primary().await.is_err());
+    assert!(leader.submit(Job::new("old", "read", "bad")).await.is_err());
+    assert_eq!(
+        next.status_many(&["good".into(), "bad".into(), "old".into()])
+            .await
+            .unwrap(),
+        [Some(JobState::Queued), None, None]
+    );
+    next.backup(&copy).await.unwrap();
+    assert!(next.backup(&copy).await.is_err());
+    drop(next);
+    drop(a);
+    drop(b);
+    drop(leader);
+    let restored = Coordinator::open(&copy, ttl)
+        .unwrap()
+        .wait_primary("restore", ttl, &StopToken::new())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        restored.status("good").await.unwrap(),
+        Some(JobState::Queued)
+    );
+}
+
+#[tokio::test]
+async fn primary_exit_is_recovered_from_an_independent_process() {
+    let ttl = Duration::from_millis(500);
+    if let Some(dir) = std::env::var_os("XIHE_TEST_PRIMARY_CHILD_DIR") {
+        let queue = Coordinator::open(std::path::PathBuf::from(dir).join("queue.db"), ttl).unwrap();
+        let leader = queue
+            .campaign("worker-process", ttl)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(leader.epoch(), Some(1));
+        leader
+            .submit(Job::new("survives", "read", "queued before exit"))
+            .await
+            .unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "primary_exit_is_recovered_from_an_independent_process",
+        ])
+        .env("XIHE_TEST_PRIMARY_CHILD_DIR", dir.path())
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "{:?}", child);
+    let queue = Coordinator::open(dir.path().join("queue.db"), ttl).unwrap();
+    let primary = tokio::time::timeout(
+        Duration::from_secs(5),
+        queue.wait_primary("new", ttl, &StopToken::new()),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert_eq!(primary.epoch(), Some(2));
+    assert_eq!(
+        primary.status("survives").await.unwrap(),
+        Some(JobState::Queued)
+    );
+}
+
+#[tokio::test]
+async fn batches_are_idempotent_ordered_and_atomic() {
+    let db = Coordinator::open(":memory:", Duration::from_secs(30)).unwrap();
+    let a = Job::new("a", "x", "a");
+    let b = Job::new("b", "x", "b");
+    assert_eq!(
+        db.submit_many(vec![a.clone(), a.clone()]).await.unwrap(),
+        [true, false]
+    );
+    assert!(
+        db.submit_many(vec![b.clone(), Job::new("a", "x", "conflict")])
+            .await
+            .is_err()
+    );
+    assert_eq!(db.status("b").await.unwrap(), None);
+    assert_eq!(db.submit_many(vec![a, b]).await.unwrap(), [false, true]);
+    assert_eq!(
+        db.status_many(&["b".into(), "unknown".into(), "a".into()])
+            .await
+            .unwrap(),
+        [Some(JobState::Queued), None, Some(JobState::Queued)]
+    );
+}
+
+#[tokio::test]
+async fn remote_graph_survives_primary_change_without_resubmission() {
+    use xihe::{App, GraphTask, SystemSpec, TaskGraph, TaskState};
+    let path = tempfile::tempdir().unwrap();
+    let file = path.path().join("queue.db");
+    let base = Coordinator::open(&file, Duration::from_secs(5)).unwrap();
+    let first = base
+        .campaign("a", Duration::from_millis(400))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut app = App::new();
+    let mut graph = TaskGraph::default();
+    graph.add(GraphTask::remote("read", "qa", "facts")).unwrap();
+    app.insert_resource(graph);
+    let driver = ClusterDriver::new(&app, first, "takeover", Duration::from_millis(10)).unwrap();
+    let route = driver.failover_handle();
+    app.add_system(SystemSpec::new("graph", driver));
+    app.run(2).await.unwrap();
+    let next = base
+        .wait_primary("b", Duration::from_secs(5), &StopToken::new())
+        .await
+        .unwrap()
+        .unwrap();
+    let db = rusqlite::Connection::open(file).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE xihe_jobs SET state='done',output='answer' WHERE capability='qa'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    app.run(1).await.unwrap();
+    assert_eq!(
+        app.world().resource::<TaskGraph>().unwrap().state("read"),
+        Some(&TaskState::Running)
+    );
+    let empty = Coordinator::open(":memory:", Duration::from_secs(5)).unwrap();
+    route.send_replace(empty.clone());
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    app.run(1).await.unwrap();
+    assert_eq!(
+        app.world().resource::<TaskGraph>().unwrap().state("read"),
+        Some(&TaskState::Running)
+    );
+    let id: String = db
+        .query_row("SELECT id FROM xihe_jobs WHERE capability='qa'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(empty.status(&id).await.unwrap(), None);
+    route.send_replace(next);
+    tokio::time::timeout(Duration::from_secs(3), app.run_events(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        app.world().resource::<TaskGraph>().unwrap().state("read"),
+        Some(&TaskState::Finished("answer".into()))
+    );
+}

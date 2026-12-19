@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS xihe_primary(
+    slot INTEGER PRIMARY KEY CHECK(slot=1), term BIGINT NOT NULL, node TEXT NOT NULL, deadline BIGINT NOT NULL
+);
+INSERT INTO xihe_primary VALUES(1,0,'',0) ON CONFLICT(slot) DO NOTHING;
+CREATE TABLE IF NOT EXISTS xihe_jobs(
+    id TEXT PRIMARY KEY, seq BIGSERIAL, capability TEXT NOT NULL, prompt TEXT NOT NULL, attempts BIGINT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued', attempt BIGINT NOT NULL DEFAULT 0,
+    worker TEXT, deadline BIGINT, output TEXT
+);
+CREATE INDEX IF NOT EXISTS xihe_jobs_ready ON xihe_jobs(capability,state,seq);
+CREATE INDEX IF NOT EXISTS xihe_jobs_deadline ON xihe_jobs(deadline) WHERE state='running';
+CREATE TABLE IF NOT EXISTS xihe_workers(worker TEXT PRIMARY KEY,capability TEXT NOT NULL,seen BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS xihe_skills(capability TEXT PRIMARY KEY,revision BIGINT,tools TEXT);
+CREATE TABLE IF NOT EXISTS xihe_checkpoints(
+    slot TEXT PRIMARY KEY, version INTEGER NOT NULL, revision BIGINT NOT NULL,
+    payload BYTEA NOT NULL, effects TEXT[] NOT NULL DEFAULT '{}'
+);

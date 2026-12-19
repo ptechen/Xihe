@@ -4,15 +4,18 @@
 //! 而无需调用者知道顺序。[`Driver`] 运行调度器，直到每个智能体都已落定、
 //! 帧预算耗尽，或有东西要求世界停止。
 
+use arc_swap::ArcSwap;
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::agent::{LlmService, React, ToolRegistry};
-use crate::ecs_core::World;
 use crate::agent_observer::Observer;
+use crate::ecs_core::World;
 use crate::ecs_schedule::{
-    Schedule, StopToken, System, SystemContext, SystemError, SystemSpec, Work, WorldHandle,
+    CommandBuffer, Schedule, StopToken, System, SystemContext, SystemError, SystemSpec, Work,
+    WorldOwner,
 };
 use async_trait::async_trait;
 
@@ -53,9 +56,31 @@ pub trait Plugin: Send + Sync {
     async fn install(&self, app: &mut App) -> Result<(), SystemError>;
 }
 
+/// 应用发布的只读投影。持有旧值不占用 World 的列或实体索引。
+pub struct WorldSnapshot<T>(Arc<ArcSwap<T>>);
+
+impl<T> Clone for WorldSnapshot<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> WorldSnapshot<T> {
+    /// 初始值或最近成功完成的帧的值。返回值可以跨线程、跨帧持有。
+    pub fn load(&self) -> Arc<T> {
+        self.0.load_full()
+    }
+}
+
+type Projection = Box<dyn Fn(&World) -> bool + Send + Sync>;
+
 /// 组装好的应用。
 pub struct App {
     world: World,
+    pending: Option<WorldOwner>,
+    incoming: CommandBuffer,
+    wakes: crate::WakeQueue,
+    snapshots: Vec<Projection>,
     schedule: Schedule,
     stop: StopToken,
     installed: Vec<String>,
@@ -64,22 +89,77 @@ pub struct App {
 impl App {
     /// 一个空世界与一个空调度器。
     pub fn new() -> Self {
+        let wakes = crate::WakeQueue::default();
         Self {
             world: World::new(),
+            pending: None,
+            incoming: CommandBuffer::external(wakes.signal.clone()),
+            wakes,
+            snapshots: Vec::new(),
             schedule: Schedule::new(),
             stop: StopToken::new(),
             installed: Vec::new(),
         }
     }
 
+    /// 驱动器被取消时若仍有借出的列，先等待它们归还。下一次 run 也会自动恢复。
+    pub async fn recover_world(&mut self) {
+        if let Some(owner) = &mut self.pending {
+            self.world = finish_world(owner.finish().await);
+            self.pending = None;
+        }
+    }
+
+    /// 是否需要先调用 recover_world 才能同步访问世界。
+    pub fn needs_recovery(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// 世界，用于在驱动器启动前播下实体。
     pub fn world(&self) -> &World {
+        assert!(!self.needs_recovery(), "call recover_world().await first");
         &self.world
     }
 
     /// 世界，可变。
     pub fn world_mut(&mut self) -> &mut World {
+        assert!(!self.needs_recovery(), "call recover_world().await first");
         &mut self.world
+    }
+
+    /// 取得外部命令入口。命令在下一帧开始时按入队顺序执行，跨 run 保留。
+    pub fn commands(&self) -> CommandBuffer {
+        self.incoming.clone()
+    }
+
+    /// 选择要发布给外部的只读数据。立即计算一次，之后每个成功帧结束时更新。
+    /// 回调应快速返回自有数据。最后一个订阅者释放后自动停止计算。
+    ///
+    /// ```
+    /// use xihe::{App, ReactAgent};
+    /// let mut app = App::new();
+    /// let count = app.watch(|world| world.count::<ReactAgent>());
+    /// let commands = app.commands();
+    /// commands.spawn((ReactAgent::new("worker", ""),));
+    /// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+    /// app.run(1).await.unwrap();
+    /// assert_eq!(*count.load(), 1);
+    /// # });
+    /// ```
+    pub fn watch<T: Send + Sync + 'static>(
+        &mut self,
+        project: impl Fn(&World) -> T + Send + Sync + 'static,
+    ) -> WorldSnapshot<T> {
+        let value = Arc::new(ArcSwap::from_pointee(project(self.world())));
+        let subscriber = Arc::downgrade(&value);
+        self.snapshots.push(Box::new(move |world| {
+            let Some(value) = subscriber.upgrade() else {
+                return false;
+            };
+            value.store(Arc::new(project(world)));
+            true
+        }));
+        WorldSnapshot(value)
     }
 
     /// 插件向其追加的调度器。
@@ -92,6 +172,12 @@ impl App {
         &self.stop
     }
 
+    /// 为后续运行换用新的停止令牌，旧句柄不会影响新任务。
+    /// 保留世界、系统和插件的状态。
+    pub fn reset_stop_token(&mut self) {
+        self.stop = StopToken::new();
+    }
+
     /// 已安装的插件，按顺序。
     pub fn installed(&self) -> &[String] {
         &self.installed
@@ -99,6 +185,7 @@ impl App {
 
     /// 安装 `plugin`，记录其名字。
     pub async fn add<P: Plugin>(&mut self, plugin: P) -> Result<(), SystemError> {
+        self.recover_world().await;
         let name = plugin.name().to_string();
         plugin.install(self).await?;
         self.installed.push(name);
@@ -107,7 +194,7 @@ impl App {
 
     /// 插入一个资源。
     pub fn insert_resource<R: crate::ecs_core::Resource>(&mut self, value: R) -> &mut Self {
-        self.world.insert_resource(value);
+        self.world_mut().insert_resource(value);
         self
     }
 
@@ -117,12 +204,14 @@ impl App {
         self
     }
 
-    /// 是否有系统报告了未完成的工作量。
+    /// 是否还有待提交的外部命令或系统报告的工作。
     pub fn busy(&self) -> bool {
-        self.world
-            .resource::<Work>()
-            .map(|work| work.is_busy())
-            .unwrap_or(false)
+        !self.incoming.is_empty()
+            || self
+                .world()
+                .resource::<Work>()
+                .map(|work| work.is_busy())
+                .unwrap_or(false)
     }
 
     /// 运行直到世界落定或 `max_frames` 耗尽。
@@ -130,8 +219,22 @@ impl App {
         Driver::new(max_frames).drive(self).await
     }
 
+    /// 取得常驻模式的实体通知入口，可传给外部生产者。
+    pub fn wakes(&self) -> crate::WakeQueue {
+        self.wakes.clone()
+    }
+
+    /// 常驻模式。没有 Work 时等待实体通知、周期处理器到期、外部命令或关停，睡眠不消耗帧预算。
+    /// 启动时已有任务需要显式标记。每个事件帧仍会运行已安装的普通系统。
+    pub async fn run_events(&mut self, max_frames: u64) -> Result<StopReason, SystemError> {
+        let mut driver = Driver::new(max_frames);
+        driver.events = true;
+        driver.drive(self).await
+    }
+
     /// 取出世界，留下一个空的。
     pub fn into_world(self) -> World {
+        assert!(!self.needs_recovery(), "call recover_world().await first");
         self.world
     }
 }
@@ -154,6 +257,7 @@ impl fmt::Debug for App {
 
 /// 逐帧运行一个 [`App`] 的调度器。
 pub struct Driver {
+    events: bool,
     max_frames: u64,
     observe: bool,
 }
@@ -164,6 +268,7 @@ impl Driver {
         Self {
             max_frames: max_frames.max(1),
             observe: true,
+            events: false,
         }
     }
 
@@ -175,87 +280,175 @@ impl Driver {
 
     /// 驱动 `app` 直到一个 [`StopReason`]。
     pub async fn drive(&self, app: &mut App) -> Result<StopReason, SystemError> {
+        app.recover_world().await;
         app.schedule
             .validate()
             .map_err(|error| SystemError::new("schedule", error.to_string()))?;
-        let handle = WorldHandle::new(std::mem::replace(&mut app.world, World::new()));
-        let ctx = SystemContext::new(handle.clone()).with_stop_token(app.stop.clone());
-        let mut frames = 0u64;
-        let mut reported: HashSet<String> = HashSet::new();
-        let reason = loop {
-            if app.stop.is_stopped() {
-                let reason = app
-                    .stop
-                    .reason()
-                    .map(|reason| reason.into_owned())
-                    .unwrap_or_else(|| "stopped".to_string());
-                break StopReason::Stopped { reason };
-            }
-            frames += 1;
-            ctx.advance_frame();
-            if self.observe {
-                let frame = ctx.frame_number();
-                ctx.with_world_mut(|world| {
-                    Observer::ensure(world).frame(frame);
-                })
-                .await;
-            }
-            let started = std::time::Instant::now();
-            if let Err(error) = app.schedule.execute(&ctx).await {
-                if self.observe {
-                    let elapsed = started.elapsed();
-                    let message = error.to_string();
-                    let name = error.name.clone();
-                    ctx.with_world_mut(|world| {
-                        let observer = Observer::ensure(world);
-                        observer.system(name, true, elapsed);
-                        observer.note("driver", message);
-                    })
-                    .await;
-                }
-                app.world = take_world(&handle).await;
-                return Err(error);
-            }
-            if self.observe {
-                let elapsed = started.elapsed();
-                // 隔离把失败容纳在 `execute` 内部，后者随后返回 Ok；
-                // 在此浮现每个新失败的系统，使一个被容纳的失败
-                // 仍在日志中可见，各一次。
-                let failed = app.schedule.failed_labels();
-                ctx.with_world_mut(|world| {
-                    let observer = Observer::ensure(world);
-                    observer.system("schedule", false, elapsed);
-                    for label in failed {
-                        if reported.insert(label.clone()) {
-                            observer.system(label, true, Duration::ZERO);
+        // 在移交列之前注册运行时资源，首帧无需为创建资源中断其他系统。
+        if self.observe {
+            Observer::ensure(&mut app.world);
+        }
+        if app
+            .schedule
+            .stages()
+            .iter()
+            .flat_map(|stage| stage.systems())
+            .any(|spec| spec.access.declares_resource_write::<Work>())
+        {
+            Work::ensure(&mut app.world);
+        }
+        let (owner, handle) = WorldOwner::new(std::mem::take(&mut app.world));
+        let mut lease = WorldLease {
+            dest: &mut app.world,
+            pending: &mut app.pending,
+            owner: Some(owner),
+        };
+        let mut ctx = SystemContext::new(handle).with_stop_token(app.stop.clone());
+        let result = lease
+            .owner
+            .as_mut()
+            .unwrap()
+            .drive(async {
+                let mut frames = 0u64;
+                let mut busy = self.events
+                    && ctx
+                        .with_resource::<Work, _>(|work| work.is_some_and(Work::is_busy))
+                        .await;
+                let mut reported: HashSet<String> = HashSet::new();
+                let reason = loop {
+                    if app.stop.is_stopped() {
+                        let reason = app
+                            .stop
+                            .reason()
+                            .map(|reason| reason.into_owned())
+                            .unwrap_or_else(|| "stopped".to_string());
+                        break StopReason::Stopped { reason };
+                    }
+                    if self.events && !busy {
+                        let next_wake = app.schedule.next_wake();
+                        tokio::select! {
+                            biased;
+                            _=app.stop.wait()=>continue,
+                            _=app.wakes.wait(&app.incoming, next_wake)=>{}
                         }
                     }
-                })
-                .await;
-            }
-            let busy = ctx
-                .with_world(|world| {
-                    world
-                        .resource::<Work>()
-                        .map(|work| work.is_busy())
-                        .unwrap_or(false)
-                })
-                .await;
-            if !busy {
-                break StopReason::Settled;
-            }
-            if frames >= self.max_frames {
-                break StopReason::FrameBudget { frames };
-            }
-        };
-        app.world = take_world(&handle).await;
-        Ok(reason)
+                    frames += 1;
+                    ctx.advance_frame();
+                    if !app.incoming.is_empty() {
+                        crate::ecs_schedule::run_guarded("external_commands", async {
+                            ctx.world.commit(&app.incoming).await;
+                            Ok(())
+                        })
+                        .await?;
+                    }
+                    let mut batch = self.events.then(|| app.wakes.take());
+                    if let Some(events) = &batch {
+                        ctx.woken = Some(events.ids.clone());
+                    }
+                    if self.observe {
+                        let frame = ctx.frame_number();
+                        ctx.world
+                            .with_resource_or_default::<Observer, _>(|observer| {
+                                observer.frame(frame);
+                            })
+                            .await;
+                    }
+                    let started = std::time::Instant::now();
+                    let execution = app.schedule.execute_frame(&ctx).await;
+                    if self.observe
+                        && let Err(error) = &execution
+                    {
+                        let elapsed = started.elapsed();
+                        let message = error.to_string();
+                        let name = error.name.clone();
+                        ctx.world
+                            .with_resource_or_default::<Observer, _>(|observer| {
+                                observer.system(name, true, elapsed);
+                                observer.note("driver", message);
+                            })
+                            .await;
+                    }
+                    let completed = execution?;
+                    if self.observe {
+                        let elapsed = started.elapsed();
+                        // 隔离把失败容纳在 `execute` 内部，后者随后返回 Ok；
+                        // 在此浮现每个新失败的系统，使一个被容纳的失败
+                        // 仍在日志中可见，各一次。
+                        let failed = app.schedule.failed_labels();
+                        ctx.world
+                            .with_resource_or_default::<Observer, _>(|observer| {
+                                observer.system("schedule", false, elapsed);
+                                for label in failed {
+                                    if reported.insert(label.clone()) {
+                                        observer.system(label, true, Duration::ZERO);
+                                    }
+                                }
+                            })
+                            .await;
+                    }
+                    if let Some(events) = &mut batch {
+                        events.completed = completed;
+                    }
+                    if !app.snapshots.is_empty() {
+                        let view = ctx.world.read().await;
+                        app.snapshots.retain(|publish| publish(&view));
+                    }
+                    // 帧内响应停止的系统可能已经清空 Work，停止原因优先于落定和帧预算。
+                    if app.stop.is_stopped() {
+                        continue;
+                    }
+                    busy = ctx
+                        .world
+                        .with_resource::<Work, _>(|work| work.is_some_and(Work::is_busy))
+                        .await;
+                    if !self.events && !busy && app.incoming.is_empty() {
+                        break StopReason::Settled;
+                    }
+                    if frames >= self.max_frames {
+                        break StopReason::FrameBudget { frames };
+                    }
+                };
+                Ok(reason)
+            })
+            .await;
+        lease.restore().await;
+        result
     }
 }
 
-async fn take_world(handle: &WorldHandle) -> World {
-    let mut guard = handle.write().await;
-    std::mem::replace(&mut *guard, World::new())
+// 不在 Drop 中阻塞 Tokio 线程。正常结束与取消均保留唯一的 World。
+struct WorldLease<'a> {
+    dest: &'a mut World,
+    pending: &'a mut Option<WorldOwner>,
+    owner: Option<WorldOwner>,
+}
+
+impl WorldLease<'_> {
+    async fn restore(mut self) {
+        let world = self.owner.as_mut().expect("active lease").finish().await;
+        *self.dest = finish_world(world);
+        self.owner = None;
+    }
+}
+
+impl Drop for WorldLease<'_> {
+    fn drop(&mut self) {
+        let Some(mut owner) = self.owner.take() else {
+            return;
+        };
+        if let Some(world) = owner.try_finish() {
+            *self.dest = finish_world(world);
+        } else {
+            *self.pending = Some(owner);
+        }
+    }
+}
+
+fn finish_world(mut world: World) -> World {
+    if let Some(observer) = world.resource_mut::<Observer>() {
+        observer.flush();
+    }
+    world
 }
 
 /// 当世界没有工具注册表时安装一个空的。
@@ -351,7 +544,7 @@ impl Plugin for LlmPlugin {
 
 /// 一旦 `frames` 耗尽就停止世界的系统。
 ///
-/// 作为 [`Driver::max_frames`] 旁的一道安全护栏很有用。
+/// 可与 [`Driver::new`] 设置的帧预算配合使用。
 pub struct FrameLimit {
     frames: u64,
 }
@@ -691,8 +884,18 @@ mod tests {
             stop.stop("halt");
         });
 
-        app.run(4).await.expect("ran");
+        let reason = app.run(4).await.expect("ran");
         signaller.await.expect("signaller");
+        assert_eq!(
+            reason,
+            StopReason::Stopped {
+                reason: "halt".into()
+            }
+        );
+        let previous = app.stop_token().clone();
+        app.reset_stop_token();
+        assert!(previous.is_stopped());
+        assert_eq!(app.run(1).await.unwrap(), StopReason::Settled);
 
         let world = app.world();
         let agent = world.query::<&ReactAgent>().next().expect("an agent");

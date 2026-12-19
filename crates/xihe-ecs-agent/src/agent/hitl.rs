@@ -1,7 +1,7 @@
 //! 让人类说“没有我不行”。
 //!
 //! 有些工具绝不应凭模型一句话就运行：写入生产、花钱、删除数据。
-//! [`ToolRegistry::requires_approval`] 标记它们，随后 ReAct 循环
+//! [`ToolRegistry::requires_approval`](crate::ToolRegistry::requires_approval) 检查工具是否需要审批，随后 ReAct 循环
 //! 在调用通过前需要来自 [`Approver`] 的一个 [`Decision`]。
 //! 未配置时，循环不猜测——它把智能体挂起在
 //! [`AgentStatus::AwaitingApproval`](crate::agent::AgentStatus::AwaitingApproval)，
@@ -13,8 +13,8 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::ecs_core::Entity;
 use crate::agent_llm::ToolCall;
+use crate::ecs_core::Entity;
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -22,7 +22,7 @@ use serde_json::Value;
 ///
 /// 它携带整个调用，而非仅其名字，使审查者能看到模型选择的
 /// 参数；它还记得排在其后的调用——批准第一个不会静默批准其余。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct ApprovalRequest {
     /// 想要运行该工具的智能体。
     pub agent: Entity,

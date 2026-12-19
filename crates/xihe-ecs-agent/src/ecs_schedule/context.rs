@@ -2,83 +2,16 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use crate::ecs_core::{Resource, World};
-use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::ecs_schedule::command::{Command, CommandQueue};
 
-/// 指向世界的 `Send` 句柄，由调度器中的每个系统共享。
-///
-/// 系统自行请求读守卫或写守卫；调度器只基于声明的
-/// [`Access`](crate::ecs_schedule::Access) 决定*谁可以同时持有哪个守卫*。
-#[derive(Clone)]
-pub struct WorldHandle(Arc<RwLock<World>>);
-
-impl WorldHandle {
-    /// 包装一个已有世界。
-    pub fn new(world: World) -> Self {
-        Self(Arc::new(RwLock::new(world)))
-    }
-
-    /// 包装一个空世界。
-    pub fn empty() -> Self {
-        Self::new(World::new())
-    }
-
-    /// 共享访问。任意数量的读者共存，这正是让只读系统
-    /// 真正并发的原因。
-    pub async fn read(&self) -> RwLockReadGuard<'_, World> {
-        self.0.read().await
-    }
-
-    /// 独占访问。
-    pub async fn write(&self) -> RwLockWriteGuard<'_, World> {
-        self.0.write().await
-    }
-
-    /// 非阻塞共享访问。
-    pub fn try_read(&self) -> Option<RwLockReadGuard<'_, World>> {
-        self.0.try_read().ok()
-    }
-
-    /// 非阻塞独占访问。
-    pub fn try_write(&self) -> Option<RwLockWriteGuard<'_, World>> {
-        self.0.try_write().ok()
-    }
-
-    /// 当前有写者持有锁时为 `true`。
-    pub fn is_write_locked(&self) -> bool {
-        self.0.try_read().is_err()
-    }
-
-    /// 底层锁，供需要派生额外任务的驱动器使用。
-    pub fn inner(&self) -> &Arc<RwLock<World>> {
-        &self.0
-    }
-
-    /// 非异步地借用世界，当有守卫未释放时失败。
-    pub fn blocking_read<R>(&self, f: impl FnOnce(&World) -> R) -> Option<R> {
-        self.try_read().map(|guard| f(&guard))
-    }
-}
-
-impl Default for WorldHandle {
-    fn default() -> Self {
-        Self::empty()
-    }
-}
-
-impl fmt::Debug for WorldHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WorldHandle")
-            .field("locked", &self.is_write_locked())
-            .finish()
-    }
-}
+pub use super::world::WorldHandle;
+use super::{Access, SysResult, SystemError, WorldView};
 
 /// 由驱动器与所有系统共享的协作式关停标志。
 #[derive(Clone, Default)]
@@ -86,8 +19,7 @@ pub struct StopToken(Arc<Inner>);
 
 #[derive(Debug, Default)]
 struct Inner {
-    stopped: std::sync::atomic::AtomicBool,
-    reason: RwLock<Option<Cow<'static, str>>>,
+    reason: OnceLock<Cow<'static, str>>,
     notify: tokio::sync::Notify,
 }
 
@@ -99,21 +31,19 @@ impl StopToken {
 
     /// 请求关停，并附带诊断原因。
     pub fn stop(&self, reason: impl Into<Cow<'static, str>>) {
-        let changed = !self.0.stopped.swap(true, Ordering::AcqRel);
-        if changed && let Ok(mut guard) = self.0.reason.try_write() {
-            *guard = Some(reason.into());
+        if self.0.reason.set(reason.into()).is_ok() {
+            self.0.notify.notify_waiters();
         }
-        self.0.notify.notify_waiters();
     }
 
     /// 一旦请求了关停即为 `true`。
     pub fn is_stopped(&self) -> bool {
-        self.0.stopped.load(Ordering::Acquire)
+        self.0.reason.get().is_some()
     }
 
     /// 传给 [`StopToken::stop`] 的原因。
     pub fn reason(&self) -> Option<Cow<'static, str>> {
-        self.0.reason.read_blocking()
+        self.0.reason.get().cloned()
     }
 
     /// 一旦请求关停即完成；可安全地从多个系统轮询。
@@ -141,13 +71,31 @@ impl fmt::Debug for StopToken {
     }
 }
 
-trait ReadBlocking {
-    fn read_blocking(&self) -> Option<Cow<'static, str>>;
+// 顺序系统可将必须原子提交的结构操作交给调度器。只有调度中的当前帧持有
+// 强引用，取消后队列中的闭包失效，后续帧不能接管未执行的任务分派。
+#[derive(Default)]
+pub(super) struct Boundary {
+    access: OnceLock<Access>,
+    result: OnceLock<SysResult>,
 }
 
-impl ReadBlocking for RwLock<Option<Cow<'static, str>>> {
-    fn read_blocking(&self) -> Option<Cow<'static, str>> {
-        self.try_read().ok().and_then(|guard| guard.clone())
+impl Boundary {
+    pub(super) fn required_by(&self, access: &Access) -> bool {
+        self.access
+            .get()
+            .is_some_and(|pending| pending.conflicts(access))
+    }
+
+    pub(super) async fn commit(boundary: &mut Arc<Self>, ctx: &SystemContext) -> SysResult {
+        ctx.apply_commands().await;
+        if boundary.access.get().is_some() {
+            let result = boundary.result.get().ok_or_else(|| {
+                SystemError::new("schedule", "deferred structural operation was removed")
+            })?;
+            result.clone()?;
+            *boundary = Arc::default();
+        }
+        Ok(())
     }
 }
 
@@ -157,10 +105,16 @@ impl ReadBlocking for RwLock<Option<Cow<'static, str>>> {
 /// 这是在并行阶段中将它派生到 tokio worker 上的要求。
 #[derive(Clone)]
 pub struct SystemContext {
+    // None 为普通帧，Some([]) 为没有新通知的事件帧，后者仍可交付积压通知。
+    pub(crate) woken: Option<Arc<[crate::Entity]>>,
     /// 共享世界。
     pub world: WorldHandle,
-    /// 在下一个阶段边界应用的延迟变更。
+    /// 默认在帧末提交的延迟变更。
     pub commands: CommandQueue,
+    access: Option<Access>,
+    pub(super) boundary: Weak<Boundary>,
+    #[cfg(feature = "persist")]
+    pub(crate) effect_barriers: Arc<[super::system::EffectBarrier]>,
     /// 实时帧计数器，由驱动器更新。
     frame: Arc<AtomicU64>,
     /// 驱动器启动时间，供基于时间的周期系统使用。
@@ -175,10 +129,93 @@ impl SystemContext {
         Self {
             world,
             commands: CommandQueue::default(),
+            woken: None,
+            access: None,
+            boundary: Weak::new(),
+            #[cfg(feature = "persist")]
+            effect_barriers: Arc::default(),
             frame: Arc::new(AtomicU64::new(0)),
             started: tokio::time::Instant::now(),
             stop: StopToken::new(),
         }
+    }
+
+    /// 本事件帧共享的脏实体索引。直接读取时仍需核对实体世代。普通驱动器返回空列表。
+    pub fn woken(&self) -> &[crate::Entity] {
+        self.woken.as_deref().unwrap_or_default()
+    }
+
+    pub(crate) fn for_system(&self, access: &Access) -> Self {
+        Self {
+            access: Some(access.clone()),
+            boundary: Weak::new(),
+            ..self.clone()
+        }
+    }
+
+    // 未启用帧提交、并行阶段或需要立即隔离错误时，调用方直接执行。
+    pub(crate) fn defer_structure(
+        &self,
+        access: Access,
+        action: fn(&mut World) -> SysResult,
+    ) -> bool {
+        let Some(boundary) = self.boundary.upgrade() else {
+            return false;
+        };
+        if boundary.access.set(access).is_err() {
+            return false;
+        }
+        let owner = self.boundary.clone();
+        self.enqueue(move |world| {
+            if let Some(boundary) = owner.upgrade() {
+                let _ = boundary.result.set(action(world));
+            }
+        });
+        true
+    }
+
+    // 外层调度和手动保存可能绑定同一实例。保留继承顺序，每个实例只记录一次。
+    #[cfg(feature = "persist")]
+    pub(crate) fn extend_effect_barriers(
+        &mut self,
+        barriers: impl IntoIterator<Item = super::system::EffectBarrier>,
+    ) {
+        let mut added = Vec::new();
+        for barrier in barriers {
+            if !self
+                .effect_barriers
+                .iter()
+                .chain(&added)
+                .any(|b| Arc::ptr_eq(b, &barrier))
+            {
+                added.push(barrier);
+            }
+        }
+        if !added.is_empty() {
+            self.effect_barriers = self.effect_barriers.iter().cloned().chain(added).collect();
+        }
+    }
+
+    pub(crate) fn with_default_access(mut self, access: &Option<Access>) -> Self {
+        if self.access.is_none() {
+            self.access.clone_from(access);
+        }
+        self
+    }
+
+    fn effective_access(&self) -> &Access {
+        static FULL: std::sync::LazyLock<Access> = std::sync::LazyLock::new(Access::exclusive);
+        self.access.as_ref().unwrap_or(&FULL)
+    }
+
+    /// 按当前系统在调度器中的实际声明借用列。请在等待 I/O 前释放。
+    pub async fn view(&self) -> WorldView {
+        self.world.view(self.effective_access()).await
+    }
+
+    /// 仅在同步闭包期间借用系统声明的列。
+    pub async fn with_view<R>(&self, f: impl FnOnce(&mut WorldView) -> R) -> R {
+        self.world.with_access(self.effective_access(), f).await
     }
 
     /// 用一个共享的帧计数器替换当前的（由驱动器使用）。
@@ -241,29 +278,21 @@ impl SystemContext {
         self.commands.push(command);
     }
 
-    /// 排队命令的数量。
+    /// 当前队列的命令数量。并行阶段仅统计当前成员的私有命令。
     pub fn pending_commands(&self) -> usize {
         self.commands.len()
     }
 
-    /// 取出每个排队的命令但不应用它们。
+    /// 取出当前队列的命令但不应用它们。并行阶段保留前序阶段的命令。
     pub fn take_commands(&self) -> Vec<Command> {
         self.commands.take_all()
     }
 
-    /// 在一把写锁下应用每个排队的命令。驱动器在阶段边界调用它；
-    /// 系统在需要自己的写入立即可见时调用它。
+    /// 将排队的结构命令作为一批交给世界所有者。调度器在帧末或依赖边界调用它，
+    /// 系统在需要自己的写入立即可见时调用它。并行阶段先提交前序阶段，
+    /// 再提交当前成员的命令，不会提取其他并行成员的私有命令。
     pub async fn apply_commands(&self) -> usize {
-        let pending = self.commands.take_all();
-        if pending.is_empty() {
-            return 0;
-        }
-        let mut world = self.world.write().await;
-        let count = pending.len();
-        for command in pending {
-            command.apply(&mut world);
-        }
-        count
+        self.world.commit(&self.commands).await
     }
 
     /// 以共享世界访问运行 `f`。
@@ -288,11 +317,15 @@ impl SystemContext {
 
     /// 便捷方法：插入一个资源。
     pub async fn insert_resource<R: Resource>(&self, value: R) -> Option<R> {
-        self.with_world_mut(move |world| world.insert_resource(value))
-            .await
+        self.world.insert_resource(value).await
     }
 
-    /// 便捷方法：读取一个资源，缺失时为 `None`。
+    /// 只借用指定的资源。系统访问单个资源时优先使用此方法。
+    pub async fn with_resource<T: Resource, R>(&self, f: impl FnOnce(Option<&T>) -> R) -> R {
+        self.world.with_resource(f).await
+    }
+
+    /// 兼容接收完整世界的旧闭包，会借用全部列。单资源访问使用 [`Self::with_resource`]。
     pub async fn read_resource<R, F>(&self, f: F) -> R
     where
         R: Send + Clone,

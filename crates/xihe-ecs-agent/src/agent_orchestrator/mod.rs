@@ -1,6 +1,6 @@
 //! ReAct 循环之上的多智能体模式。
 //!
-//! 编排器自己不调用模型。它把任务写到智能体实体上并读回它们的回答，
+//! 除可选的目标规划器外，编排器把任务写到智能体实体上并读回它们的回答，
 //! 因此运行单个智能体的同一个 [`crate::agent::React`] 系统也运行一个团队。
 //! 这里的模式就是为此所做的簿记：
 //!
@@ -10,11 +10,22 @@
 //! - [`Blackboard`] —— 一个共享资源，智能体在轮之间读写它。
 //! - [`FanOut`] —— 同一任务发给若干智能体，归约为一个回答。
 
+mod graph;
+#[cfg(feature = "cluster")]
+pub use graph::ClusterDriver;
+mod semantic;
+pub use graph::{
+    Agenda, AgendaDriver, Assessment, CapabilityScore, Goal, GoalDriver, GoalProgress, GoalState,
+    GraphDriver, GraphTask, PlanRevision, PlannedGoal, Planner, SubGoal, TaskEvidence, TaskGraph,
+    TaskState, Verification, WorkerProfile,
+};
+pub use semantic::SemanticRouter;
+
 use std::fmt::{self, Display, Formatter};
 
 use crate::agent::{AgentStatus, ReactAgent};
-use crate::ecs_core::{Entity, World};
 use crate::agent_observer::{EventKind, Observer};
+use crate::ecs_core::{Entity, World};
 use crate::ecs_schedule::{Access, SysResult, System, SystemContext, SystemError, Work};
 use async_trait::async_trait;
 
@@ -629,11 +640,16 @@ fn overlap(task: &str, description: &str) -> usize {
         .count()
 }
 
+fn agent_events() -> Access {
+    Access::write_component::<ReactAgent>().and_write_resource::<Observer>()
+}
+
 /// 告知驱动器刚刚有智能体工作被排队，即便 React 在同一帧更早时
 /// 已报告自己落定。该认领属于 React 系统：它排空智能体工作并在
 /// 智能体落定时清除认领，而如果 React 被隔离，调度器代它释放认领。
 async fn mark_agents_busy(ctx: &SystemContext) {
-    ctx.with_world_mut(|world| Work::ensure(world).set_owned("agents", true, "react"))
+    ctx.world
+        .with_resource_or_default::<Work, _>(|work| work.set_owned("agents", true, "react"))
         .await;
 }
 
@@ -641,30 +657,31 @@ async fn mark_agents_busy(ctx: &SystemContext) {
 /// 已在手后不再继续花费。每个被取消的分支以一个诊断原因失败，
 /// 并被记入 [`Observer`]，与运行时报告被停止智能体的方式一致。
 async fn cancel_open_branches(ctx: &SystemContext, fan: &FanOut, roster: &Roster) {
-    ctx.with_world_mut(|world| {
-        let mut events = Vec::new();
-        for name in &fan.agents {
-            let Some(entry) = roster.get(name) else {
-                continue;
-            };
-            let Some(agent) = world.get_mut::<ReactAgent>(entry.entity) else {
-                continue;
-            };
-            if agent.status() != AgentStatus::Idle && agent.status().is_open() {
-                agent.fail_with("cancelled: fan-out reduced with First".to_string());
-                events.push(EventKind::Agent {
-                    name: agent.name().to_string(),
-                    status: agent.status().as_str().to_string(),
-                });
+    ctx.world
+        .with_access(&agent_events(), |world| {
+            let mut events = Vec::new();
+            for name in &fan.agents {
+                let Some(entry) = roster.get(name) else {
+                    continue;
+                };
+                let Some(agent) = world.get_mut::<ReactAgent>(entry.entity) else {
+                    continue;
+                };
+                if agent.status() != AgentStatus::Idle && agent.status().is_open() {
+                    agent.fail_with("cancelled: fan-out reduced with First".to_string());
+                    events.push(EventKind::Agent {
+                        name: agent.name().to_string(),
+                        status: agent.status().as_str().to_string(),
+                    });
+                }
             }
-        }
-        if let Some(observer) = world.resource_mut::<Observer>() {
-            for event in events {
-                observer.record(event);
+            if let Some(observer) = world.resource_mut::<Observer>() {
+                for event in events {
+                    observer.record(event);
+                }
             }
-        }
-    })
-    .await;
+        })
+        .await;
 }
 
 /// 一个把任务路由到最匹配智能体的一次性系统。
@@ -697,7 +714,7 @@ impl System for RouteTask {
     }
 
     fn access(&self) -> Access {
-        Access::exclusive()
+        agent_events().and_write_resource::<Work>()
     }
 
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
@@ -708,7 +725,9 @@ impl System for RouteTask {
         let roster = self.roster.clone();
         let task = self.task.clone();
         let result = ctx
-            .with_world_mut(
+            .world
+            .with_existing(
+                &agent_events(),
                 move |world| -> Result<(String, String), OrchestratorError> {
                     let (name, reason) = router.dispatch(world, &roster, &task)?;
                     if let Some(observer) = world.resource_mut::<Observer>() {
@@ -758,7 +777,7 @@ impl System for HandoffWhenFinished {
     }
 
     fn access(&self) -> Access {
-        Access::exclusive()
+        agent_events().and_write_resource::<Work>()
     }
 
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
@@ -768,30 +787,33 @@ impl System for HandoffWhenFinished {
         let handoff = self.handoff.clone();
         let roster = self.roster.clone();
         let result = ctx
-            .with_world_mut(move |world| -> Result<Option<String>, OrchestratorError> {
-                let from =
-                    roster
-                        .get(&handoff.from)
-                        .ok_or_else(|| OrchestratorError::UnknownAgent {
+            .world
+            .with_existing(
+                &agent_events(),
+                move |world| -> Result<Option<String>, OrchestratorError> {
+                    let from = roster.get(&handoff.from).ok_or_else(|| {
+                        OrchestratorError::UnknownAgent {
                             name: handoff.from.clone(),
-                        })?;
-                let source = world.get::<ReactAgent>(from.entity).ok_or(
-                    OrchestratorError::MissingEntity {
-                        entity: from.entity,
-                    },
-                )?;
-                if source.status() != AgentStatus::Finished {
-                    return Ok(None);
-                }
-                let question = handoff.apply(world, &roster)?;
-                if let Some(observer) = world.resource_mut::<Observer>() {
-                    observer.note(
-                        "handoff",
-                        format!("`{}` handed off to `{}`", handoff.from, handoff.to),
-                    );
-                }
-                Ok(Some(question))
-            })
+                        }
+                    })?;
+                    let source = world.get::<ReactAgent>(from.entity).ok_or(
+                        OrchestratorError::MissingEntity {
+                            entity: from.entity,
+                        },
+                    )?;
+                    if source.status() != AgentStatus::Finished {
+                        return Ok(None);
+                    }
+                    let question = handoff.apply(world, &roster)?;
+                    if let Some(observer) = world.resource_mut::<Observer>() {
+                        observer.note(
+                            "handoff",
+                            format!("`{}` handed off to `{}`", handoff.from, handoff.to),
+                        );
+                    }
+                    Ok(Some(question))
+                },
+            )
             .await;
         match result {
             Ok(Some(question)) => {
@@ -847,7 +869,9 @@ impl System for FanOutTask {
     }
 
     fn access(&self) -> Access {
-        Access::exclusive()
+        agent_events()
+            .and_write_resource::<Work>()
+            .and_write_resource::<FanOutResult>()
     }
 
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
@@ -859,7 +883,8 @@ impl System for FanOutTask {
         let task = self.task.clone();
         let dispatched = self.dispatched;
         let result = ctx
-            .with_world_mut(move |world| {
+            .world
+            .with_existing(&agent_events(), move |world| {
                 if !dispatched {
                     fan.dispatch(world, &roster, &task)?;
                     return Ok(None);
@@ -885,10 +910,7 @@ impl System for FanOutTask {
             .await;
         match result {
             Ok(Some(answer)) => {
-                ctx.with_world_mut(|world| {
-                    world.insert_resource(FanOutResult(answer));
-                })
-                .await;
+                ctx.insert_resource(FanOutResult(answer)).await;
                 if self.fan.reduce == Reduce::First {
                     cancel_open_branches(&ctx, &self.fan, &self.roster).await;
                 }
@@ -932,7 +954,7 @@ impl System for SupervisorAssign {
     }
 
     fn access(&self) -> Access {
-        Access::exclusive()
+        Access::write_component::<ReactAgent>().and_write_resource::<Work>()
     }
 
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
@@ -942,7 +964,8 @@ impl System for SupervisorAssign {
         let supervisor = self.supervisor.clone();
         let assignments = self.assignments.clone();
         let result = ctx
-            .with_world_mut(move |world| {
+            .world
+            .with_existing(&Access::write_component::<ReactAgent>(), move |world| {
                 for (agent, task) in &assignments {
                     supervisor.assign(world, agent, task.clone())?;
                 }

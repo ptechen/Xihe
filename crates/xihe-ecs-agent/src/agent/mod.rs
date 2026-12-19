@@ -10,7 +10,9 @@ pub mod guardrail;
 pub mod hitl;
 pub mod llm;
 pub mod memory;
+pub(crate) mod names;
 pub mod output;
+pub mod pool;
 pub mod react;
 pub mod replay;
 pub mod tool;
@@ -21,6 +23,7 @@ pub use hitl::{AlwaysApprove, AlwaysReject, ApprovalRequest, Approver, Decision,
 pub use llm::LlmService;
 pub use memory::{ChatSummariser, MemoryService, fold_window, recall_context, recall_lines};
 pub use output::{ResponseFormat, missing_required_keys, parse_json};
+pub use pool::ExecutionPool;
 pub use react::{AgentStatus, React, ReactAgent};
 pub use replay::{Journal, ReplayProvider};
 pub use tool::{

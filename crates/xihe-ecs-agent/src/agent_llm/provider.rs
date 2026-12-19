@@ -21,7 +21,7 @@ pub type DynProvider = Arc<dyn Provider>;
 ///
 /// 实现必须能廉价地按 `Arc` 克隆，并可安全地被多个智能体实体同时并发调用。
 #[async_trait]
-pub trait Provider: Send + Sync + 'static {
+pub trait Provider: Send + Sync + std::any::Any {
     /// 用于日志与指标的稳定标识符（`mock`、`openai`……）。
     fn id(&self) -> &str;
 
@@ -63,6 +63,7 @@ pub struct Capabilities {
 pub fn one_shot(response: GenerationResponse) -> StreamBox {
     let usage = response.usage;
     let chunks = vec![StreamChunk {
+        model: Some(response.model),
         text: response.content,
         tool_calls: response.tool_calls,
         finish_reason: Some(response.finish_reason.unwrap_or(FinishReason::Stop)),

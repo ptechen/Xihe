@@ -6,7 +6,7 @@
 //!     无需模型，因此没有模型的部署仍能折叠长窗口；
 //!     由 LLM 支撑的摘要器可由智能体层插入，提供方本就住在那里。
 //!   * [`reflect`] 把*最近的*摘要变成关注点，随后
-//!     [`apply_reflection`]（[`crate::agent_memory::components`]）把它们写为观察，
+//!     [`AgentMemory::apply_reflection`](crate::agent_memory::components::AgentMemory::apply_reflection) 把它们写为观察，
 //!     并从中推导计划步骤。
 //!
 //! 顺序由信息依赖决定：反思派生自摘要后的对话，计划派生自反思——
@@ -32,7 +32,7 @@ pub trait Summariser: Send + Sync {
 ///
 /// 显著性即文档频率：被许多行使用的词很常见、价值更低。
 /// 与*任务*的相关性是调用者的问题——向提示词加入
-/// [`MemoryScope::LongTerm`] 事实搜索以偏置结果。
+/// [`MemoryKind::Fact`](crate::MemoryKind::Fact) 的检索结果可以突出相关事实。
 pub struct HeuristicSummariser {
     max_items: usize,
     item_max_chars: usize,

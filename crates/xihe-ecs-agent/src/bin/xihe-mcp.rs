@@ -1,0 +1,261 @@
+//! Xihe 的本地 MCP stdio 服务。隔离规划、模拟执行和读取宿主授权的数值监控。
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead, Read, Write},
+};
+use xihe::{GraphTask, ReactAgent, TaskGraph, WorkerProfile, World};
+
+const MAX_FRAME: u64 = 256 * 1024;
+const VERSION: &str = "2025-06-18";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    target: String,
+    offers: Vec<Offer>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Offer {
+    worker: String,
+    capability: String,
+    cost: u32,
+    #[serde(default)]
+    needs: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Graph {
+    nodes: Vec<Node>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Node {
+    id: String,
+    #[serde(default)]
+    after: Vec<String>,
+}
+
+fn tools() -> Value {
+    let name = json!({"type":"string","minLength":1,"maxLength":128});
+    let dependencies = json!({"type":"array","items":name,"maxItems":64,"uniqueItems":true});
+    let offer = json!({"type":"object","properties":{"worker":name,"capability":name,"cost":{"type":"integer","minimum":1,"maximum":4294967295u32},"needs":dependencies},"required":["worker","capability","cost"],"additionalProperties":false});
+    let node = json!({"type":"object","properties":{"id":name,"after":dependencies},"required":["id"],"additionalProperties":false});
+    json!({"tools":[
+        {"name":"xihe_plan","description":"Choose workers and prerequisites in an isolated ECS world without executing tasks.","inputSchema":{"type":"object","properties":{"target":name,"offers":{"type":"array","items":offer,"minItems":1,"maxItems":256}},"required":["target","offers"],"additionalProperties":false}},
+        {"name":"xihe_metrics","description":"Read numeric runtime metrics from the host-configured local directory.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+        {"name":"xihe_simulate","description":"Execute up to 32 nodes with an isolated mock worker. No external tools or model requests.","inputSchema":{"type":"object","properties":{"nodes":{"type":"array","items":node,"minItems":1,"maxItems":32}},"required":["nodes"],"additionalProperties":false}},
+        {"name":"xihe_validate_graph","description":"Check task IDs, dependencies and cycles without executing tasks.","inputSchema":{"type":"object","properties":{"nodes":{"type":"array","items":node,"minItems":1,"maxItems":256}},"required":["nodes"],"additionalProperties":false}}
+    ]})
+}
+fn valid(s: &str) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= 128 && !s.chars().any(char::is_control)
+}
+fn deps(names: &[String]) -> bool {
+    names.len() <= 64
+        && names.iter().all(|s| valid(s))
+        && names
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            == names.len()
+}
+
+fn execute(tool: &str, args: Value) -> Result<Value, String> {
+    let invalid = || "invalid tool input".to_owned();
+    match tool {
+        "xihe_plan" => {
+            let Plan { target, offers } = serde_json::from_value(args).map_err(|_| invalid())?;
+            if !valid(&target) || !(1..=256).contains(&offers.len()) {
+                return Err(invalid());
+            }
+            let mut profiles = BTreeMap::<String, WorkerProfile>::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for offer in &offers {
+                if !valid(&offer.worker)
+                    || !valid(&offer.capability)
+                    || offer.cost == 0
+                    || !deps(&offer.needs)
+                    || !seen.insert((&offer.worker, &offer.capability))
+                {
+                    return Err(invalid());
+                }
+                let needs: Vec<_> = offer.needs.iter().map(String::as_str).collect();
+                let profile = profiles.entry(offer.worker.clone()).or_default();
+                *profile = std::mem::take(profile).offer(&offer.capability, offer.cost, &needs, "");
+            }
+            let mut world = World::new();
+            for (name, profile) in profiles {
+                world.spawn_with((ReactAgent::new(name, ""), profile));
+            }
+            let plan = TaskGraph::plan(&world, target, "", 0).map_err(|e| e.to_string())?;
+            let mut steps = Vec::new();
+            for capability in plan.order().map_err(|e| e.to_string())? {
+                let worker = plan.worker(&capability).ok_or_else(invalid)?;
+                let offer = offers
+                    .iter()
+                    .find(|o| o.capability == capability && o.worker == worker)
+                    .ok_or_else(invalid)?;
+                steps.push(json!({"target":capability,"worker":worker,"needs":offer.needs,"cost":offer.cost}));
+            }
+            Ok(json!({"steps":steps}))
+        }
+        "xihe_metrics" => {
+            if args != json!({}) {
+                return Err(invalid());
+            }
+            let dir = std::env::var_os("XIHE_METRICS_DIR").ok_or("metrics disabled")?;
+            let input = std::fs::File::open(std::path::PathBuf::from(dir).join("xihe.json"))
+                .map_err(|_| "metrics unavailable")?;
+            let health: xihe::RuntimeHealth =
+                serde_json::from_reader(input.take(8192)).map_err(|_| "invalid metrics")?;
+            serde_json::to_value(health).map_err(|_| invalid())
+        }
+        "xihe_simulate" | "xihe_validate_graph" => {
+            let Graph { nodes } = serde_json::from_value(args).map_err(|_| invalid())?;
+            if !(1..=256).contains(&nodes.len()) || (tool == "xihe_simulate" && nodes.len() > 32) {
+                return Err(invalid());
+            }
+            let mut graph = TaskGraph::default();
+            for n in &nodes {
+                if !valid(&n.id) || !deps(&n.after) {
+                    return Err(invalid());
+                }
+                let mut task = GraphTask::new(&n.id, "mock", "check");
+                for d in &n.after {
+                    task = task.after(d);
+                }
+                graph.add(task).map_err(|e| e.to_string())?;
+            }
+            let order = graph.order().map_err(|e| e.to_string())?;
+            if tool == "xihe_simulate" {
+                return tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .map_err(|e| e.to_string())?
+                    .block_on(simulate(graph, order));
+            }
+            Ok(json!({"valid":true,"count":nodes.len(),"order":order}))
+        }
+        _ => Err("unknown tool".into()),
+    }
+}
+
+#[derive(Default)]
+enum Session {
+    #[default]
+    New,
+    Negotiating,
+    Ready,
+}
+
+fn error(id: &Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+impl Session {
+    fn request(&mut self, v: &Value) -> Option<Value> {
+        let id = &v["id"];
+        let Some(method) = v["method"].as_str().filter(|_| v["jsonrpc"] == "2.0") else {
+            return Some(error(&Value::Null, -32600, "Invalid request"));
+        };
+        if v.get("id").is_none() {
+            if method == "notifications/initialized" && matches!(self, Self::Negotiating) {
+                *self = Self::Ready
+            }
+            return None;
+        }
+        if !id.is_string() && !id.is_i64() && !id.is_u64() {
+            return Some(error(&Value::Null, -32600, "Invalid request ID"));
+        }
+        let p = &v["params"];
+        let result = match method {
+            "initialize" if matches!(self, Self::New) => {
+                if !p["protocolVersion"].is_string()
+                    || !p["clientInfo"].is_object()
+                    || !p["capabilities"].is_object()
+                {
+                    return Some(error(id, -32602, "Invalid parameters"));
+                }
+                *self = Self::Negotiating;
+                json!({"protocolVersion":VERSION,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"xihe","version":env!("CARGO_PKG_VERSION")}})
+            }
+            "ping" => json!({}),
+            _ if !matches!(self, Self::Ready) => return Some(error(id, -32002, "Not initialized")),
+            "tools/list" => tools(),
+            "tools/call" => {
+                let Some(
+                    name @ ("xihe_plan" | "xihe_validate_graph" | "xihe_metrics" | "xihe_simulate"),
+                ) = p["name"].as_str()
+                else {
+                    return Some(error(id, -32602, "Unknown tool"));
+                };
+                let (text, failed) = match execute(
+                    name,
+                    p.get("arguments").cloned().unwrap_or_else(|| json!({})),
+                ) {
+                    Ok(v) => (v.to_string(), false),
+                    Err(e) => (e, true),
+                };
+                json!({"content":[{"type":"text","text":text}],"isError":failed})
+            }
+            _ => return Some(error(id, -32601, "Method not found")),
+        };
+        Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    }
+}
+fn main() -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    let mut session = Session::default();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = input
+            .by_ref()
+            .take(MAX_FRAME + 1)
+            .read_until(b'\n', &mut line)?;
+        if n == 0 {
+            return Ok(());
+        }
+        let response = if n as u64 > MAX_FRAME {
+            if !line.ends_with(b"\n") {
+                input.skip_until(b'\n')?;
+            }
+            Some(error(&Value::Null, -32600, "Message too large"))
+        } else {
+            match serde_json::from_slice(&line) {
+                Ok(v) => session.request(&v),
+                Err(_) => Some(error(&Value::Null, -32700, "Parse error")),
+            }
+        };
+        if let Some(v) = response {
+            writeln!(out, "{v}")?;
+            out.flush()?;
+        }
+    }
+}
+
+async fn simulate(graph: TaskGraph, order: Vec<String>) -> Result<Value, String> {
+    use xihe::{App, GraphDriver, LlmService, MockProvider, ReactPlugin, SystemSpec, TaskState};
+    let mut app = App::new();
+    let model = MockProvider::echo("ok");
+    app.world_mut().spawn_with((ReactAgent::new("mock", ""),));
+    app.insert_resource(graph)
+        .insert_resource(LlmService::from_provider(model.clone()))
+        .add_system(SystemSpec::new("graph", GraphDriver));
+    app.add(ReactPlugin::new(2))
+        .await
+        .map_err(|e| e.to_string())?;
+    app.run(128).await.map_err(|e| e.to_string())?;
+    let graph = app.world().resource::<TaskGraph>().ok_or("missing graph")?;
+    let completed = order
+        .iter()
+        .filter(|id| matches!(graph.state(id), Some(TaskState::Finished(_))))
+        .count();
+    if completed != order.len() {
+        return Err("simulation did not finish".into());
+    }
+    Ok(json!({"completed":completed,"order":order,"mock_calls":model.call_count()}))
+}

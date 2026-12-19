@@ -13,6 +13,8 @@ use crate::ecs_core::World;
 pub struct Work {
     busy: BTreeSet<String>,
     owners: HashMap<String, BTreeSet<String>>,
+    // 给跨帧运行分配世界内的稳定序号。清除忙碌标签不重置序号。
+    pub(crate) next_run: u64,
 }
 
 impl Work {

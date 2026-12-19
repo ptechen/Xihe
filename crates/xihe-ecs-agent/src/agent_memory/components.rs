@@ -230,12 +230,12 @@ impl AgentMemory {
                 continue;
             }
             let candidate = crate::agent_memory::reflection::normalize(trimmed);
-            if self
-                .state
-                .focus
-                .iter()
-                .any(|seen| similar(&crate::agent_memory::reflection::normalize(seen), &candidate))
-            {
+            if self.state.focus.iter().any(|seen| {
+                similar(
+                    &crate::agent_memory::reflection::normalize(seen),
+                    &candidate,
+                )
+            }) {
                 continue;
             }
             self.state.focus.push(trimmed.to_string());
@@ -642,9 +642,9 @@ fn split_trace(text: &str) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs_core::Entity;
     use crate::agent_memory::embed::HashingEmbedder;
     use crate::agent_memory::store::InMemoryStore;
+    use crate::ecs_core::Entity;
     use serde_json::json;
 
     fn shared_store() -> Arc<dyn MemoryStore> {

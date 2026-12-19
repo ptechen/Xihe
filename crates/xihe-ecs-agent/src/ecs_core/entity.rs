@@ -4,7 +4,7 @@ use std::fmt;
 
 /// 指向世界槽位的稳定、带世代校验的句柄。
 ///
-/// [`Entity`] 大小为 `u32`、可 `Copy` 且可哈希，因此可以廉价地存放在
+/// [`Entity`] 包含两个 `u32`、可 `Copy` 且可哈希，因此可以廉价地存放在
 /// 组件、消息载荷和工具参数中。回收槽位会递增
 /// [`Entity::generation`]，使过期句柄查找失败，而不是别名到新实体。
 #[derive(
@@ -35,7 +35,7 @@ impl Entity {
         self.index
     }
 
-    /// 槽位被回收的次数加一。
+    /// 槽位的当前世代，从零开始。
     #[inline]
     pub const fn generation(self) -> u32 {
         self.generation
@@ -73,7 +73,7 @@ struct Slot {
 }
 
 /// 支撑 [`World`](crate::ecs_core::World) 的槽位表。
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Entities {
     slots: Vec<Slot>,
     free: Vec<u32>,
@@ -112,6 +112,15 @@ impl Entities {
         }
     }
 
+    // 预览连续分配会使用的槽位。下一次 dealloc 后必须重新规划。
+    pub(crate) fn upcoming_slots(&self) -> impl Iterator<Item = u32> + '_ {
+        self.free
+            .iter()
+            .rev()
+            .copied()
+            .chain(self.slots.len() as u32..crate::ecs_core::world::MAX_ENTITIES as u32)
+    }
+
     /// 按槽位顺序分配 `count` 个实体。
     pub fn alloc_many(&mut self, count: usize) -> Vec<Entity> {
         (0..count).map(|_| self.alloc()).collect()
@@ -123,9 +132,24 @@ impl Entities {
             return false;
         }
         self.slots[entity.index() as usize].alive = false;
-        self.free.push(entity.index());
+        // 世代耗尽的槽位永久停用，防止回绕后旧句柄重新生效。
+        if entity.generation() < u32::MAX {
+            self.free.push(entity.index());
+        }
         self.alive_count -= 1;
         true
+    }
+
+    /// 清空活跃实体并保留各槽位的世代。下一次 alloc 仍会递增世代。
+    pub(crate) fn clear(&mut self) {
+        self.free.clear();
+        for (index, slot) in self.slots.iter_mut().enumerate().rev() {
+            slot.alive = false;
+            if slot.generation < u32::MAX {
+                self.free.push(index as u32);
+            }
+        }
+        self.alive_count = 0;
     }
 
     /// 句柄仍指向存活槽位时为 `true`。

@@ -2,7 +2,7 @@
 //!
 //! 被要求输出 JSON 的模型常常产出 JSON *外加*一段解释，或把它
 //! 包在围栏块里，或发出一个多余的尾逗号。[`ResponseFormat`] 持有
-//! 一个智能体的契约——自由文本或一个 schema——而 [`extract_json`]
+//! 一个智能体的契约——自由文本或一个 schema——而 [`parse_json`]
 //! 做读取中宽容的那部分。当回答无法解析时，格式产出 ReAct 循环
 //! 发回的修复消息，使模型在它自己的错误面前再获一次机会。
 
@@ -13,7 +13,7 @@ use crate::agent_llm::ChatMessage;
 use crate::agent::AgentError;
 
 /// 应如何读取智能体的最终回答。
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub enum ResponseFormat {
     /// 散文即回答；无需解析。
     #[default]

@@ -21,8 +21,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::ecs_core::Entity;
 use crate::agent_llm::{ToolCall, ToolDescriptor};
+use crate::ecs_core::Entity;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -312,8 +312,7 @@ impl ToolRegistry {
     /// 按名字运行一次调用。
     ///
     /// 未知名字是框架错误，而非作为文本发回给模型之物：
-    /// 模型无法使用它从未见过的工具，因此这意味着注册表
-    /// 在它底下变了。
+    /// 这是底层入口。ReAct 会先检查当前任务的权限、预算及审批。
     ///
     /// panic 的工具在这里被捕获并变成一个错误 [`ToolOutcome`]，
     /// 使一个有 bug 的工具无法中止调度。模型把失败看作工具结果，
@@ -351,36 +350,91 @@ impl ToolRegistry {
         };
         let schema = tool.descriptor();
         let mut problems = Vec::new();
-        let arguments = call.arguments.as_object().cloned().unwrap_or_default();
-        if let Some(properties) = schema
-            .parameters
-            .get("properties")
-            .and_then(Value::as_object)
+        let Some(arguments) = call.arguments.as_object() else {
+            return vec!["tool arguments must be a JSON object".into()];
+        };
+        // 解析失败会在传输层保留原文并用空对象占位，不能据此放行无参数工具。
+        if let Some(raw) = &call.raw_arguments
+            && serde_json::from_str::<Value>(raw).as_ref().ok() != Some(&call.arguments)
         {
-            for key in arguments.keys() {
-                if !properties.contains_key(key) {
-                    problems.push(format!("`{key}` is not an argument of `{}`", call.name));
-                }
+            return vec!["invalid or inconsistent tool arguments".into()];
+        }
+        let parameters = &schema.parameters;
+        for (key, value) in arguments {
+            // properties 与 additionalProperties 各自可省略。显式声明的字段优先。
+            let Some(spec) = property_schema(parameters, key) else {
+                continue;
+            };
+            if spec == &Value::Bool(false) {
+                problems.push(format!("`{key}` is not an argument of `{}`", call.name));
+            } else if !matches_parameter(spec, value) {
+                problems.push(format!("invalid value for `{key}`"));
             }
         }
-        let required: Vec<String> = schema
-            .parameters
-            .get("required")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        for key in required {
-            if !arguments.contains_key(&key) {
+        for key in required_keys(parameters) {
+            if !arguments.contains_key(key) {
                 problems.push(format!("required argument `{key}` is missing"));
             }
         }
         problems
+    }
+}
+
+fn property_schema<'a>(schema: &'a Value, key: &str) -> Option<&'a Value> {
+    schema
+        .get("properties")
+        .and_then(|fields| fields.get(key))
+        .or_else(|| schema.get("additionalProperties"))
+}
+
+fn required_keys(schema: &Value) -> impl Iterator<Item = &str> {
+    schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+// 命名参数与字典值共用同一组类型、枚举及嵌套字段检查。
+fn matches_parameter(schema: &Value, value: &Value) -> bool {
+    if let Some(allowed) = schema.as_bool() {
+        return allowed;
+    }
+    let matches_type = |kind: &Value| match kind.as_str() {
+        Some("string") => value.is_string(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        Some("boolean") => value.is_boolean(),
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("null") => value.is_null(),
+        _ => false,
+    };
+    let valid = match schema.get("type") {
+        None => true,
+        Some(Value::Array(types)) => types.iter().any(matches_type),
+        Some(kind) => matches_type(kind),
+    };
+    if !valid
+        || schema
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|options| !options.contains(value))
+    {
+        return false;
+    }
+    match value {
+        Value::Object(fields) => {
+            required_keys(schema).all(|key| fields.contains_key(key))
+                && fields.iter().all(|(key, v)| {
+                    property_schema(schema, key).is_none_or(|spec| matches_parameter(spec, v))
+                })
+        }
+        Value::Array(items) => schema
+            .get("items")
+            .is_none_or(|spec| items.iter().all(|v| matches_parameter(spec, v))),
+        _ => true,
     }
 }
 
@@ -543,7 +597,7 @@ impl Clock for SystemClock {
 
 /// 读取一个值、每次调用前进 `step` 的时钟，用于必须可复现的提示词。
 pub struct FixedClock {
-    value: std::sync::Mutex<i64>,
+    value: std::sync::atomic::AtomicI64,
     step: i64,
 }
 
@@ -551,7 +605,7 @@ impl FixedClock {
     /// 把时钟起始于 `value`。
     pub fn new(value: i64) -> Self {
         Self {
-            value: std::sync::Mutex::new(value),
+            value: std::sync::atomic::AtomicI64::new(value),
             step: 1,
         }
     }
@@ -571,13 +625,8 @@ impl Default for FixedClock {
 
 impl Clock for FixedClock {
     fn now(&self) -> i64 {
-        let mut guard = self
-            .value
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let current = *guard;
-        *guard += self.step;
-        current
+        self.value
+            .fetch_add(self.step, std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -832,6 +881,76 @@ mod tests {
             registry.validate(&call("ghost", json!({}))),
             vec!["unknown tool `ghost`".to_string()]
         );
+    }
+
+    #[test]
+    fn additional_properties_are_independent_of_declared_fields() {
+        let mut registry = ToolRegistry::new();
+        for (name, schema) in [
+            ("open", json!({"properties": {}})),
+            ("explicit", json!({"additionalProperties": true})),
+            ("closed", json!({"additionalProperties": false})),
+            (
+                "dictionary",
+                json!({"properties": {}, "additionalProperties": {"type": "string"}}),
+            ),
+            (
+                "mixed",
+                json!({"properties": {"count": {"type":"integer"}},
+                "additionalProperties": {"type":"string", "enum":["ok"]}}),
+            ),
+            (
+                "nested",
+                json!({"additionalProperties": {
+                    "type":"object", "required":["x"], "properties":{"x":{"type":"number"}},
+                    "additionalProperties":false
+                }}),
+            ),
+        ] {
+            registry.register(
+                FnTool::new(name, "", |_, _| ToolOutcome::text("ok")).with_parameters(schema),
+            );
+        }
+        let valid = |name, args| registry.validate(&call(name, args)).is_empty();
+        assert!(valid("open", json!({"a": 42})));
+        assert!(valid("explicit", json!({"a": true})));
+        assert!(valid("closed", json!({})));
+        assert!(!valid("closed", json!({"a": 1})));
+        assert!(valid("dictionary", json!({"a": "hi", "b": "ok"})));
+        assert!(!valid("dictionary", json!({"a": 42})));
+        assert!(valid("mixed", json!({"count": 1, "key": "ok"})));
+        assert!(!valid("mixed", json!({"count": "ok"})));
+        assert!(!valid("mixed", json!({"key": "wrong"})));
+        assert!(valid("nested", json!({"point": {"x": 2}})));
+        assert!(!valid("nested", json!({"point": {"x": 2, "y": 1}})));
+        assert!(!valid("nested", json!({"point": {}})));
+    }
+
+    #[test]
+    fn union_types_validate_named_and_additional_fields() {
+        let mut registry = ToolRegistry::new();
+        registry.register(
+            FnTool::new("nullable", "", |_, _| ToolOutcome::text("ok")).with_parameters(json!({
+                "properties": {"named": {"type": ["string", "null"]}},
+                "additionalProperties": {"type": ["string", "null"]}
+            })),
+        );
+        for key in ["named", "extra"] {
+            for value in [json!(null), json!("ok")] {
+                assert!(
+                    registry
+                        .validate(&call("nullable", json!({(key): value})))
+                        .is_empty()
+                );
+            }
+            for value in [json!(42), json!({}), json!(true), json!([])] {
+                assert!(
+                    !registry
+                        .validate(&call("nullable", json!({(key): value})))
+                        .is_empty()
+                );
+            }
+        }
     }
 
     #[test]

@@ -8,8 +8,8 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 
-use crate::ecs_core::World;
 use crate::agent_llm::{ChatClient, DynProvider, Provider};
+use crate::ecs_core::World;
 use crate::ecs_schedule::SystemContext;
 
 /// 共享的聊天客户端，存为资源，使系统能按类型找到它。
@@ -47,6 +47,10 @@ impl LlmService {
         self.0.model().to_string()
     }
 
+    pub(crate) fn is_replay(&self) -> bool {
+        super::ReplayProvider::source(self.client().provider().as_ref()).is_some()
+    }
+
     /// 提供方自己的标识符，例如 `mock`。
     pub fn provider_id(&self) -> String {
         self.0.provider_id().to_string()
@@ -65,7 +69,8 @@ impl LlmService {
     /// 通过系统上下文读取服务；返回时锁已释放，
     /// 这正是之后能安全 await 一次生成的原因。
     pub async fn read(ctx: &SystemContext) -> Option<Self> {
-        ctx.read_resource(|world| world.and_then(Self::from_world))
+        ctx.world
+            .with_resource::<Self, _>(|service| service.cloned())
             .await
     }
 }

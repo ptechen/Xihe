@@ -39,7 +39,9 @@ fn echo_command_forms_a_block_with_exit_zero() {
     let session = PtySession::spawn_shell(ZSH, 80, 24, tx).expect("spawn zsh");
     let mut state = TerminalState::new(80, 24, TermListener::new(session.writer()));
 
-    session.write_input(b"echo xihe-block-test\n").expect("write");
+    session
+        .write_input(b"echo xihe-block-test\n")
+        .expect("write");
     let (output, exit) =
         wait_for_block(&mut state, &rx, "echo xihe-block-test").expect("block should finish");
     assert!(output.contains("xihe-block-test"), "output: {output:?}");
@@ -65,7 +67,9 @@ fn two_commands_form_two_blocks_in_order() {
 
     session.write_input(b"echo first-command\n").expect("write");
     wait_for_block(&mut state, &rx, "echo first-command").expect("first block");
-    session.write_input(b"echo second-command\n").expect("write");
+    session
+        .write_input(b"echo second-command\n")
+        .expect("write");
     wait_for_block(&mut state, &rx, "echo second-command").expect("second block");
 
     let done: Vec<&xihe_desktop::blocks::Block> = state

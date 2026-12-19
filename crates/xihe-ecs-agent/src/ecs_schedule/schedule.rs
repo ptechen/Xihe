@@ -2,12 +2,14 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::ecs_schedule::access::Access;
-use crate::ecs_schedule::context::SystemContext;
+use super::{CommandBuffer, SysResult, WorldView, compute};
+use crate::ecs_schedule::access::{Access, BatchAccess};
+use crate::ecs_schedule::context::{Boundary, SystemContext};
 use crate::ecs_schedule::error::{ScheduleError, SystemError};
-use crate::ecs_schedule::system::{Period, System, SystemFuture, run_guarded};
+use crate::ecs_schedule::system::{Period, System, run_guarded};
 use crate::ecs_schedule::work::Work;
 
 /// 一个系统加上调度器所需的元数据。
@@ -23,6 +25,25 @@ pub struct SystemSpec {
 }
 
 impl SystemSpec {
+    /// 在 Tokio 阻塞线程池中运行同步计算。并行阶段内不冲突的计算可占用不同 CPU 核。
+    /// 闭包只收到声明的列和结构命令缓冲区。已开始的同步闭包会运行到返回才释放列。
+    /// 原地修改在释放视图后可见。纯计算批次按注册顺序提交结构命令。
+    /// 默认丢弃失败批次尚未提交的命令，启用错误隔离时保留成功成员的命令。
+    pub fn compute<F>(label: impl Into<Cow<'static, str>>, access: Access, compute: F) -> Self
+    where
+        F: Fn(&mut WorldView, &CommandBuffer) -> SysResult + Send + Sync + 'static,
+    {
+        let label = label.into();
+        Self::new(
+            label.clone(),
+            compute::Compute {
+                label,
+                access,
+                task: std::sync::Arc::new(compute),
+            },
+        )
+    }
+
     /// 接受任意具体系统，读取它自己的名称与访问权限。
     pub fn new<S: System + 'static>(label: impl Into<Cow<'static, str>>, system: S) -> Self {
         let access = system.access();
@@ -171,30 +192,74 @@ impl Stage {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Flush {
+    Frame,
+    Stage,
+    Manual,
+}
+
+/// 可选的逐帧调度计时，不包括驱动器在帧之间的等待。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameTiming {
+    /// 本次 schedule 执行耗时，包含系统、命令提交和等待。
+    pub elapsed: Duration,
+    /// 各阶段筛选可执行系统的总耗时，不含系统本身。
+    pub selection: Duration,
+    /// 通过周期与隔离筛选的系统数。
+    pub due: usize,
+}
+
 /// 有序的系统，由驱动器每帧执行一次。
 ///
 /// 各阶段按顺序运行；在 [`Stage::Parallel`] 内部，成员用 `join_all`
 /// 一起轮询，因此等待 LLM 响应的智能体不会拖住其他智能体。
-/// 调度器在每个阶段后应用命令队列，这是延迟写入变得可见的唯一时刻。
-#[derive(Debug, Default)]
+/// 默认在帧末统一提交命令。后续阶段声明了对待修改组件分片的访问时，
+/// 在该阶段开始前先提交已有命令。其他同帧依赖可显式调用 SystemContext::apply_commands。
+#[derive(Debug)]
 pub struct Schedule {
+    timing: Option<FrameTiming>,
     stages: Vec<Stage>,
+    // 编排时确定每个并行阶段的访问并集，仅在部分系统到期时临时缩小。
+    batch_access: HashMap<usize, BatchAccess>,
     last_run: HashMap<Cow<'static, str>, tokio::time::Instant>,
-    flush_commands: bool,
+    // on_wake 的帧周期跨运行预算延续，不受普通 run 或独立调度影响。
+    event_frame: u64,
+    flush: Flush,
     isolate: bool,
     failed: HashSet<String>,
 }
 
+impl Default for Schedule {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Schedule {
-    /// 在每个阶段后刷新命令的空调度器。
+    /// 默认在帧末刷新命令的空调度器。
     pub fn new() -> Self {
         Self {
+            timing: None,
             stages: Vec::new(),
+            batch_access: HashMap::new(),
             last_run: HashMap::new(),
-            flush_commands: true,
+            event_frame: 0,
+            flush: Flush::Frame,
             isolate: false,
             failed: HashSet::new(),
         }
+    }
+
+    /// 启用或关闭逐帧计时。默认关闭，启用时从零开始。
+    pub fn profile_frames(&mut self, enabled: bool) -> &mut Self {
+        self.timing = enabled.then(FrameTiming::default);
+        self
+    }
+
+    /// 最近一次成功执行的调度耗时。
+    pub fn frame_timing(&self) -> Option<FrameTiming> {
+        self.timing
     }
 
     /// 选择启用对失败系统的遏制：它被记录并在本次运行的剩余部分被跳过，
@@ -212,20 +277,24 @@ impl Schedule {
         labels
     }
 
-    /// 禁用在阶段边界的自动命令刷新（此后由驱动器负责该步骤）。
+    /// 兼容需要每个阶段后立即看到新实体或任意闭包写入的流水线。
+    pub fn with_stage_command_flush(mut self) -> Self {
+        self.flush = Flush::Stage;
+        self
+    }
+
+    /// 禁用自动命令刷新，由调用方负责提交。
     pub fn without_command_flush(mut self) -> Self {
-        self.flush_commands = false;
+        self.flush = Flush::Manual;
         self
     }
 
     /// 向当前顺序阶段追加一个系统。
     pub fn add(&mut self, spec: SystemSpec) -> &mut Self {
-        let label = spec.label.clone();
         match self.stages.last_mut() {
             Some(Stage::Sequential(specs)) => specs.push(spec),
             _ => self.stages.push(Stage::Sequential(vec![spec])),
         }
-        let _ = label;
         self
     }
 
@@ -236,6 +305,45 @@ impl Schedule {
             self.stages.push(stage);
         }
         self
+    }
+
+    /// 按注册顺序将相邻、互不冲突的同步计算编为一个并发阶段。
+    /// 遇到读写冲突或异步系统就划分阶段。结构命令默认跨独立阶段累积到帧末。
+    /// 未声明的同帧结构依赖需要显式提交或逐阶段提交模式。
+    pub fn plan(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        specs: impl IntoIterator<Item = SystemSpec>,
+    ) -> &mut Self {
+        let name = name.into();
+        let mut group = Vec::new();
+        let mut union = Access::empty();
+        for spec in specs {
+            let dynamic = spec.system.compute_task().is_none();
+            if !group.is_empty() && (dynamic || union.conflicts(&spec.access)) {
+                self.push_batch(
+                    name.clone(),
+                    std::mem::take(&mut group),
+                    std::mem::take(&mut union),
+                );
+            }
+            if dynamic {
+                self.stages.push(Stage::Sequential(vec![spec]));
+            } else {
+                union = union.merged(&spec.access);
+                group.push(spec);
+            }
+        }
+        if !group.is_empty() {
+            self.push_batch(name, group, union);
+        }
+        self
+    }
+
+    fn push_batch(&mut self, name: Cow<'static, str>, systems: Vec<SystemSpec>, union: Access) {
+        let batch = BatchAccess::new(union, systems.iter().map(|s| &s.access));
+        self.batch_access.insert(self.stages.len(), batch);
+        self.stages.push(Stage::parallel(name, systems));
     }
 
     /// 追加一个并发阶段，拒绝冲突的访问权限声明。
@@ -262,7 +370,10 @@ impl Schedule {
                 }
             }
         }
-        self.stages.push(Stage::parallel(name, systems));
+        let union = systems
+            .iter()
+            .fold(Access::empty(), |union, spec| union.merged(&spec.access));
+        self.push_batch(name, systems, union);
         Ok(self)
     }
 
@@ -273,8 +384,7 @@ impl Schedule {
         spec: SystemSpec,
     ) -> Result<&mut Self, ScheduleError> {
         let (stage, offset) = self.locate(label)?;
-        self.stages[stage].systems_mut().insert(offset, spec);
-        Ok(self)
+        self.insert_at(stage, offset, spec)
     }
 
     /// 在 `label` 正后方插入一个系统。
@@ -284,7 +394,32 @@ impl Schedule {
         spec: SystemSpec,
     ) -> Result<&mut Self, ScheduleError> {
         let (stage, offset) = self.locate(label)?;
-        self.stages[stage].systems_mut().insert(offset + 1, spec);
+        self.insert_at(stage, offset + 1, spec)
+    }
+
+    fn insert_at(
+        &mut self,
+        stage: usize,
+        offset: usize,
+        spec: SystemSpec,
+    ) -> Result<&mut Self, ScheduleError> {
+        if let Stage::Parallel { name, systems } = &self.stages[stage]
+            && let Some(other) = systems
+                .iter()
+                .find(|other| other.access.conflicts(&spec.access))
+        {
+            return Err(ScheduleError::Conflict {
+                stage: name.to_string(),
+                left: other.label.to_string(),
+                right: spec.label.to_string(),
+            });
+        }
+        self.stages[stage].systems_mut().insert(offset, spec);
+        if let Some(batch) = self.batch_access.get_mut(&stage) {
+            let systems = self.stages[stage].systems();
+            let union = std::mem::take(&mut batch.union).merged(&systems[offset].access);
+            *batch = BatchAccess::new(union, systems.iter().map(|s| &s.access));
+        }
         Ok(self)
     }
 
@@ -330,6 +465,13 @@ impl Schedule {
 
     /// 追加 `other` 的每个阶段。
     pub fn merge(&mut self, other: Schedule) -> &mut Self {
+        let offset = self.stages.len();
+        self.batch_access.extend(
+            other
+                .batch_access
+                .into_iter()
+                .map(|(idx, union)| (offset + idx, union)),
+        );
         self.stages.extend(other.stages);
         self
     }
@@ -337,7 +479,9 @@ impl Schedule {
     /// 移除每个阶段与节奏时间戳。
     pub fn clear(&mut self) -> &mut Self {
         self.stages.clear();
+        self.batch_access.clear();
         self.last_run.clear();
+        self.event_frame = 0;
         self
     }
 
@@ -377,19 +521,94 @@ impl Schedule {
 
     /// 运行每个到期的系统，然后刷新排队的命令。
     pub async fn execute(&mut self, ctx: &SystemContext) -> Result<(), SystemError> {
+        self.execute_frame(ctx).await.map(|_| ())
+    }
+
+    /// 有积压的帧周期处理器需要继续推进帧，时间周期处理器可睡到下次到期。
+    pub(crate) fn next_wake(&mut self) -> Option<tokio::time::Instant> {
+        self.stages
+            .iter_mut()
+            .flat_map(Stage::systems_mut)
+            .filter_map(|spec| {
+                let period = spec.period?;
+                if self.failed.contains(spec.label.as_ref())
+                    || spec.system.deferred_wakes()?.is_empty()
+                {
+                    return None;
+                }
+                match (period, self.last_run.get(&spec.label)) {
+                    (Period::Time(duration), Some(last)) => last.checked_add(duration),
+                    _ => Some(tokio::time::Instant::now()),
+                }
+            })
+            .min()
+    }
+
+    /// 正常停止仍是成功。另行告知驱动器是否有系统或阶段因停止而跳过。
+    pub(crate) async fn execute_frame(&mut self, ctx: &SystemContext) -> Result<bool, SystemError> {
+        #[cfg(feature = "persist")]
+        let ctx = &{
+            let mut scoped = ctx.clone();
+            scoped.extend_effect_barriers(
+                self.stages
+                    .iter()
+                    .flat_map(Stage::systems)
+                    .filter_map(|spec| spec.system.effect_barrier()),
+            );
+            scoped
+        };
+        let started = self.timing.map(|_| std::time::Instant::now());
+        let mut timing = FrameTiming::default();
         let frame = ctx.frame_number();
+        if ctx.woken.is_some() {
+            self.event_frame = self.event_frame.wrapping_add(1);
+        }
+        let event = ctx.woken.as_deref().map(|ids| (self.event_frame, ids));
         tracing::debug!(frame, stages = self.stages.len(), "executing schedule");
         let mut newly_failed: Vec<String> = Vec::new();
-        for stage in &mut self.stages {
+        let mut deferred = Vec::new();
+        let mut boundary = Arc::<Boundary>::default();
+        let mut completed = true;
+        let stage_count = self.stages.len();
+        for (index, stage) in self.stages.iter_mut().enumerate() {
+            let selection = started.map(|_| std::time::Instant::now());
+            let flags = cadence(
+                &self.last_run,
+                &self.failed,
+                stage.systems_mut(),
+                frame,
+                event,
+                |member| deferred.push((index, member)),
+            );
+            if let Some(start) = selection {
+                timing.selection += start.elapsed();
+                timing.due += flags.iter().filter(|due| **due).count();
+            }
             match stage {
                 Stage::Sequential(specs) => {
-                    let flags = cadence(&mut self.last_run, specs, frame);
-                    for (spec, is_due) in specs.iter_mut().zip(flags) {
-                        if !is_due || self.failed.contains(spec.label.as_ref()) {
+                    if index > 0
+                        && self.flush == Flush::Frame
+                        && specs
+                            .iter()
+                            .zip(&flags)
+                            .any(|(spec, due)| *due && ctx.commands.required_by(&spec.access))
+                    {
+                        Boundary::commit(&mut boundary, ctx).await?;
+                    }
+                    let mut pending = specs.iter_mut().zip(flags);
+                    while let Some((spec, is_due)) = pending.next() {
+                        if !is_due {
                             continue;
                         }
-                        if let Err(error) =
-                            run_guarded(&spec.label, spec.system.run(ctx.clone())).await
+                        let mut scoped = ctx.for_system(&spec.access);
+                        if self.flush == Flush::Frame && !self.isolate {
+                            if boundary.required_by(&spec.access) {
+                                Boundary::commit(&mut boundary, ctx).await?;
+                            }
+                            scoped.boundary = Arc::downgrade(&boundary);
+                        }
+                        mark_started(&mut self.last_run, spec);
+                        if let Err(error) = run_guarded(&spec.label, spec.system.run(scoped)).await
                         {
                             if self.isolate {
                                 tracing::warn!(system = %spec.label, %error, "system failed; isolated");
@@ -400,39 +619,47 @@ impl Schedule {
                             }
                         }
                         if ctx.is_stopping() {
-                            self.failed.extend(newly_failed);
-                            return Ok(());
+                            completed = !pending.any(|(_, due)| due);
+                            break;
                         }
                     }
                 }
                 Stage::Parallel { systems, .. } => {
-                    // 到期检查先运行，使下面每个系统借用都是每元素一个
-                    // 不相交的 `&mut`，这正是让各 future 能在一个
-                    // `join_all` 中共存的原因。
-                    let flags = cadence(&mut self.last_run, systems, frame);
-                    let mut pending: Vec<SystemFuture<'_>> = Vec::new();
-                    let mut labels: Vec<Cow<'static, str>> = Vec::new();
-                    let mut owners: Vec<String> = Vec::new();
-                    for (spec, is_due) in systems.iter_mut().zip(flags) {
-                        if is_due && !self.failed.contains(spec.label.as_ref()) {
-                            labels.push(spec.label.clone());
-                            owners.push(spec.system.name().to_string());
-                            pending.push(Box::pin(run_guarded(
-                                &spec.label,
-                                spec.system.run(ctx.clone()),
-                            )));
-                        }
-                    }
-                    for ((label, owner), result) in labels
-                        .into_iter()
-                        .zip(owners)
-                        .zip(futures::future::join_all(pending).await)
+                    let count = systems.len();
+                    let mut due: Vec<_> = systems
+                        .iter_mut()
+                        .zip(flags)
+                        .filter_map(|(spec, flag)| flag.then_some(spec))
+                        .collect();
+                    let subset;
+                    let batch = if due.len() == count {
+                        &self.batch_access[&index]
+                    } else {
+                        let union = due
+                            .iter()
+                            .fold(Access::empty(), |union, spec| union.merged(&spec.access));
+                        subset = BatchAccess::new(union, due.iter().map(|s| &s.access));
+                        &subset
+                    };
+                    let access = &batch.union;
+                    if self.flush == Flush::Frame
+                        && (boundary.required_by(access)
+                            || index > 0 && ctx.commands.required_by(access))
                     {
+                        Boundary::commit(&mut boundary, ctx).await?;
+                    }
+                    for spec in &due {
+                        mark_started(&mut self.last_run, spec);
+                    }
+                    let results = compute::run_parallel(&mut due, ctx, batch, self.isolate).await;
+                    for (spec, result) in due.into_iter().zip(results) {
+                        let label = &spec.label;
+                        let owner = spec.system.name();
                         if let Err(error) = result {
                             if self.isolate {
                                 tracing::warn!(system = %label, %error, "system failed; isolated");
                                 newly_failed.push(label.to_string());
-                                release_work(ctx, &owner).await;
+                                release_work(ctx, owner).await;
                             } else {
                                 return Err(error);
                             }
@@ -440,16 +667,32 @@ impl Schedule {
                     }
                 }
             }
-            if self.flush_commands {
+            if self.flush == Flush::Stage {
                 ctx.apply_commands().await;
             }
             if ctx.is_stopping() {
-                self.failed.extend(newly_failed);
-                return Ok(());
+                completed &= index + 1 == stage_count;
+                break;
+            }
+        }
+        if self.flush == Flush::Frame {
+            Boundary::commit(&mut boundary, ctx).await?;
+        }
+        // 失败、中断和取消的批次由驱动器整体放回，不能在处理器中再留一份。
+        if completed {
+            for (stage, member) in deferred {
+                let spec = &mut self.stages[stage].systems_mut()[member];
+                if let Some(pending) = spec.system.deferred_wakes() {
+                    pending.extend(ctx.woken());
+                }
             }
         }
         self.failed.extend(newly_failed);
-        Ok(())
+        if let Some(start) = started {
+            timing.elapsed = start.elapsed();
+            self.timing = Some(timing);
+        }
+        Ok(completed)
     }
 }
 
@@ -458,64 +701,60 @@ impl Schedule {
 /// 保持唤醒直到帧预算耗尽。所有者是系统的 `name()`，即生产者声明的
 /// 那个名字，它可能与注册标签不同。
 async fn release_work(ctx: &SystemContext, owner: &str) {
-    ctx.with_world_mut(|world| Work::ensure(world).release_owner(owner))
+    ctx.world
+        .with_resource_or_default::<Work, _>(|work| work.release_owner(owner))
         .await;
 }
 
-/// 标记阶段中在本帧到期的每个成员，并为运行的那些打上时间戳。
-/// 直接接收该映射，使调用者保持其阶段借用。
+/// 预检只记录需要延后投递的处理器，真正分派才更新时间戳。
 fn cadence(
-    last_run: &mut HashMap<Cow<'static, str>, tokio::time::Instant>,
-    specs: &[SystemSpec],
+    last_run: &HashMap<Cow<'static, str>, tokio::time::Instant>,
+    failed: &HashSet<String>,
+    specs: &mut [SystemSpec],
     frame: u64,
+    event: Option<(u64, &[crate::Entity])>,
+    mut defer: impl FnMut(usize),
 ) -> Vec<bool> {
     specs
-        .iter()
-        .map(|spec| due(last_run, &spec.label, spec.period, frame))
+        .iter_mut()
+        .enumerate()
+        .map(|(member, spec)| {
+            if failed.contains(spec.label.as_ref()) {
+                return false;
+            }
+            let Some(period) = spec.period else {
+                return true;
+            };
+            let due = |frame: u64| match period {
+                Period::Frames(every) => every <= 1 || frame.is_multiple_of(every),
+                Period::Time(duration) => last_run
+                    .get(&spec.label)
+                    .is_none_or(|previous| previous.elapsed() >= duration),
+            };
+            let Some(pending) = spec.system.deferred_wakes() else {
+                return due(frame);
+            };
+            let Some((event_frame, ids)) = event else {
+                return false;
+            };
+            if !due(event_frame) {
+                if !ids.is_empty() {
+                    defer(member);
+                }
+                return false;
+            }
+            !ids.is_empty() || !pending.is_empty()
+        })
         .collect()
 }
 
-/// 单个系统的节奏门控。
-fn due(
+fn mark_started(
     last_run: &mut HashMap<Cow<'static, str>, tokio::time::Instant>,
-    label: &str,
-    period: Option<Period>,
-    frame: u64,
-) -> bool {
-    let Some(period) = period else {
-        return true;
-    };
-    match period {
-        Period::Frames(every) => every <= 1 || frame.is_multiple_of(every),
-        Period::Time(duration) => {
-            let now = tokio::time::Instant::now();
-            let entry = lookup(last_run, label);
-            let run = entry.is_none_or(|previous| now.duration_since(previous) >= duration);
-            if run {
-                let key = last_run_key(last_run, label);
-                last_run.insert(key, now);
-            }
-            run
-        }
+    spec: &SystemSpec,
+) {
+    if matches!(spec.period, Some(Period::Time(_))) {
+        last_run.insert(spec.label.clone(), tokio::time::Instant::now());
     }
-}
-
-fn lookup(
-    last_run: &HashMap<Cow<'static, str>, tokio::time::Instant>,
-    label: &str,
-) -> Option<tokio::time::Instant> {
-    last_run.get(label).copied()
-}
-
-fn last_run_key(
-    last_run: &HashMap<Cow<'static, str>, tokio::time::Instant>,
-    label: &str,
-) -> Cow<'static, str> {
-    last_run
-        .keys()
-        .find(|key| key.as_ref() == label)
-        .cloned()
-        .unwrap_or_else(|| Cow::Owned(label.to_string()))
 }
 
 /// 将一组固定系统运行一次的调度器，便于用于测试与一次性流水线。

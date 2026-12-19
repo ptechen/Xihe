@@ -4,13 +4,16 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
 
+use super::column::Column;
 use crate::ecs_core::component::Resource;
+
+pub(crate) type Value = Box<dyn Any + Send + Sync>;
 
 /// [`Resource`] 的类型映射，外加报告所需的具体类型名。
 #[derive(Default)]
 pub struct Resources {
-    map: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
-    names: HashMap<TypeId, &'static str>,
+    pub(crate) map: HashMap<TypeId, Column<Value>>,
+    pub(crate) names: HashMap<TypeId, &'static str>,
 }
 
 impl Resources {
@@ -59,8 +62,8 @@ impl Resources {
         let type_id = TypeId::of::<R>();
         self.names.insert(type_id, std::any::type_name::<R>());
         self.map
-            .insert(type_id, Box::new(value))
-            .and_then(|previous| previous.downcast::<R>().ok())
+            .insert(type_id, Column::Local(Box::new(value)))
+            .and_then(|previous| previous.into_local().downcast::<R>().ok())
             .map(|boxed| *boxed)
     }
 
@@ -71,7 +74,7 @@ impl Resources {
         self.names.remove(&type_id);
         self.map
             .remove(&type_id)
-            .and_then(|value| value.downcast::<R>().ok())
+            .and_then(|value| value.into_local().downcast::<R>().ok())
             .map(|boxed| *boxed)
     }
 
@@ -81,7 +84,7 @@ impl Resources {
         self.names.insert(type_id, std::any::type_name::<R>());
         self.map
             .entry(type_id)
-            .or_insert_with(|| Box::new(R::default()));
+            .or_insert_with(|| Column::Local(Box::<R>::default()));
         self.get_mut::<R>().expect("entry was just ensured")
     }
 

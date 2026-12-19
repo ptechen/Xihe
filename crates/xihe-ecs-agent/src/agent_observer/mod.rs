@@ -8,6 +8,19 @@ use std::fmt::{self, Display, Formatter};
 use std::time::{Duration, Instant};
 
 use crate::ecs_core::World;
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+// 运行中的智能体一次投递一组事件。接收端留在原观察器中，取消 ReAct 也不会
+// 丢失已经写回的轮次。克隆日志只复制已发布的数据，不与原观察器争抢接收端。
+pub(crate) type EventSender = UnboundedSender<Vec<EventKind>>;
+#[derive(Debug, Default)]
+struct Inbox(std::sync::OnceLock<(EventSender, UnboundedReceiver<Vec<EventKind>>)>);
+
+impl Clone for Inbox {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
 
 /// 发生了什么，按其发生的顺序。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,7 +128,8 @@ pub struct Event {
 }
 
 /// 从事件日志派生的计数器。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Snapshot {
     /// 录制的帧数。
     pub frames: u64,
@@ -181,6 +195,7 @@ pub struct Observer {
     started: Option<Instant>,
     retention: usize,
     totals: Snapshot,
+    inbox: Inbox,
 }
 
 impl Observer {
@@ -204,8 +219,36 @@ impl Observer {
         self.retention
     }
 
+    pub(crate) fn sender(&self) -> EventSender {
+        self.inbox.0.get_or_init(mpsc::unbounded_channel).0.clone()
+    }
+
+    /// 合并已完成的智能体事件。ReAct 在返回前自动调用，取消后也可手动调用。
+    pub fn flush(&mut self) {
+        let Some((_, receiver)) = self.inbox.0.get_mut() else {
+            return;
+        };
+        let count = receiver.len();
+        for _ in 0..count {
+            let Ok(events) = self.inbox.0.get_mut().unwrap().1.try_recv() else {
+                break;
+            };
+            for event in events {
+                self.append(event);
+            }
+        }
+        self.trim();
+    }
+
     /// 录制 `kind` 并返回其序列号。
     pub fn record(&mut self, kind: EventKind) -> u64 {
+        self.flush();
+        let seq = self.append(kind);
+        self.trim();
+        seq
+    }
+
+    fn append(&mut self, kind: EventKind) -> u64 {
         if self.started.is_none() {
             self.started = Some(Instant::now());
         }
@@ -213,7 +256,6 @@ impl Observer {
         let seq = self.next;
         accumulate(&mut self.totals, &kind);
         self.events.push(Event { seq, kind });
-        self.trim();
         seq
     }
 
@@ -486,3 +528,6 @@ mod tests {
         assert_eq!(observer.snapshot().agent_failures, 5);
     }
 }
+
+mod health;
+pub use health::{RuntimeHealth, RuntimeMonitor};

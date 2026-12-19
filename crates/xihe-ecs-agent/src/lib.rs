@@ -1,4 +1,7 @@
-//! Xihe (羲和) —— 一个面向智能体的实体-组件-系统。
+//! Xihe（羲和）是支持持续学习、自主进化和群体协作的通用 Agent ECS Runtime。
+//!
+//! [`Learning`] 从经过验收的任务中提炼经验，[`EvolutionSystem`] 对照评测并选择工具流程。
+//! [`TaskGraph`] 按能力组织多个智能体协作。宿主决定是否启用学习、工具权限和资源预算。
 //!
 //! 世界持有智能体、工具与记忆。调度器针对该世界运行系统。智能体是一个
 //! 组件，而非一个线程：同一个 [`React`] 系统推进每个有工作量的智能体，
@@ -59,40 +62,71 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "cluster")]
+pub mod agent_cluster;
 pub mod ecs_core;
 pub mod ecs_schedule;
+#[cfg(feature = "persist")]
+mod effects;
+#[cfg(feature = "persist")]
+mod sql_worker;
 
 pub mod agent;
+pub mod agent_evaluation;
+pub mod agent_evolution;
+pub mod agent_learning;
 pub mod agent_llm;
 pub mod agent_memory;
 pub mod agent_observer;
 pub mod agent_orchestrator;
 pub mod agent_runtime;
+pub mod agent_skill;
 
-pub use crate::ecs_core::{Entity, World};
-pub use crate::ecs_schedule::{Schedule, System, SystemContext, SystemSpec, Work, WorldHandle};
+pub use crate::ecs_core::{Entity, Shard, World};
+pub use crate::ecs_schedule::{
+    Access, CommandBuffer, Schedule, System, SystemContext, SystemSpec, WakeQueue, Work,
+    WorldHandle, WorldView,
+};
 
+#[cfg(feature = "persist")]
+pub use crate::agent::react::snapshot::{RuntimeCheckpoint, SqliteCheckpoint};
 pub use crate::agent::{
-    AgentError, AgentStatus, EchoTool, FnTool, Guardrails, Journal, LlmService, LookupTool,
-    MemoryService, React, ReactAgent, ReplayProvider, ResponseFormat, Tool, ToolContext,
-    ToolOutcome, ToolRegistry,
+    AgentError, AgentStatus, EchoTool, ExecutionPool, FnTool, Guardrails, Journal, LlmService,
+    LookupTool, MemoryService, React, ReactAgent, ReplayProvider, ResponseFormat, Tool,
+    ToolContext, ToolOutcome, ToolRegistry,
+};
+pub use crate::agent_evaluation::{
+    Benchmark, Case, Comparison, Competition, Corpus, Experiment, Measurement, Partition, Report,
+};
+pub use crate::agent_evolution::{Candidate, EvolutionHistory, Strategy};
+pub use crate::agent_learning::{
+    AnswerStyle, CognitionSystem, Diagnosis, EvolutionSystem, Experience, ExperienceId, Fact,
+    Feedback, Learning, LearningPolicy, LearningStats, LearningSystem, Procedure, Reflection,
+    ReflectionSystem, TeamExchange, TeamFormation, TeamLibrary, TeamReport, TeamSystem,
+    WorkflowSystem, WorkingMemory,
 };
 pub use crate::agent_llm::{ChatClient, MockProvider, Reply, StreamChunk};
 pub use crate::agent_memory::{ConversationWindow, InMemoryStore, MemoryKind};
-pub use crate::agent_observer::{EventKind, Observer, Snapshot};
+pub use crate::agent_observer::{EventKind, Observer, RuntimeHealth, RuntimeMonitor, Snapshot};
 pub use crate::agent_orchestrator::{
-    Blackboard, FanOut, FanOutResult, FanOutTask, Handoff, HandoffWhenFinished, Roster, RouteTask,
-    Router, Supervisor, SupervisorAssign,
+    Agenda, AgendaDriver, Assessment, Blackboard, CapabilityScore, FanOut, FanOutResult,
+    FanOutTask, Goal, GoalDriver, GoalProgress, GoalState, GraphDriver, GraphTask, Handoff,
+    HandoffWhenFinished, PlanRevision, PlannedGoal, Planner, Roster, RouteTask, Router,
+    SemanticRouter, SubGoal, Supervisor, SupervisorAssign, TaskEvidence, TaskGraph, TaskState,
+    Verification, WorkerProfile,
 };
 pub use crate::agent_runtime::{
     App, Driver, LlmPlugin, ObserverPlugin, Plugin, ReactPlugin, StopReason, ToolsPlugin,
+    WorldSnapshot,
 };
+pub use crate::agent_skill::{Skill, SkillPlan};
 
 /// demo 或二进制通常希望引入作用域的名字。
 pub mod prelude {
     pub use crate::{
-        App, Driver, EchoTool, Entity, LlmPlugin, LlmService, Observer, ObserverPlugin, React,
-        ReactAgent, ReactPlugin, StopReason, StreamChunk, System, SystemContext, SystemSpec,
-        ToolContext, ToolRegistry, ToolsPlugin, Work, World,
+        Access, App, CommandBuffer, Driver, EchoTool, Entity, Feedback, Learning, LearningPolicy,
+        LearningSystem, LlmPlugin, LlmService, Observer, ObserverPlugin, React, ReactAgent,
+        ReactPlugin, Shard, StopReason, StreamChunk, System, SystemContext, SystemSpec,
+        ToolContext, ToolRegistry, ToolsPlugin, Work, World, WorldSnapshot, WorldView,
     };
 }

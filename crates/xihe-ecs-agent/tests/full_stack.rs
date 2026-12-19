@@ -181,7 +181,9 @@ async fn a_parallel_fan_out_replays_end_to_end_without_re_running_tools() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use xihe::agent_llm::{GenerationRequest, GenerationResponse, LlmError, Provider, Role, ToolCall};
+    use xihe::agent_llm::{
+        GenerationRequest, GenerationResponse, LlmError, Provider, Role, ToolCall,
+    };
     use xihe::{FanOut, FanOutResult, FanOutTask, FnTool, Journal, ReplayProvider, ToolOutcome};
 
     // 每个智能体发布一次（一个工具轮）然后作答，且回答文本取决于

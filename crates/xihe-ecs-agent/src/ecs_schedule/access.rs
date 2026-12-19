@@ -1,14 +1,60 @@
 //! 系统被允许触碰世界的哪些部分。
 
+use crate::ecs_core::Shard;
 use std::any::TypeId;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+
+// 所有操作使用同一顺序。相同 Rust 类型的组件和资源各有独立的键。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Key {
+    Component(TypeId),
+    Resource(TypeId),
+}
+
+// 固定批次在编排时确定每个槽位交给谁。一个写者或多个读者由冲突检查保证。
+// 仅保存声明，实际存在的分片由每一代目录决定。
+pub(super) type Owners = BTreeMap<(Key, Option<Shard>), Vec<usize>>;
+
+#[derive(Debug)]
+pub(super) struct BatchAccess {
+    pub union: Access,
+    pub owners: Option<Owners>,
+}
+
+impl BatchAccess {
+    pub fn new<'a>(union: Access, requests: impl ExactSizeIterator<Item = &'a Access>) -> Self {
+        if requests.len() <= 1 || union.all_read || union.is_exclusive() {
+            return Self {
+                union,
+                owners: None,
+            };
+        }
+        let mut owners = Owners::new();
+        for (index, access) in requests.enumerate() {
+            for (&key, modes) in access.columns() {
+                match key {
+                    Key::Component(_) => {
+                        for shard in Shard::all().filter(|shard| modes.selected & shard.bit() != 0)
+                        {
+                            owners.entry((key, Some(shard))).or_default().push(index);
+                        }
+                    }
+                    Key::Resource(_) => owners.entry((key, None)).or_default().push(index),
+                }
+            }
+        }
+        Self {
+            union,
+            owners: Some(owners),
+        }
+    }
+}
 
 /// [`System`](crate::ecs_schedule::System) 声明的世界访问权限。
 ///
-/// 调度器从不解析系统代码；它信任此声明来决定哪些系统可共享
-/// 一个并行阶段。声明过多是安全的（系统只是单独运行），
-/// 声明过少则是用户错误：通过世界句柄写入的系统必须说明这一点，
-/// 否则两个系统可能同时写入同一个组件。
+/// 该声明同时决定并行阶段的兼容性和系统视图能获取的列。通用 read/write
+/// 覆盖同类型的组件和资源。精确声明可以让这两个存储独立运行。
 ///
 /// ```
 /// use xihe::ecs_schedule::Access;
@@ -25,21 +71,165 @@ use std::collections::HashSet;
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Access {
+    // 系统每帧只克隆一个共享声明，构建或覆盖声明时才复制类型集合。
+    types: Arc<Types>,
+    pub(crate) all_read: bool,
+    all_write: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Types {
+    tracked: Vec<TypeId>,
     reads: HashSet<TypeId>,
     writes: HashSet<TypeId>,
-    all_read: bool,
-    all_write: bool,
+    columns: BTreeMap<Key, Modes>,
+}
+
+// 每个比特对应一个分片。资源和整列声明使用完整掩码。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Modes {
+    pub(crate) selected: u16,
+    pub(crate) written: u16,
+}
+
+impl Modes {
+    fn merge(&mut self, other: Self) {
+        self.selected |= other.selected;
+        self.written |= other.written;
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.written & other.selected != 0 || other.written & self.selected != 0
+    }
+
+    pub(crate) fn mode(self, shard: Shard) -> Option<bool> {
+        (self.selected & shard.bit() != 0).then_some(self.written & shard.bit() != 0)
+    }
 }
 
 impl Access {
     /// 不触碰任何东西，因此永不冲突。
     pub fn empty() -> Self {
-        Self {
-            reads: HashSet::new(),
-            writes: HashSet::new(),
-            all_read: false,
-            all_write: false,
+        Self::default()
+    }
+
+    /// 仅读取 T 组件列。
+    pub fn read_component<T: 'static>() -> Self {
+        Self::empty().and_read_component::<T>()
+    }
+
+    /// 写入 T 组件列。
+    pub fn write_component<T: 'static>() -> Self {
+        Self::empty().and_write_component::<T>()
+    }
+
+    /// 仅读取 T 资源。
+    pub fn read_resource<T: 'static>() -> Self {
+        Self::empty().and_read_resource::<T>()
+    }
+
+    /// 写入 T 资源。
+    pub fn write_resource<T: 'static>() -> Self {
+        Self::empty().and_write_resource::<T>()
+    }
+
+    pub(crate) fn columns(&self) -> &BTreeMap<Key, Modes> {
+        &self.types.columns
+    }
+
+    pub(crate) fn declares_resource_write<T: 'static>(&self) -> bool {
+        self.columns()
+            .get(&Key::Resource(TypeId::of::<T>()))
+            .is_some_and(|modes| modes.written != 0)
+    }
+
+    fn add(self, key: Key, write: bool) -> Self {
+        self.select(key, u16::MAX, write)
+    }
+
+    pub(super) fn select(mut self, key: Key, mask: u16, write: bool) -> Self {
+        let types = Arc::make_mut(&mut self.types);
+        let (Key::Component(id) | Key::Resource(id)) = key;
+        if write {
+            types.writes.insert(id);
+        } else {
+            types.reads.insert(id);
         }
+        types.columns.entry(key).or_default().merge(Modes {
+            selected: mask,
+            written: if write { mask } else { 0 },
+        });
+        self
+    }
+
+    // 在不改变资源权限的情况下，将显式声明的组件限制在实体所属分片。
+    pub(crate) fn on_shard(&self, shard: Shard) -> Self {
+        debug_assert!(!self.all_read && !self.all_write);
+        let mut access = self.clone();
+        for (key, modes) in &mut Arc::make_mut(&mut access.types).columns {
+            if matches!(key, Key::Component(_)) {
+                modes.selected &= shard.bit();
+                modes.written &= shard.bit();
+            }
+        }
+        access
+    }
+
+    // 版本订阅用于运行时的整列索引。在移交分片的同一临界区内取得令牌。
+    pub(crate) fn tracked_component<T: 'static>() -> Self {
+        Self::empty().and_tracked_component::<T>()
+    }
+
+    pub(crate) fn and_tracked_component<T: 'static>(self) -> Self {
+        let mut access = self.and_read_component::<T>();
+        Arc::make_mut(&mut access.types)
+            .tracked
+            .push(TypeId::of::<T>());
+        access
+    }
+
+    pub(super) fn tracks(&self, id: TypeId) -> bool {
+        self.types.tracked.contains(&id)
+    }
+
+    /// 读取一个分片中的 T 组件。
+    pub fn read_shard<T: 'static>(shard: Shard) -> Self {
+        Self::empty().and_read_shard::<T>(shard)
+    }
+
+    /// 修改一个分片中的 T 组件。
+    pub fn write_shard<T: 'static>(shard: Shard) -> Self {
+        Self::empty().and_write_shard::<T>(shard)
+    }
+
+    /// 再读取一个组件分片。
+    pub fn and_read_shard<T: 'static>(self, shard: Shard) -> Self {
+        self.select(Key::Component(TypeId::of::<T>()), shard.bit(), false)
+    }
+
+    /// 再修改一个组件分片。
+    pub fn and_write_shard<T: 'static>(self, shard: Shard) -> Self {
+        self.select(Key::Component(TypeId::of::<T>()), shard.bit(), true)
+    }
+
+    /// 添加一个组件列的共享访问。
+    pub fn and_read_component<T: 'static>(self) -> Self {
+        self.add(Key::Component(TypeId::of::<T>()), false)
+    }
+
+    /// 添加一个组件列的独占访问。
+    pub fn and_write_component<T: 'static>(self) -> Self {
+        self.add(Key::Component(TypeId::of::<T>()), true)
+    }
+
+    /// 添加一个资源的共享访问。
+    pub fn and_read_resource<T: 'static>(self) -> Self {
+        self.add(Key::Resource(TypeId::of::<T>()), false)
+    }
+
+    /// 添加一个资源的独占访问。
+    pub fn and_write_resource<T: 'static>(self) -> Self {
+        self.add(Key::Resource(TypeId::of::<T>()), true)
     }
 
     /// 恰好读取一个组件或资源类型。
@@ -70,30 +260,43 @@ impl Access {
     }
 
     /// 添加对 `T` 的读取。
-    pub fn and_read<T: 'static>(mut self) -> Self {
-        self.reads.insert(TypeId::of::<T>());
-        self
+    pub fn and_read<T: 'static>(self) -> Self {
+        self.and_read_component::<T>().and_read_resource::<T>()
     }
 
     /// 添加对 `T` 的写入。
-    pub fn and_write<T: 'static>(mut self) -> Self {
-        self.writes.insert(TypeId::of::<T>());
-        self
+    pub fn and_write<T: 'static>(self) -> Self {
+        self.and_write_component::<T>().and_write_resource::<T>()
     }
 
     /// 将 `other` 加入此声明。
     pub fn merged(mut self, other: &Self) -> Self {
-        self.reads.extend(other.reads.iter());
-        self.writes.extend(other.writes.iter());
+        let types = Arc::make_mut(&mut self.types);
+        types.reads.extend(other.reads());
+        types.writes.extend(other.writes());
+        for (&key, &write) in other.columns() {
+            types.columns.entry(key).or_default().merge(write);
+        }
         self.all_read |= other.all_read;
         self.all_write |= other.all_write;
         self
     }
 
+    pub(crate) fn modes(&self, key: Key) -> Modes {
+        let mut modes = self.columns().get(&key).copied().unwrap_or_default();
+        if self.all_read || self.all_write {
+            modes.selected = u16::MAX;
+        }
+        if self.all_write {
+            modes.written = u16::MAX;
+        }
+        modes
+    }
+
     /// 没有访问任何东西时为 `true`。
     #[inline]
     pub fn is_empty(&self) -> bool {
-        !self.all_read && !self.all_write && self.reads.is_empty() && self.writes.is_empty()
+        !self.all_read && !self.all_write && self.columns().is_empty()
     }
 
     /// 系统可写入任何东西时为 `true`。
@@ -105,13 +308,13 @@ impl Access {
     /// 声明的读集合。
     #[inline]
     pub fn reads(&self) -> &HashSet<TypeId> {
-        &self.reads
+        &self.types.reads
     }
 
     /// 声明的写集合。
     #[inline]
     pub fn writes(&self) -> &HashSet<TypeId> {
-        &self.writes
+        &self.types.writes
     }
 
     /// 两个声明不能同时运行时为 `true`。
@@ -122,13 +325,14 @@ impl Access {
         if self.all_write || other.all_write {
             return true;
         }
-        if self.all_read || other.all_read {
-            // 未指明的读者与任何写者冲突。
-            return !self.writes.is_empty() || !other.writes.is_empty();
-        }
-        !self.writes.is_disjoint(&other.writes)
-            || !self.writes.is_disjoint(&other.reads)
-            || !self.reads.is_disjoint(&other.writes)
+        (self.all_read && !other.writes().is_empty())
+            || (other.all_read && !self.writes().is_empty())
+            || self.columns().iter().any(|(key, write)| {
+                other
+                    .columns()
+                    .get(key)
+                    .is_some_and(|other| write.overlaps(*other))
+            })
     }
 
     /// 两个声明可共享一个并行阶段时为 `true`。

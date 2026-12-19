@@ -17,9 +17,109 @@ pub enum PtyMessage {
     Exit,
 }
 
+/// PTY 的共享写端。键盘、粘贴和 Agent 提交使用同一把锁，避免在检查与写入之间插入输入。
+#[derive(Clone)]
+pub struct PtyWriter(Arc<Mutex<WriterState>>);
+
+struct WriterState {
+    output: Box<dyn Write + Send>,
+    prompt: Option<u64>,
+    input: InputState,
+}
+
+#[derive(PartialEq)]
+enum InputState {
+    Empty,
+    Editing,
+    Submitted,
+    Agent(String),
+}
+
+impl WriterState {
+    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.output.write_all(bytes)?;
+        self.output.flush()
+    }
+}
+
+impl PtyWriter {
+    /// 将 PTY 写端与提示符状态绑定。首次看到提示符之前禁止提交。
+    pub fn new(output: Box<dyn Write + Send>) -> Self {
+        Self(Arc::new(Mutex::new(WriterState {
+            output,
+            prompt: None,
+            input: InputState::Empty,
+        })))
+    }
+
+    /// 用户输入立即使当前提示符失效，不能通过光标移动或删除回显再放行。
+    pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
+        let mut state = self.0.lock().expect("pty writer lock");
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        // 键入的内容可能排在前台进程退出之后才被 shell 读取。即使看到新提示符，
+        // 也要等到用户提交或取消这行后才能重新允许注入。
+        state.input = InputState::Editing;
+        state.send(bytes)?;
+        if matches!(bytes.last(), Some(b'\r' | b'\n' | 0x03)) {
+            state.input = InputState::Submitted;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reply(&self, bytes: &[u8]) -> io::Result<()> {
+        self.0.lock().expect("pty writer lock").send(bytes)
+    }
+
+    // 只在新的 OSC 133 A 上重置。B 可由行编辑器重绘触发，不能据此清除编辑状态。
+    pub(crate) fn new_prompt(&self, id: u64) {
+        let mut state = self.0.lock().expect("pty writer lock");
+        if state.prompt.is_some_and(|old| id > old)
+            && matches!(state.input, InputState::Submitted | InputState::Agent(_))
+        {
+            state.input = InputState::Empty;
+        }
+        state.prompt = Some(id);
+    }
+
+    pub(crate) fn submit(&self, prompt: u64, command: &str) -> io::Result<()> {
+        let mut state = self.0.lock().expect("pty writer lock");
+        if state.prompt != Some(prompt) || state.input != InputState::Empty {
+            return Err(io::Error::other(
+                "terminal input changed; start a fresh prompt first",
+            ));
+        }
+        state.input = InputState::Editing;
+        state.send(format!("{command}\n").as_bytes())?;
+        state.input = InputState::Agent(command.to_owned());
+        Ok(())
+    }
+
+    // D 标记先于新提示符出现。即使 UI 尚未发布快照，也立即撤销中断权限。
+    pub(crate) fn finished(&self, prompt: u64) {
+        let mut state = self.0.lock().expect("pty writer lock");
+        if state.prompt == Some(prompt) && matches!(state.input, InputState::Agent(_)) {
+            state.input = InputState::Submitted;
+        }
+    }
+
+    pub(crate) fn interrupt_if_owned(&self, prompt: u64, command: &str) -> io::Result<bool> {
+        let mut state = self.0.lock().expect("pty writer lock");
+        if state.prompt != Some(prompt)
+            || !matches!(&state.input, InputState::Agent(owned) if owned == command)
+        {
+            return Ok(false);
+        }
+        state.input = InputState::Submitted;
+        state.send(b"\x03")?;
+        Ok(true)
+    }
+}
+
 /// 一个活着的 shell 会话。
 pub struct PtySession {
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    writer: PtyWriter,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     killer: Box<dyn ChildKiller + Send + Sync>,
@@ -63,7 +163,12 @@ impl PtySession {
     ) -> io::Result<Self> {
         let pty = native_pty_system();
         let pair = pty
-            .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .openpty(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
             .map_err(io::Error::other)?;
 
         let mut cmd = CommandBuilder::new(shell);
@@ -84,9 +189,8 @@ impl PtySession {
         if let Some(dir) = &integration_dir {
             match name.as_str() {
                 "zsh" => {
-                    let user_zdotdir = std::env::var("ZDOTDIR").unwrap_or_else(|_| {
-                        std::env::var("HOME").unwrap_or_else(|_| ".".into())
-                    });
+                    let user_zdotdir = std::env::var("ZDOTDIR")
+                        .unwrap_or_else(|_| std::env::var("HOME").unwrap_or_else(|_| ".".into()));
                     cmd.env("ZDOTDIR", dir);
                     cmd.env("__XIHE_USER_ZDOTDIR", user_zdotdir);
                 }
@@ -100,7 +204,7 @@ impl PtySession {
 
         let child = pair.slave.spawn_command(cmd).map_err(io::Error::other)?;
         let killer = child.clone_killer();
-        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(io::Error::other)?));
+        let writer = PtyWriter::new(pair.master.take_writer().map_err(io::Error::other)?);
         let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
 
         std::thread::spawn(move || {
@@ -126,26 +230,35 @@ impl PtySession {
             }
         });
 
-        Ok(Self { writer, master: pair.master, child, killer, integration_dir })
+        Ok(Self {
+            writer,
+            master: pair.master,
+            child,
+            killer,
+            integration_dir,
+        })
     }
 
     /// 向 shell 写入输入（按键或注入的命令）。
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
-        let mut writer = self.writer.lock().unwrap();
-        writer.write_all(bytes)?;
-        writer.flush()
+        self.writer.write_input(bytes)
     }
 
     /// 通知内核窗口尺寸变化。
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
         self.master
-            .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
             .map_err(io::Error::other)
     }
 
     /// 共享写端：终端仿真器的应答（如 DSR）也要写回 PTY。
-    pub fn writer(&self) -> Arc<Mutex<Box<dyn Write + Send>>> {
-        Arc::clone(&self.writer)
+    pub fn writer(&self) -> PtyWriter {
+        self.writer.clone()
     }
 }
 
@@ -162,16 +275,18 @@ impl Drop for PtySession {
 fn write_integration(shell: &str) -> io::Result<PathBuf> {
     static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nonce = SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "xihe-shell-{}-{nonce}-{shell}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("xihe-shell-{}-{nonce}-{shell}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let script = match shell {
         "zsh" => include_str!("integration/xihe.zsh"),
         _ => include_str!("integration/xihe.bash"),
     };
-    let file = if shell == "zsh" { ".zshrc" } else { "xihe.bash" };
+    let file = if shell == "zsh" {
+        ".zshrc"
+    } else {
+        "xihe.bash"
+    };
     std::fs::write(dir.join(file), script)?;
     Ok(dir)
 }

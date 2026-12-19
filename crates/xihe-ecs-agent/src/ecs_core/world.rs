@@ -5,9 +5,15 @@ use crate::ecs_core::entity::{Entities, Entity};
 use crate::ecs_core::query::{Fetch, Query};
 use crate::ecs_core::resources::Resources;
 use crate::ecs_core::storage::Storages;
+use std::any::TypeId;
+use std::sync::Arc;
 
 /// 已分配实体槽位的硬上限（`u32` 索引空间减去哨兵值）。
 pub const MAX_ENTITIES: usize = u32::MAX as usize - 1;
+
+// 只有内置元组可以证明插入只涉及声明的组件。外部 Bundle 仍可任意修改 World。
+#[doc(hidden)]
+pub struct TupleBundle<T>(std::marker::PhantomData<fn(T) -> T>);
 
 /// 一起插入的组件，通常在 spawn 时。
 ///
@@ -16,6 +22,22 @@ pub const MAX_ENTITIES: usize = u32::MAX as usize - 1;
 pub trait Bundle: Send {
     /// 将每个成员插入 `entity`。
     fn insert_into(self, world: &mut World, entity: Entity);
+
+    #[doc(hidden)]
+    fn tuple_bundle() -> Option<TupleBundle<Self>>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
+    /// 延迟创建实体时可能插入的组件类型。未知时，后续访问任意组件的阶段均会先提交。
+    fn component_types() -> Option<Vec<TypeId>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 macro_rules! impl_bundle {
@@ -25,6 +47,14 @@ macro_rules! impl_bundle {
                 #[allow(non_snake_case)]
                 let ($($name,)*) = self;
                 $(world.insert(entity, $name);)+
+            }
+
+            fn tuple_bundle() -> Option<TupleBundle<Self>> {
+                Some(TupleBundle(std::marker::PhantomData))
+            }
+
+            fn component_types() -> Option<Vec<TypeId>> {
+                Some(vec![$(TypeId::of::<$name>()),+])
             }
         }
     };
@@ -72,14 +102,17 @@ impl<'w> ReadContext<'w> {
 
 /// 拥有一次模拟的每个实体、组件与资源。
 ///
-/// `World` 是纯数据：无锁、无 `unsafe`、无异步。并发是驱动器
-/// （`xihe::ecs_schedule` 与 `xihe::agent_runtime`）的属性，它通过 `RwLock` 共享世界，
-/// 且只向系统交出共享或独占访问。
+/// 独立世界同步持有所有数据。驱动器可在实体结构稳定时借出各类型的列，
+/// 只有独占的完整世界可以分配或回收实体。
 #[derive(Debug, Default)]
 pub struct World {
-    entities: Entities,
-    storages: Storages,
-    resources: Resources,
+    pub(crate) entities: Arc<Entities>,
+    #[cfg(feature = "persist")]
+    pub(crate) checkpoint: crate::effects::Binding,
+    #[cfg(feature = "persist")]
+    pub(crate) partial_view: bool,
+    pub(crate) storages: Storages,
+    pub(crate) resources: Resources,
 }
 
 impl World {
@@ -88,11 +121,30 @@ impl World {
         Self::default()
     }
 
+    pub(crate) fn with_entities(
+        entities: Arc<Entities>,
+        #[cfg(feature = "persist")] checkpoint: crate::effects::Binding,
+    ) -> Self {
+        Self {
+            entities,
+            #[cfg(feature = "persist")]
+            checkpoint,
+            #[cfg(feature = "persist")]
+            partial_view: false,
+            storages: Storages::new(),
+            resources: Resources::new(),
+        }
+    }
+
     // --- 实体 -----------------------------------------------------------
+
+    fn index_mut(&mut self) -> &mut Entities {
+        Arc::get_mut(&mut self.entities).expect("entity changes require structural access")
+    }
 
     /// 分配一个裸实体。
     pub fn spawn(&mut self) -> Entity {
-        self.entities.alloc()
+        self.index_mut().alloc()
     }
 
     /// 分配一个实体并用 [`Bundle`] 填充它。
@@ -104,7 +156,7 @@ impl World {
 
     /// 分配 `count` 个实体。
     pub fn spawn_many(&mut self, count: usize) -> Vec<Entity> {
-        self.entities.alloc_many(count)
+        self.index_mut().alloc_many(count)
     }
 
     /// 释放一个实体并丢弃其组件。它原本存活时为 `true`。
@@ -113,7 +165,7 @@ impl World {
             return false;
         }
         self.storages.remove_entity(entity);
-        self.entities.dealloc(entity)
+        self.index_mut().dealloc(entity)
     }
 
     /// 释放每个存活实体，保留资源。返回被丢弃的数量。
@@ -157,14 +209,19 @@ impl World {
 
     // --- 组件 ---------------------------------------------------------
 
-    /// 插入 `component`，返回它替换掉的值。
+    /// 插入 `component`，返回它替换掉的值。忽略失效的实体句柄。
     pub fn insert<T: Component>(&mut self, entity: Entity, component: T) -> Option<T> {
+        if !self.is_alive(entity) {
+            return None;
+        }
         self.storages.insert(entity, component)
     }
 
     /// 将整个 [`Bundle`] 插入一个已有实体。
     pub fn insert_bundle<B: Bundle>(&mut self, entity: Entity, bundle: B) {
-        bundle.insert_into(self, entity);
+        if self.is_alive(entity) {
+            bundle.insert_into(self, entity);
+        }
     }
 
     /// 共享组件引用。
@@ -231,13 +288,7 @@ impl World {
     where
         F: FnMut(Entity, &mut T),
     {
-        self.storages.with_taken::<T, ()>(|set, _others| {
-            for index in 0..set.len() {
-                if let Some((entity, component)) = set.slot_at_mut(index) {
-                    f(entity, component);
-                }
-            }
-        });
+        self.storages.edit(|entity, value, _| f(entity, value));
     }
 
     /// [`World::edit`] 外加一个覆盖其他组件的 [`ReadContext`]。
@@ -246,18 +297,15 @@ impl World {
         F: FnMut(Entity, &mut T, &ReadContext<'_>),
     {
         let resources = &self.resources;
-        self.storages.with_taken::<T, ()>(|set, others| {
-            for index in 0..set.len() {
-                let (entity, component) = match set.slot_at_mut(index) {
-                    Some(slot) => slot,
-                    None => continue,
-                };
-                let ctx = ReadContext {
-                    storages: others,
+        self.storages.edit(|entity, value, storages| {
+            f(
+                entity,
+                value,
+                &ReadContext {
+                    storages,
                     resources,
-                };
-                f(entity, component, &ctx);
-            }
+                },
+            );
         });
     }
 
@@ -320,11 +368,13 @@ impl World {
         }
     }
 
-    /// 丢弃每个实体、组件与资源。
+    /// 丢弃每个实体、组件与资源。保留槽位世代，防止旧命令命中新实体。
     pub fn clear(&mut self) {
-        self.entities = Entities::default();
+        self.index_mut().clear();
         self.storages.clear();
         self.resources.clear();
+        #[cfg(feature = "persist")]
+        self.checkpoint.set(None);
     }
 }
 
