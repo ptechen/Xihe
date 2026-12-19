@@ -51,6 +51,32 @@ async fn evaluation_uses_paired_cases_without_replaying_or_leaking_answers() {
 }
 
 #[tokio::test]
+async fn comparison_requires_both_runs_to_finish() {
+    let suite = Benchmark::new("solve", vec![lookup("a")]).unwrap();
+    let exhausted = suite
+        .run(None, |_| {
+            LlmService::from_provider(MockProvider::with_script(
+                (0..8).map(|_| Reply::tool("lookup", json!({"key":"a"}))),
+            ))
+        })
+        .await
+        .unwrap();
+    let mut success = suite.run(None, correct).await.unwrap();
+    assert!(!exhausted.samples[0].finished);
+    assert!(!success.improves(&exhausted));
+
+    let wrong = suite
+        .run(None, |_| {
+            LlmService::from_provider(MockProvider::text("wrong"))
+        })
+        .await
+        .unwrap();
+    assert!(success.improves(&wrong));
+    success.samples[0].finished = false;
+    assert!(!success.improves(&wrong));
+}
+
+#[tokio::test]
 async fn bad_fixture_calls_and_invalid_grades_are_detected() {
     let suite = Benchmark::new("", vec![lookup("a")]).unwrap();
     let report = suite.run(None, |_| correct("different")).await.unwrap();

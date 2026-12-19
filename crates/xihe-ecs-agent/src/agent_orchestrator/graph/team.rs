@@ -95,14 +95,17 @@ impl TaskGraph {
         }
     }
 
+    pub(super) fn failed_goal(&self) -> Option<&Goal> {
+        self.goal
+            .as_ref()
+            .filter(|goal| matches!(self.state(&goal.target), Some(TaskState::Failed(_))))
+    }
+
     pub(super) fn replan(&mut self, world: &World) -> bool {
-        let Some(goal) = self.goal.as_ref() else {
+        let Some(goal) = self.failed_goal() else {
             return false;
         };
-        if goal.remaining == 0
-            || self.nodes.values().any(|n| n.state == TaskState::Running)
-            || !matches!(self.state(&goal.target), Some(TaskState::Failed(_)))
-        {
+        if goal.remaining == 0 || self.nodes.values().any(|n| n.state == TaskState::Running) {
             return false;
         }
         let mut goal = goal.clone();

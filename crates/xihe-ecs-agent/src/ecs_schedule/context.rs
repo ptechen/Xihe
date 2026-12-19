@@ -105,7 +105,8 @@ impl Boundary {
 /// 这是在并行阶段中将它派生到 tokio worker 上的要求。
 #[derive(Clone)]
 pub struct SystemContext {
-    pub(crate) woken: Arc<[crate::Entity]>,
+    // None 为普通帧，Some([]) 为没有新通知的事件帧，后者仍可交付积压通知。
+    pub(crate) woken: Option<Arc<[crate::Entity]>>,
     /// 共享世界。
     pub world: WorldHandle,
     /// 默认在帧末提交的延迟变更。
@@ -128,7 +129,7 @@ impl SystemContext {
         Self {
             world,
             commands: CommandQueue::default(),
-            woken: Arc::default(),
+            woken: None,
             access: None,
             boundary: Weak::new(),
             #[cfg(feature = "persist")]
@@ -141,7 +142,7 @@ impl SystemContext {
 
     /// 本事件帧共享的脏实体索引。直接读取时仍需核对实体世代。普通驱动器返回空列表。
     pub fn woken(&self) -> &[crate::Entity] {
-        &self.woken
+        self.woken.as_deref().unwrap_or_default()
     }
 
     pub(crate) fn for_system(&self, access: &Access) -> Self {

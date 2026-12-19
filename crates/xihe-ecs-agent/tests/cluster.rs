@@ -109,6 +109,67 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
 }
 
 #[tokio::test]
+async fn standby_handles_handshake_disconnect_but_not_invalid_server_identity() {
+    let broker = Coordinator::open(":memory:", Duration::from_secs(5)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (server_key, certificate) = identity("localhost");
+    let (worker_key, client_cert) = identity("worker");
+    let stop = StopToken::new();
+    let shutdown = stop.clone();
+    let server = tokio::spawn(async move {
+        broker
+            .serve(
+                listener,
+                server_key,
+                vec![Enrollment {
+                    worker: "w".into(),
+                    capability: "read".into(),
+                    certificate: client_cert,
+                }],
+                shutdown,
+            )
+            .await
+    });
+
+    let cut = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary = cut.local_addr().unwrap();
+    let disconnect = tokio::spawn(async move {
+        let (mut socket, _) = cut.accept().await.unwrap();
+        // 收到 ClientHello 后断开，确保 TCP 已连接但尚未发送业务请求。
+        assert!(
+            tokio::io::AsyncReadExt::read(&mut socket, &mut [0; 4096])
+                .await
+                .unwrap()
+                > 0
+        );
+    });
+    let worker = RemoteWorker::new(primary, "localhost".into(), certificate.clone(), worker_key)
+        .unwrap()
+        .with_standby(addr);
+    assert_eq!(
+        worker.run_once(|_| async { unreachable!() }).await.unwrap(),
+        None
+    );
+    disconnect.await.unwrap();
+
+    let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (key, _) = identity("other");
+    let wrong_name = RemoteWorker::new(addr, "wrong.test".into(), certificate, key)
+        .unwrap()
+        .with_standby(unused.local_addr().unwrap());
+    assert!(
+        wrong_name
+            .run_once(|_| async { unreachable!() })
+            .await
+            .is_err()
+    );
+    assert!(futures::poll!(Box::pin(unused.accept())).is_pending());
+    stop.stop("done");
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn standby_uses_the_same_durable_queue_and_stops_after_ack() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("jobs.sqlite");

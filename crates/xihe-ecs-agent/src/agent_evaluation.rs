@@ -158,7 +158,7 @@ impl Report {
         costs
     }
 
-    /// 配对任务逐项无质量退化，且至少一项质量提升或开销严格改善。耗时只用于观测。
+    /// 配对任务双方均完成、逐项无质量退化，且至少一项质量提升或开销严格改善。耗时只用于观测。
     pub fn improves(&self, base: &Self) -> bool {
         if !std::sync::Arc::ptr_eq(&self.suite, &base.suite)
             || self.samples.is_empty()
@@ -171,7 +171,9 @@ impl Report {
             let Some(actual) = next.actual_model() else {
                 return false;
             };
-            if next.case != old.case
+            if !next.finished
+                || !old.finished
+                || next.case != old.case
                 || next.model != old.model
                 || old.actual_model() != Some(actual)
                 || next.provider != old.provider
@@ -367,11 +369,10 @@ impl Competition {
                 continue;
             }
             let next = suite.run(Some(&skill), &mut service).await?;
-            if reports[0].samples.iter().all(|s| s.finished)
-                && next
-                    .samples
-                    .iter()
-                    .all(|s| s.passed && s.trace == skill.tools())
+            if next
+                .samples
+                .iter()
+                .all(|s| s.passed && s.trace == skill.tools())
                 && next.costs()[0] == 0
                 && next.improves(&reports[0])
             {

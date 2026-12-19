@@ -66,6 +66,40 @@ async fn failure_can_change_the_team_and_dependency_path_without_repeating_compl
 }
 
 #[tokio::test]
+async fn revoked_goal_does_not_launch_obsolete_prerequisites() {
+    for budget in [0, 1] {
+        let mut app = App::new();
+        let reader = add(app.world_mut(), "reader", "read", 1, &[]);
+        let writer = add(app.world_mut(), "writer", "report", 1, &["read"]);
+        add(app.world_mut(), "backup", "report", 3, &[]);
+        let graph = TaskGraph::plan(app.world(), "report", "work", budget).unwrap();
+        app.world_mut().remove::<WorkerProfile>(writer);
+        let model = MockProvider::text("done");
+        app.insert_resource(graph)
+            .insert_resource(LlmService::from_provider(model.clone()));
+        app.add_system(SystemSpec::new("graph", GraphDriver));
+        app.add(ReactPlugin::new(4)).await.unwrap();
+        assert_eq!(app.run(6).await.unwrap(), StopReason::Settled);
+        assert_eq!(
+            app.world().get::<ReactAgent>(reader).unwrap().status(),
+            AgentStatus::Idle
+        );
+        assert_eq!(model.call_count(), budget);
+        let graph = app.world().resource::<TaskGraph>().unwrap();
+        assert_eq!(graph.replans(), budget);
+        if budget == 0 {
+            assert!(matches!(graph.state("report"), Some(TaskState::Failed(_))));
+        } else {
+            assert_eq!(graph.worker("report"), Some("backup"));
+            assert_eq!(
+                graph.state("report"),
+                Some(&TaskState::Finished("done".into()))
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn revoked_capability_is_checked_again_before_dispatch() {
     let mut app = App::new();
     let id = add(app.world_mut(), "a", "report", 1, &[]);

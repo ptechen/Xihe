@@ -84,6 +84,12 @@ pub trait System: Send + Sync {
         None
     }
 
+    /// 供调度器保留尚未到期的 on_wake 通知。普通系统不订阅通知。
+    #[doc(hidden)]
+    fn deferred_wakes(&mut self) -> Option<&mut std::collections::BTreeSet<crate::Entity>> {
+        None
+    }
+
     /// 提供可由调度器提前分配数据的同步计算。普通异步系统保留原来的运行方式。
     fn compute_task(&self) -> Option<ComputeTask> {
         None

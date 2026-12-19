@@ -3,6 +3,7 @@ use super::*;
 use crate::ecs_schedule::StopToken;
 use std::{
     collections::{BTreeMap, HashSet},
+    io::ErrorKind,
     net::SocketAddr,
     sync::Arc,
 };
@@ -200,12 +201,18 @@ impl RemoteWorker {
                 let Ok(socket) = TcpStream::connect(address).await else {
                     return Ok(None);
                 };
-                // 已明确返回的证书验证错误必须直接传给调用者。
-                self.tls
-                    .connect(self.server.clone(), socket)
-                    .await
-                    .map(Some)
-                    .map_err(error)
+                // 握手期间的传输中断允许换入口。证书和协议错误直接返回。
+                match self.tls.connect(self.server.clone(), socket).await {
+                    Ok(stream) => Ok(Some(stream)),
+                    Err(err) => match err.kind() {
+                        ErrorKind::UnexpectedEof
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::BrokenPipe
+                        | ErrorKind::TimedOut => Ok(None),
+                        _ => Err(error(err)),
+                    },
+                }
             },
         )
         .await?;

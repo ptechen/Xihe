@@ -30,7 +30,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 tempfile = "3"
-tokio = { workspace = true, features = ["full"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
 
 [features]
 default = ["std-driver"]

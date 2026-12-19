@@ -210,8 +210,9 @@ The per-case timeout defaults to 60 seconds.
 tokens. `Learning::compete` deduplicates discovered and supplied sequences,
 including longer alternatives. A competition needs at least two cases and
 at least `validation_successes` cases. Each candidate must use its declared
-sequence and pass every case without tool errors or denials. Comparisons
-require matching providers, configured models and a completed baseline.
+sequence and pass every case without tool errors or denials.
+`Report::improves` requires matching providers and configured models.
+Both the baseline and the candidate must finish every case.
 `Measurement::response_models` records the model returned on each turn.
 For each case, the baseline and candidate must use the same actual model
 on every turn. Missing model IDs or mixed models prevent promotion.
@@ -400,6 +401,12 @@ pending wake. All wake systems share the same frame batch and skip stale
 entity generations. If a stop skips part of a frame, the batch is queued
 again for the next `run_events` after `reset_stop_token()`. Handlers with
 external effects need their own deduplication.
+
+Each periodic `on_wake` handler keeps its own set of notified entities until
+it runs. Repeated marks coalesce for that handler. With `every_frames(n)`,
+pending notifications advance the event loop to the next due frame, counting
+against the frame budget across calls to `run_events`. With `every_millis(ms)`,
+an idle loop sleeps until the earliest deadline or new work arrives.
 
 Active `Work` keeps frames running. Ordinary systems still run each frame.
 Only wake systems restrict their component lookups to notified entities.
@@ -594,7 +601,8 @@ app.run(16).await?;
 
 The planner estimates each offer's cost by adding prerequisite costs and
 breaks ties by worker name. Shared prerequisites execute once. The driver
-checks offers before dispatch and can replan after pending workers finish.
+checks offers before dispatch. If the goal fails, the driver stops launching
+prerequisites from the old plan and waits for running tasks before replanning.
 It excludes failed assignments, reuses completed results and considers
 new offers. The last argument to `plan` is the replan budget. Use zero for
 work that cannot safely repeat. Unresolved writes block automatic replanning.
@@ -712,7 +720,8 @@ lease fails the job. `Job::idempotent(n)`
 allows up to `n` attempts including the first when a lease expires. External
 effects can outlive the lease, so use the job ID for downstream deduplication.
 
-`with_standby` adds a fallback for connection failures. Each job tries the
+`with_standby` adds a fallback for connection failures, including a
+disconnect during the TLS handshake. Each job tries the
 endpoint that last granted or renewed its lease first, sharing the remaining
 connection time across endpoints. Certificate errors stop the request.
 All endpoints must share the SQLite queue, lease settings, server identity

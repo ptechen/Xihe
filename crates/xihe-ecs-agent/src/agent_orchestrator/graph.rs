@@ -379,6 +379,9 @@ impl TaskGraph {
             }
             children += usize::from(task.parent.is_some());
         }
+        if self.failed_goal().is_some() {
+            return false;
+        }
         self.nodes
             .values()
             .filter(|n| n.state == TaskState::Waiting)
@@ -597,6 +600,11 @@ impl TaskGraph {
                 ready.push(id);
             }
         }
+        // 目标失效后只收取在途结果。新计划的工作者可能位于其他分片，留到下一帧分派。
+        if self.failed_goal().is_some() {
+            ready.clear();
+            wake |= self.replan(world);
+        }
         ready.sort_by_key(|id| (std::cmp::Reverse(self.nodes[*id].priority), *id));
         for id in ready {
             let node = &self.nodes[id];
@@ -655,7 +663,6 @@ impl TaskGraph {
                 observer.note("task_graph", format!("{id} assigned to {worker}"));
             }
         }
-        wake |= self.replan(world);
         Work::ensure(world).set_owned("task_graph", wake, "task_graph");
         Ok(())
     }

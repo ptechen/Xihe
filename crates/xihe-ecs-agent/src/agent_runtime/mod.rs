@@ -224,7 +224,7 @@ impl App {
         self.wakes.clone()
     }
 
-    /// 常驻模式。没有 Work 时等待实体通知、外部命令或关停，睡眠不消耗帧预算。
+    /// 常驻模式。没有 Work 时等待实体通知、周期处理器到期、外部命令或关停，睡眠不消耗帧预算。
     /// 启动时已有任务需要显式标记。每个事件帧仍会运行已安装的普通系统。
     pub async fn run_events(&mut self, max_frames: u64) -> Result<StopReason, SystemError> {
         let mut driver = Driver::new(max_frames);
@@ -325,10 +325,11 @@ impl Driver {
                         break StopReason::Stopped { reason };
                     }
                     if self.events && !busy {
+                        let next_wake = app.schedule.next_wake();
                         tokio::select! {
                             biased;
                             _=app.stop.wait()=>continue,
-                            _=app.wakes.wait(&app.incoming)=>{}
+                            _=app.wakes.wait(&app.incoming, next_wake)=>{}
                         }
                     }
                     frames += 1;
@@ -342,7 +343,7 @@ impl Driver {
                     }
                     let mut batch = self.events.then(|| app.wakes.take());
                     if let Some(events) = &batch {
-                        ctx.woken = events.ids.clone();
+                        ctx.woken = Some(events.ids.clone());
                     }
                     if self.observe {
                         let frame = ctx.frame_number();

@@ -211,6 +211,8 @@ pub struct Schedule {
     // 编排时确定每个并行阶段的访问并集，仅在部分系统到期时临时缩小。
     batch_access: HashMap<usize, BatchAccess>,
     last_run: HashMap<Cow<'static, str>, tokio::time::Instant>,
+    // on_wake 的帧周期跨运行预算延续，不受普通 run 或独立调度影响。
+    event_frame: u64,
     flush: Flush,
     isolate: bool,
     failed: HashSet<String>,
@@ -229,6 +231,7 @@ impl Schedule {
             stages: Vec::new(),
             batch_access: HashMap::new(),
             last_run: HashMap::new(),
+            event_frame: 0,
             flush: Flush::Frame,
             isolate: false,
             failed: HashSet::new(),
@@ -454,6 +457,7 @@ impl Schedule {
         self.stages.clear();
         self.batch_access.clear();
         self.last_run.clear();
+        self.event_frame = 0;
         self
     }
 
@@ -496,6 +500,26 @@ impl Schedule {
         self.execute_frame(ctx).await.map(|_| ())
     }
 
+    /// 有积压的帧周期处理器需要继续推进帧，时间周期处理器可睡到下次到期。
+    pub(crate) fn next_wake(&mut self) -> Option<tokio::time::Instant> {
+        self.stages
+            .iter_mut()
+            .flat_map(Stage::systems_mut)
+            .filter_map(|spec| {
+                let period = spec.period?;
+                if self.failed.contains(spec.label.as_ref())
+                    || spec.system.deferred_wakes()?.is_empty()
+                {
+                    return None;
+                }
+                match (period, self.last_run.get(&spec.label)) {
+                    (Period::Time(duration), Some(last)) => last.checked_add(duration),
+                    _ => Some(tokio::time::Instant::now()),
+                }
+            })
+            .min()
+    }
+
     /// 正常停止仍是成功。另行告知驱动器是否有系统或阶段因停止而跳过。
     pub(crate) async fn execute_frame(&mut self, ctx: &SystemContext) -> Result<bool, SystemError> {
         #[cfg(feature = "persist")]
@@ -510,27 +534,39 @@ impl Schedule {
             scoped
         };
         let frame = ctx.frame_number();
+        if ctx.woken.is_some() {
+            self.event_frame = self.event_frame.wrapping_add(1);
+        }
+        let event = ctx.woken.as_deref().map(|ids| (self.event_frame, ids));
         tracing::debug!(frame, stages = self.stages.len(), "executing schedule");
         let mut newly_failed: Vec<String> = Vec::new();
+        let mut deferred = Vec::new();
         let mut boundary = Arc::<Boundary>::default();
         let mut completed = true;
         let stage_count = self.stages.len();
         for (index, stage) in self.stages.iter_mut().enumerate() {
+            let flags = cadence(
+                &self.last_run,
+                &self.failed,
+                stage.systems_mut(),
+                frame,
+                event,
+                |member| deferred.push((index, member)),
+            );
             match stage {
                 Stage::Sequential(specs) => {
-                    let flags = cadence(&self.last_run, specs, frame);
                     if index > 0
                         && self.flush == Flush::Frame
-                        && specs.iter().zip(&flags).any(|(spec, due)| {
-                            *due && !self.failed.contains(spec.label.as_ref())
-                                && ctx.commands.required_by(&spec.access)
-                        })
+                        && specs
+                            .iter()
+                            .zip(&flags)
+                            .any(|(spec, due)| *due && ctx.commands.required_by(&spec.access))
                     {
                         Boundary::commit(&mut boundary, ctx).await?;
                     }
                     let mut pending = specs.iter_mut().zip(flags);
                     while let Some((spec, is_due)) = pending.next() {
-                        if !is_due || self.failed.contains(spec.label.as_ref()) {
+                        if !is_due {
                             continue;
                         }
                         let mut scoped = ctx.for_system(&spec.access);
@@ -552,22 +588,17 @@ impl Schedule {
                             }
                         }
                         if ctx.is_stopping() {
-                            completed = !pending.any(|(spec, due)| {
-                                due && !self.failed.contains(spec.label.as_ref())
-                            });
+                            completed = !pending.any(|(_, due)| due);
                             break;
                         }
                     }
                 }
                 Stage::Parallel { systems, .. } => {
                     let count = systems.len();
-                    let flags = cadence(&self.last_run, systems, frame);
                     let mut due: Vec<_> = systems
                         .iter_mut()
                         .zip(flags)
-                        .filter_map(|(spec, flag)| {
-                            (flag && !self.failed.contains(spec.label.as_ref())).then_some(spec)
-                        })
+                        .filter_map(|(spec, flag)| flag.then_some(spec))
                         .collect();
                     let subset;
                     let batch = if due.len() == count {
@@ -616,6 +647,15 @@ impl Schedule {
         if self.flush == Flush::Frame {
             Boundary::commit(&mut boundary, ctx).await?;
         }
+        // 失败、中断和取消的批次由驱动器整体放回，不能在处理器中再留一份。
+        if completed {
+            for (stage, member) in deferred {
+                let spec = &mut self.stages[stage].systems_mut()[member];
+                if let Some(pending) = spec.system.deferred_wakes() {
+                    pending.extend(ctx.woken());
+                }
+            }
+        }
         self.failed.extend(newly_failed);
         Ok(completed)
     }
@@ -631,20 +671,44 @@ async fn release_work(ctx: &SystemContext, owner: &str) {
         .await;
 }
 
-/// 阶段预检只读。前置系统可能请求停止，尚未分派的系统必须保留执行机会。
+/// 预检只记录需要延后投递的处理器，真正分派才更新时间戳。
 fn cadence(
     last_run: &HashMap<Cow<'static, str>, tokio::time::Instant>,
-    specs: &[SystemSpec],
+    failed: &HashSet<String>,
+    specs: &mut [SystemSpec],
     frame: u64,
+    event: Option<(u64, &[crate::Entity])>,
+    mut defer: impl FnMut(usize),
 ) -> Vec<bool> {
     specs
-        .iter()
-        .map(|spec| match spec.period {
-            None => true,
-            Some(Period::Frames(every)) => every <= 1 || frame.is_multiple_of(every),
-            Some(Period::Time(duration)) => last_run
-                .get(&spec.label)
-                .is_none_or(|previous| previous.elapsed() >= duration),
+        .iter_mut()
+        .enumerate()
+        .map(|(member, spec)| {
+            if failed.contains(spec.label.as_ref()) {
+                return false;
+            }
+            let Some(period) = spec.period else {
+                return true;
+            };
+            let due = |frame: u64| match period {
+                Period::Frames(every) => every <= 1 || frame.is_multiple_of(every),
+                Period::Time(duration) => last_run
+                    .get(&spec.label)
+                    .is_none_or(|previous| previous.elapsed() >= duration),
+            };
+            let Some(pending) = spec.system.deferred_wakes() else {
+                return due(frame);
+            };
+            let Some((event_frame, ids)) = event else {
+                return false;
+            };
+            if !due(event_frame) {
+                if !ids.is_empty() {
+                    defer(member);
+                }
+                return false;
+            }
+            !ids.is_empty() || !pending.is_empty()
         })
         .collect()
 }

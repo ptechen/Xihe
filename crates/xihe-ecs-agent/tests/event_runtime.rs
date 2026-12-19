@@ -4,6 +4,71 @@ use tokio::time::timeout;
 use xihe::*;
 
 #[tokio::test]
+async fn frame_cadence_preserves_one_mark_across_event_budgets() {
+    let mut app = App::new();
+    let id = app.world_mut().spawn_with((0u32,));
+    app.add_system(SystemSpec::on_wake::<u32>("fast", |_, v, _| *v += 1));
+    app.add_system(SystemSpec::on_wake::<u32>("slow", |_, v, _| *v += 10).every_frames(2));
+    app.wakes().mark(id);
+    app.run_events(1).await.unwrap();
+    assert_eq!(app.world().get::<u32>(id), Some(&1));
+    timeout(Duration::from_secs(1), app.run_events(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(app.world().get::<u32>(id), Some(&11));
+    assert!(futures::poll!(Box::pin(app.run_events(1))).is_pending());
+}
+
+#[tokio::test(start_paused = true)]
+async fn timed_parallel_listener_coalesces_marks_and_wakes_when_due() {
+    let mut app = App::new();
+    let id = app.world_mut().spawn_with((0u32,));
+    app.add_system(SystemSpec::on_wake::<u32>("fast", |_, v, _| *v += 1));
+    app.schedule_mut()
+        .parallel(
+            "listeners",
+            [SystemSpec::on_wake::<u32>("slow", |_, v, _| *v += 10).every_millis(100)],
+        )
+        .unwrap();
+    let wakes = app.wakes();
+    let start = tokio::time::Instant::now();
+    for expected in [11, 12, 13] {
+        wakes.mark(id);
+        app.run_events(1).await.unwrap();
+        assert_eq!(app.world().get::<u32>(id), Some(&expected));
+    }
+    timeout(Duration::from_secs(1), app.run_events(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(app.world().get::<u32>(id), Some(&23));
+    assert!(start.elapsed() >= Duration::from_millis(100));
+    assert!(futures::poll!(Box::pin(app.run_events(1))).is_pending());
+}
+
+#[tokio::test]
+async fn deferred_wakes_merge_new_ids_and_skip_recycled_slots() {
+    let mut app = App::new();
+    let [old, kept, fresh] = [(); 3].map(|_| app.world_mut().spawn_with((0u32,)));
+    app.add_system(SystemSpec::on_wake::<u32>("slow", |_, v, _| *v += 1).every_frames(2));
+    let wakes = app.wakes();
+    wakes.mark(old);
+    wakes.mark(kept);
+    app.run_events(1).await.unwrap();
+    app.world_mut().despawn(old);
+    let replacement = app.world_mut().spawn_with((0u32,));
+    assert_eq!(app.run(1).await.unwrap(), StopReason::Settled);
+    assert_eq!(app.world().get::<u32>(kept), Some(&0));
+    wakes.mark(kept);
+    wakes.mark(fresh);
+    app.run_events(1).await.unwrap();
+    assert_eq!(app.world().get::<u32>(replacement), Some(&0));
+    assert_eq!(app.world().get::<u32>(kept), Some(&1));
+    assert_eq!(app.world().get::<u32>(fresh), Some(&1));
+}
+
+#[tokio::test]
 async fn sparse_wakes_coalesce_and_survive_slot_reuse() {
     let mut app = App::new();
     let ids: Vec<_> = (0..100_000)
@@ -82,6 +147,7 @@ async fn aborted_frame_requeues_events_and_normal_run_keeps_settling() {
         }),
     ));
     app.add_system(SystemSpec::on_wake::<u32>("count", |_, v, _| *v += 1));
+    app.add_system(SystemSpec::on_wake::<u32>("slow", |_, v, _| *v += 10).every_frames(2));
     wakes.mark(id);
     assert!(
         timeout(Duration::from_millis(30), app.run_events(1))
@@ -89,6 +155,12 @@ async fn aborted_frame_requeues_events_and_normal_run_keeps_settling() {
             .is_err()
     );
     assert_eq!(wakes.pending(), 1);
+    assert!(wakes.cancel(id));
+    // 已取消的批次不能在周期处理器中还留有副本。
+    app.commands().spawn((1u8,));
+    app.run_events(1).await.unwrap();
+    assert_eq!(app.world().get::<u32>(id), Some(&0));
+    wakes.mark(id);
     app.run_events(1).await.unwrap();
     assert_eq!(app.world().get::<u32>(id), Some(&1));
     assert_eq!(app.run(1).await.unwrap(), StopReason::Settled);
