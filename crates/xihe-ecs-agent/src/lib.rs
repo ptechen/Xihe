@@ -110,14 +110,14 @@ pub use crate::agent_memory::{ConversationWindow, InMemoryStore, MemoryKind};
 pub use crate::agent_observer::{EventKind, Observer, RuntimeHealth, RuntimeMonitor, Snapshot};
 pub use crate::agent_orchestrator::{
     Agenda, AgendaDriver, Assessment, Blackboard, CapabilityScore, FanOut, FanOutResult,
-    FanOutTask, Goal, GoalDriver, GoalProgress, GoalState, GraphDriver, GraphTask, Handoff,
-    HandoffWhenFinished, PlanRevision, PlannedGoal, Planner, Roster, RouteTask, Router,
+    FanOutTask, Goal, GoalDiscovery, GoalDriver, GoalProgress, GoalState, GraphDriver, GraphTask,
+    Handoff, HandoffWhenFinished, PlanRevision, PlannedGoal, Planner, Roster, RouteTask, Router,
     SemanticRouter, SubGoal, Supervisor, SupervisorAssign, TaskEvidence, TaskGraph, TaskState,
     Verification, WorkerProfile,
 };
 pub use crate::agent_runtime::{
-    App, Driver, LlmPlugin, ObserverPlugin, Plugin, ReactPlugin, StopReason, ToolsPlugin,
-    WorldSnapshot,
+    AgentRuntime, App, Driver, LlmPlugin, ObserverPlugin, Plugin, ReactPlugin, RuntimeBuilder,
+    StopReason, ToolsPlugin, WorldSnapshot,
 };
 pub use crate::agent_skill::{Skill, SkillPlan};
 

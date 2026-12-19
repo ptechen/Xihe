@@ -110,6 +110,19 @@ impl Corpus {
         }
         Ok(n)
     }
+    /// 以不同于训练记录的格式导出仅供最终验收的标准答案。
+    pub fn export_holdout(&self, mut out: impl Write) -> io::Result<usize> {
+        let mut n = 0;
+        for row in self.rows.values().filter(|e| e.holdout) {
+            serde_json::to_writer(
+                &mut out,
+                &json!({"question":row.question,"expected":row.answer}),
+            )?;
+            out.write_all(b"\n")?;
+            n += 1;
+        }
+        Ok(n)
+    }
     /// 从留出集生成严格匹配的实验。模型标识应包含版本与推理设置。
     pub fn experiment(&self, instruction: &str, model_revision: &str) -> SysResult<Experiment> {
         if model_revision.trim().is_empty() {

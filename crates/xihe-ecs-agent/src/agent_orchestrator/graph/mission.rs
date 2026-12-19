@@ -34,7 +34,7 @@ impl Goal {
     pub fn plan(self, world: &World) -> SysResult<TaskGraph> {
         self.scoped(world, None)
     }
-    fn scoped(
+    pub(super) fn scoped(
         self,
         world: &World,
         allowed: Option<std::collections::BTreeSet<String>>,
@@ -108,7 +108,7 @@ pub struct GoalProgress {
     #[serde(default)]
     pub(super) agenda_id: Option<u64>,
     #[serde(default)]
-    objective: Option<String>,
+    pub(super) objective: Option<String>,
     budget: usize,
     pub(super) used: usize,
     history: Vec<PlanRevision>,
@@ -375,9 +375,9 @@ pub enum Assessment {
 
 /// 保留原始能力范围的模型规划结果。
 pub struct PlannedGoal {
-    objective: String,
-    goal: Goal,
-    allowed: std::collections::BTreeSet<String>,
+    pub(super) objective: String,
+    pub(super) goal: Goal,
+    pub(super) allowed: std::collections::BTreeSet<String>,
 }
 impl PlannedGoal {
     /// 递归分解时，所有隐式依赖和重试都受相同的白名单约束。

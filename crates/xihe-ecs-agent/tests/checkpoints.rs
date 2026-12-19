@@ -1760,3 +1760,56 @@ async fn restored_approval_only_blocks_its_dependencies_and_occupied_child_slot(
         assert_eq!(restored.busy(), ready);
     }
 }
+
+#[tokio::test]
+async fn protected_payload_survives_reopen_and_rejects_wrong_key_and_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("protected.db");
+    let open = |slot: &str, key: u8| {
+        SqliteCheckpoint::open(&path, slot)
+            .unwrap()
+            .encrypted([key; 32])
+            .unwrap()
+    };
+    let db = open("one", 1);
+    let mut w = World::new();
+    w.spawn_with((ReactAgent::new("reader", "secret instruction").ask("private message"),));
+    db.save(&w).await.unwrap();
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let bytes = || {
+        raw.query_row(
+            "SELECT payload FROM xihe_checkpoints WHERE slot='one'",
+            [],
+            |r| r.get::<_, Vec<u8>>(0),
+        )
+        .unwrap()
+    };
+    let before = bytes();
+    assert!(!String::from_utf8_lossy(&before).contains("private message"));
+    db.save(&w).await.unwrap();
+    assert_ne!(before, bytes());
+    let mut restored = World::new();
+    assert!(open("one", 2).restore(&mut restored).await.is_err());
+    assert!(open("one", 2).save(&w).await.is_err());
+    assert!(
+        SqliteCheckpoint::open(&path, "one")
+            .unwrap()
+            .save(&w)
+            .await
+            .is_err()
+    );
+    raw.execute("INSERT INTO xihe_checkpoints SELECT 'two',version,payload FROM xihe_checkpoints WHERE slot='one'",[]).unwrap();
+    assert!(open("two", 1).restore(&mut restored).await.is_err());
+    assert!(
+        open("one", 1)
+            .restore(&mut restored)
+            .await
+            .unwrap()
+            .contains_key("reader")
+    );
+    let mut tampered = bytes();
+    *tampered.last_mut().unwrap() ^= 1;
+    raw.execute("UPDATE xihe_checkpoints SET payload=?1", [tampered])
+        .unwrap();
+    assert!(open("one", 1).restore(&mut World::new()).await.is_err());
+}

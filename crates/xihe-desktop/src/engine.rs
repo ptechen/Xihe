@@ -16,10 +16,9 @@ use xihe::agent::{
 use xihe::agent_llm::{MockProvider, OpenAiConfig, OpenAiProvider, Reply, StreamChunk, ToolCall};
 use xihe::agent_observer::{Observer, Snapshot};
 use xihe::ecs_core::Entity;
-use xihe::ecs_schedule::SystemSpec;
 use xihe::{
-    AgentStatus, App, ExecutionPool, ExperienceId, Feedback, Learning, LearningStats,
-    LearningSystem, ObserverPlugin, StopReason, ToolsPlugin,
+    AgentRuntime, AgentStatus, App, ExecutionPool, ExperienceId, Feedback, Learning, LearningStats,
+    ObserverPlugin, StopReason, ToolsPlugin,
 };
 
 use crate::blocks::Block;
@@ -61,6 +60,8 @@ pub enum UiCommand {
     ForgetLearning,
     /// 只验收对应回答，不授予执行权限。
     Review(ExperienceId, Feedback),
+    /// 控制自适应门槛。
+    Adaptive(bool),
     /// 回退当前学习版本。
     Rollback,
     /// 对某次审批的决定。
@@ -346,10 +347,12 @@ async fn build_app(
             next_id: AtomicU64::new(1),
         })
         .with_bounded_stream(chunk_tx);
-    app.add_system(SystemSpec::new("react", react));
-    app.add(LearningSystem::new())
+    let app = AgentRuntime::builder(app)
+        .react(react)
+        .build()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .into_app();
     Ok(DesktopEngine {
         app,
         bus,
@@ -458,6 +461,13 @@ async fn run_worker(
                     && learning.feedback(key, feedback)
                 {
                     report_learning(&app, &bus, entity, false);
+                }
+                continue;
+            }
+            Some(UiCommand::Adaptive(enable)) => {
+                if let Some(l) = app.world_mut().get_mut::<Learning>(entity) {
+                    l.set_adaptive_policy(enable.then_some(16));
+                    report_learning(&app, &bus, entity, true);
                 }
                 continue;
             }

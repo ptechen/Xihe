@@ -35,7 +35,11 @@ async fn main() {
             .map_or(0, |s| s.parse::<u64>().expect("seconds")),
     );
     let start = Instant::now();
-    let checkpoint = SqliteCheckpoint::open(":memory:", "soak").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let checkpoint = SqliteCheckpoint::open(temp.path().join("soak.db"), "soak")
+        .unwrap()
+        .encrypted([19; 32])
+        .unwrap();
     let mut app = runtime().await;
     let names = ["north", "south", "west"];
     let mut team = TeamExchange::new(2, 3);
@@ -46,6 +50,7 @@ async fn main() {
             app.world_mut().spawn_with((
                 ReactAgent::new(name, "echo"),
                 Learning::new()
+                    .with_policy_search(32)
                     .with_knowledge([Scope::Personal], 32, 25)
                     .consolidate(2, 100),
                 WorkerProfile::default().offer("echo", 1, &[], "echo"),
@@ -139,8 +144,28 @@ async fn main() {
         .iter()
         .map(|id| app.world().get::<Learning>(*id).unwrap().stats().rollbacks)
         .sum();
+    let windows: u64 = ids
+        .iter()
+        .map(|id| {
+            app.world()
+                .get::<Learning>(*id)
+                .unwrap()
+                .stats()
+                .adaptive_windows
+                .unwrap()
+        })
+        .sum();
+    assert!(windows >= (completed / 32).saturating_sub(2));
+    for &id in &ids {
+        let stats = app.world().get::<Learning>(id).unwrap().stats();
+        let trials = stats.policy_trials.unwrap();
+        assert_eq!(trials.iter().sum::<u64>(), stats.adaptive_windows.unwrap());
+        if completed >= 3 * 3 * 32 {
+            assert!(trials.iter().all(|&n| n > 0));
+        }
+    }
     println!(
-        "tasks={completed} restores={} rollbacks={rollbacks} elapsed={:?}",
+        "windows={windows} tasks={completed} restores={} rollbacks={rollbacks} elapsed={:?}",
         completed / 250,
         start.elapsed()
     );

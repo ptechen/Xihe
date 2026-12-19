@@ -6,6 +6,8 @@ mod postgres;
 #[cfg(feature = "postgres")]
 pub(crate) use postgres::RemoteSlot;
 mod primary;
+mod scaling;
+pub use scaling::ReplicaPolicy;
 mod sharing;
 mod transport;
 pub use crate::agent_orchestrator::ClusterDriver;
@@ -93,6 +95,15 @@ struct Lease {
 
 #[derive(Serialize, Deserialize)]
 enum Request {
+    Vote {
+        topic: String,
+        value: String,
+        revision: i64,
+    },
+    Consensus {
+        topic: String,
+        quorum: u32,
+    },
     Skill,
     Claim,
     Renew {
@@ -107,6 +118,7 @@ enum Request {
 }
 #[derive(Serialize, Deserialize)]
 enum Response {
+    Consensus(Option<String>),
     Skill(Option<Vec<String>>),
     Claimed(Option<Lease>),
     Ack(bool),
@@ -156,6 +168,7 @@ pub struct Coordinator {
     db: Backend,
     lease_ms: i64,
     connection_limit: usize,
+    topics: std::sync::Arc<std::collections::BTreeSet<String>>,
     term: Option<(i64, i64)>,
 }
 
@@ -179,6 +192,7 @@ impl Coordinator {
             id TEXT PRIMARY KEY, capability TEXT NOT NULL, prompt TEXT NOT NULL, attempts INTEGER NOT NULL,
             state TEXT NOT NULL DEFAULT 'queued', attempt INTEGER NOT NULL DEFAULT 0,
             worker TEXT, deadline INTEGER, output TEXT);
+            CREATE TABLE IF NOT EXISTS xihe_votes(capability TEXT NOT NULL,topic TEXT NOT NULL,worker TEXT NOT NULL,revision BIGINT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(capability,topic,worker));
             CREATE TABLE IF NOT EXISTS xihe_primary(slot INTEGER PRIMARY KEY CHECK(slot=1),term INTEGER NOT NULL,node TEXT NOT NULL,deadline INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS xihe_publications(capability TEXT PRIMARY KEY,revision INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS xihe_workers(worker TEXT PRIMARY KEY,capability TEXT NOT NULL,seen INTEGER NOT NULL);
@@ -189,10 +203,23 @@ impl Coordinator {
             db: Backend::Sqlite(DatabaseWorker::start(db, "cluster")?),
             lease_ms: lease.as_millis() as i64,
             connection_limit: 128,
+            topics: Default::default(),
             term: None,
         })
     }
 
+    /// 启用明确允许的共享主题。变更信任成员时使用新的主题代号，旧票不会转入新主题。
+    pub fn with_topics(
+        mut self,
+        topics: impl IntoIterator<Item = impl Into<String>>,
+    ) -> SysResult<Self> {
+        let topics: std::collections::BTreeSet<_> = topics.into_iter().map(Into::into).collect();
+        if topics.iter().any(|k| !valid_key(k)) {
+            return Err(error("invalid knowledge topic"));
+        }
+        self.topics = std::sync::Arc::new(topics);
+        Ok(self)
+    }
     /// 按协调器时间聚合已认证节点。窗口长度由宿主选择。
     pub async fn discover(&self, window: Duration) -> SysResult<Vec<Availability>> {
         let millis = i64::try_from(window.as_millis()).map_err(error)?;
@@ -214,7 +241,7 @@ impl Coordinator {
         capability: &str,
         library: &crate::TeamLibrary,
     ) -> SysResult<bool> {
-        self.publish_skill(capability, library, None).await
+        self.publish_skill(capability, library, None, false).await
     }
 
     /// 用宿主管理的递增序号同步发布或撤回。已启用序号的能力拒绝乱序和无序号写入。
@@ -228,6 +255,7 @@ impl Coordinator {
             capability,
             library,
             Some(i64::try_from(revision).map_err(error)?),
+            false,
         )
         .await
     }
@@ -237,6 +265,7 @@ impl Coordinator {
         capability: &str,
         library: &crate::TeamLibrary,
         revision: Option<i64>,
+        automatic: bool,
     ) -> SysResult<bool> {
         if !valid_key(capability) {
             return Err(error("invalid capability"));
@@ -251,10 +280,11 @@ impl Coordinator {
         let cap = capability.to_owned();
         #[cfg(feature = "postgres")]
         if let Some(pg) = self.pg() {
-            return pg.publish(cap, revision, payload).await;
+            return pg.publish(cap, revision, payload, automatic).await;
         }
         self.transaction(move|db,_|{
             let previous:Option<i64>=db.query_row("SELECT revision FROM xihe_publications WHERE capability=?1",[&cap],|row|row.get(0)).optional().map_err(error)?;
+            let revision=if automatic{Some(previous.unwrap_or(0).checked_add(1).ok_or_else(||error("skill version exhausted"))?)}else{revision};
             if previous.is_some() && previous>=revision {return Err(error("stale skill publication"))}
             if let Some(revision)=revision{
                 db.execute("INSERT INTO xihe_publications VALUES(?1,?2) ON CONFLICT(capability) DO UPDATE SET revision=excluded.revision",params![cap,revision]).map_err(error)?;
@@ -345,18 +375,38 @@ impl Coordinator {
 
     /// 同一个事务内按输入顺序读取一批任务。整批只清理一次到期租约。
     pub async fn status_many(&self, ids: &[String]) -> SysResult<Vec<Option<JobState>>> {
+        self.checked_status(ids, None).await
+    }
+
+    pub(crate) async fn reconcile(&self, jobs: &[Job]) -> SysResult<Vec<Option<JobState>>> {
+        let ids: Vec<_> = jobs.iter().map(|j| j.id.clone()).collect();
+        self.checked_status(&ids, Some(jobs)).await
+    }
+
+    async fn checked_status(
+        &self,
+        ids: &[String],
+        expected: Option<&[Job]>,
+    ) -> SysResult<Vec<Option<JobState>>> {
         #[cfg(feature = "postgres")]
         if let Some(pg) = self.pg() {
-            return pg.status(ids).await;
+            return pg.status(ids, expected).await;
         }
+        let expected = expected.map(<[Job]>::to_vec);
         let ids = ids.to_owned();
         self.transaction(move |tx, _| {
             let mut stmt = tx
-                .prepare_cached("SELECT state,worker,attempt,output FROM xihe_jobs WHERE id=?1")
+                .prepare_cached("SELECT state,worker,attempt,output,capability,prompt,attempts FROM xihe_jobs WHERE id=?1")
                 .map_err(error)?;
-            ids.into_iter()
-                .map(|id| {
+            ids.into_iter().enumerate()
+                .map(|(idx,id)| {
                     stmt.query_row([id], |row| {
+                        if let Some(jobs)=&expected {
+                            let j=&jobs[idx];
+                            if j.capability!=row.get::<_,String>(4)? || j.prompt!=row.get::<_,String>(5)? || j.max_attempts!=row.get::<_,u32>(6)? {
+                                return Err(rusqlite::Error::QueryReturnedNoRows)
+                            }
+                        }
                         Ok(match row.get::<_, String>(0)?.as_str() {
                             "queued" => JobState::Queued,
                             "running" => JobState::Running {
@@ -377,6 +427,19 @@ impl Coordinator {
     }
 
     async fn handle(&self, worker: String, cap: String, req: Request) -> SysResult<Response> {
+        match &req {
+            Request::Vote {
+                topic,
+                value,
+                revision,
+            } if !self.topics.contains(topic) || !valid_key(value) || *revision < 1 => {
+                return Ok(Response::Ack(false));
+            }
+            Request::Consensus { topic, quorum } if !self.topics.contains(topic) || *quorum < 2 => {
+                return Ok(Response::Consensus(None));
+            }
+            _ => {}
+        }
         #[cfg(feature = "postgres")]
         if let Some(pg) = self.pg() {
             return pg.handle(worker, cap, req).await;
@@ -389,6 +452,14 @@ impl Coordinator {
                     ON CONFLICT(worker) DO UPDATE SET capability=excluded.capability,seen=excluded.seen",params![worker,cap,now]).map_err(error)?;
             }
             match req {
+                Request::Vote{topic,value,revision}=>{
+                    let n=tx.execute("INSERT INTO xihe_votes VALUES(?1,?2,?3,?4,?5) ON CONFLICT(capability,topic,worker) DO UPDATE SET revision=excluded.revision,value=excluded.value WHERE xihe_votes.revision<excluded.revision",params![cap,topic,worker,revision,value]).map_err(error)?;
+                    Ok(Response::Ack(n==1))
+                }
+                Request::Consensus{topic,quorum}=>{
+                    let answer=tx.query_row("SELECT value FROM xihe_votes WHERE capability=?1 AND topic=?2 GROUP BY value HAVING COUNT(*)>=?3 AND COUNT(*)*2>(SELECT COUNT(*) FROM xihe_votes WHERE capability=?1 AND topic=?2)",params![cap,topic,quorum],|r|r.get(0)).optional().map_err(error)?;
+                    Ok(Response::Consensus(answer))
+                }
                 Request::Skill=>{
                     let tools:Option<String>=tx.query_row("SELECT tools FROM xihe_skills WHERE capability=?1",[cap],|row|row.get(0)).optional().map_err(error)?;
                     Ok(Response::Skill(tools.map(|v|serde_json::from_str(&v)).transpose().map_err(error)?))

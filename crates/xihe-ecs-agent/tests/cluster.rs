@@ -15,12 +15,16 @@ fn identity(name: &str) -> (Identity, Vec<u8>) {
 
 #[tokio::test]
 async fn encrypted_workers_are_scoped_and_renew_while_running() {
-    let broker = Coordinator::open(":memory:", Duration::from_millis(900)).unwrap();
+    let broker = Coordinator::open(":memory:", Duration::from_millis(900))
+        .unwrap()
+        .with_topics(["format"])
+        .unwrap();
     let server = broker.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (server_key, server_cert) = identity("localhost");
     let (a, a_cert) = identity("worker-a");
+    let (a2, a2_cert) = identity("worker-a2");
     let (b, b_cert) = identity("worker-b");
     let (unregistered, _) = identity("stranger");
     let stop = StopToken::new();
@@ -37,6 +41,11 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
                         certificate: a_cert,
                     },
                     Enrollment {
+                        worker: "a2".into(),
+                        capability: "text".into(),
+                        certificate: a2_cert,
+                    },
+                    Enrollment {
                         worker: "b".into(),
                         capability: "math".into(),
                         certificate: b_cert,
@@ -50,6 +59,19 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
         |key| RemoteWorker::new(addr, "localhost".into(), server_cert.clone(), key).unwrap();
     let a = worker(a);
     let b = worker(b);
+    let a2 = worker(a2);
+    assert!(!a.vote("private", "csv", 1).await.unwrap());
+    assert!(a.vote("format", "csv", 2).await.unwrap());
+    assert!(!a.vote("format", "json", 1).await.unwrap());
+    assert_eq!(a.consensus("format", 2).await.unwrap(), None);
+    assert!(a2.vote("format", "csv", 1).await.unwrap());
+    assert_eq!(
+        a.consensus("format", 2).await.unwrap().as_deref(),
+        Some("csv")
+    );
+    assert_eq!(b.consensus("format", 2).await.unwrap(), None);
+    assert!(a2.vote("format", "json", 2).await.unwrap());
+    assert_eq!(a.consensus("format", 2).await.unwrap(), None);
     let denied = worker(unregistered);
     let job = Job::new("test", "text", "what?");
     assert!(broker.submit(job.clone()).await.unwrap());
@@ -104,6 +126,28 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
         broker.status("long").await.unwrap(),
         Some(JobState::Finished("2".into()))
     );
+    for id in ["p", "q"] {
+        broker.submit(Job::new(id, "text", "run")).await.unwrap();
+    }
+    let drain = StopToken::new();
+    let barrier = tokio::sync::Barrier::new(2);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        a.serve_scaled(drain.clone(), Duration::from_millis(10), 1, 2, |_| async {
+            barrier.wait().await;
+            drain.stop("drain");
+            Ok("done".into())
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    for id in ["p", "q"] {
+        assert_eq!(
+            broker.status(id).await.unwrap(),
+            Some(JobState::Finished("done".into()))
+        );
+    }
     stop.stop("finished");
     task.await.unwrap().unwrap();
 }
@@ -675,4 +719,85 @@ async fn remote_graph_survives_primary_change_without_resubmission() {
         app.world().resource::<TaskGraph>().unwrap().state("read"),
         Some(&TaskState::Finished("answer".into()))
     );
+}
+
+#[tokio::test]
+async fn missing_accepted_job_times_out_without_resubmitting_across_restart() {
+    use xihe::{App, GraphTask, SqliteCheckpoint, SystemSpec, TaskGraph, TaskState};
+    let original = Coordinator::open(":memory:", Duration::from_secs(2)).unwrap();
+    let mut app = App::new();
+    let mut graph = TaskGraph::default();
+    graph.add(GraphTask::remote("q", "read", "input")).unwrap();
+    app.insert_resource(graph);
+    let install = |app: &mut App, db| {
+        let driver = ClusterDriver::new(app, db, "key", Duration::from_millis(5))
+            .unwrap()
+            .with_reconciliation_timeout(Duration::from_millis(100));
+        app.add_system(SystemSpec::new("graph", driver));
+    };
+    install(&mut app, original.clone());
+    app.run(2).await.unwrap();
+    let id = r#"["key",0,"q",0]"#;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while original.status(id).await.unwrap().is_none() {
+            tokio::task::yield_now().await
+        }
+    })
+    .await
+    .unwrap();
+    let cp = SqliteCheckpoint::open(":memory:", "test").unwrap();
+    cp.save(app.world()).await.unwrap();
+    drop(app);
+    for (conflict, legacy) in [(false, false), (true, false), (false, true)] {
+        let replacement = Coordinator::open(":memory:", Duration::from_secs(2)).unwrap();
+        if conflict {
+            replacement
+                .submit(Job::new(id, "read", "other"))
+                .await
+                .unwrap();
+        }
+        let mut resumed = App::new();
+        cp.restore(resumed.world_mut()).await.unwrap();
+        if legacy {
+            let mut graph =
+                serde_json::to_value(resumed.world().resource::<TaskGraph>().unwrap()).unwrap();
+            let marker = graph["nodes"]["q"]["remote"]
+                .as_object_mut()
+                .unwrap()
+                .remove("dispatched");
+            assert_eq!(marker, Some(serde_json::json!(true)));
+            resumed.insert_resource(serde_json::from_value::<TaskGraph>(graph).unwrap());
+        }
+        install(&mut resumed, replacement.clone());
+        resumed.run(1).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), resumed.run_events(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(resumed.world().resource::<TaskGraph>().unwrap().state("q"),Some(TaskState::Failed(msg)) if msg.contains("unknown"))
+        );
+        assert_eq!(replacement.status(id).await.unwrap().is_some(), conflict);
+    }
+}
+
+#[tokio::test]
+async fn supervised_standby_takes_over_and_keeps_renewing() {
+    let ttl = Duration::from_millis(600);
+    let db = Coordinator::open(":memory:", ttl).unwrap();
+    let old = db.campaign("old", ttl).await.unwrap().unwrap();
+    let stop = StopToken::new();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        db.supervise("next", ttl, &stop, |leader| async move {
+            assert_eq!(leader.epoch(), Some(2));
+            tokio::time::sleep(ttl * 2).await;
+            leader.submit(Job::new("after", "test", "once")).await?;
+            Ok(())
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(old.status("after").await.is_err());
 }

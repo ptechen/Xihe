@@ -5,6 +5,26 @@ from xihe import Xihe
 
 
 class TestXihe(unittest.TestCase):
+    def test_live_runtime(self):
+        with Xihe(os.environ.get("XIHE_MCP", "target/debug/xihe-mcp"), demo=True) as client:
+            self.assertEqual(len(client.tools()), 5)
+            self.assertEqual(client.runtime()["status"], "idle")
+            task = client.submit("你好")
+            with self.assertRaises(ValueError):
+                client.submit("busy")
+            self.assertEqual(client.run()["answer"], "ok")
+            self.assertEqual(client.feedback(task, True)["learning"]["accepted"], 1)
+            with self.assertRaises(ValueError):
+                client.feedback(task, True)
+            with self.assertRaises(ValueError):
+                client.run(33)
+            self.assertEqual(client.cancel(client.submit("stop"))["status"], "failed")
+            self.assertIsNone(client.reset()["task"])
+            client.submit("new")
+            client.run()
+            with self.assertRaises(ValueError):
+                client.feedback(task, False)
+
     def test_local_runtime(self):
         with Xihe(os.environ.get("XIHE_MCP", "target/debug/xihe-mcp")) as client:
             self.assertEqual(len(client.tools()), 4)

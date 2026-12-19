@@ -1,4 +1,6 @@
 //! Xihe 的本地 MCP stdio 服务。隔离规划、模拟执行和读取宿主授权的数值监控。
+#[path = "xihe-mcp/live.rs"]
+mod live;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -155,7 +157,7 @@ fn error(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 impl Session {
-    fn request(&mut self, v: &Value) -> Option<Value> {
+    fn request(&mut self, v: &Value, live: &mut Option<live::Live>) -> Option<Value> {
         let id = &v["id"];
         let Some(method) = v["method"].as_str().filter(|_| v["jsonrpc"] == "2.0") else {
             return Some(error(&Value::Null, -32600, "Invalid request"));
@@ -183,18 +185,32 @@ impl Session {
             }
             "ping" => json!({}),
             _ if !matches!(self, Self::Ready) => return Some(error(id, -32002, "Not initialized")),
-            "tools/list" => tools(),
+            "tools/list" => {
+                let mut list = tools();
+                if live.is_some() {
+                    list["tools"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(live::descriptor());
+                }
+                list
+            }
             "tools/call" => {
-                let Some(
-                    name @ ("xihe_plan" | "xihe_validate_graph" | "xihe_metrics" | "xihe_simulate"),
-                ) = p["name"].as_str()
-                else {
-                    return Some(error(id, -32602, "Unknown tool"));
+                let args = p.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let response = match (p["name"].as_str(), live.as_mut()) {
+                    (Some("xihe_runtime"), Some(l)) => l.call(args),
+                    (
+                        Some(
+                            name @ ("xihe_plan"
+                            | "xihe_validate_graph"
+                            | "xihe_metrics"
+                            | "xihe_simulate"),
+                        ),
+                        _,
+                    ) => execute(name, args),
+                    _ => return Some(error(id, -32602, "Unknown tool")),
                 };
-                let (text, failed) = match execute(
-                    name,
-                    p.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                ) {
+                let (text, failed) = match response {
                     Ok(v) => (v.to_string(), false),
                     Err(e) => (e, true),
                 };
@@ -209,6 +225,7 @@ fn main() -> io::Result<()> {
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
     let mut session = Session::default();
+    let mut live = live::Live::from_args().map_err(io::Error::other)?;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -226,7 +243,7 @@ fn main() -> io::Result<()> {
             Some(error(&Value::Null, -32600, "Message too large"))
         } else {
             match serde_json::from_slice(&line) {
-                Ok(v) => session.request(&v),
+                Ok(v) => session.request(&v, &mut live),
                 Err(_) => Some(error(&Value::Null, -32700, "Parse error")),
             }
         };

@@ -4,9 +4,16 @@ import subprocess
 
 
 class Xihe:
-    def __init__(self, binary="xihe-mcp"):
+    def __init__(self, binary="xihe-mcp", *, demo=False, local=None):
+        """Opt in to an isolated demo or a host-selected (port, model) on loopback."""
+        if demo and local is not None:
+            raise ValueError("Choose one runtime")
+        args = ["--runtime-demo"] if demo else []
+        if local is not None:
+            port, model = local
+            args = ["--local", str(port), model]
         self._child = subprocess.Popen(
-            [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [binary, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8"
         )
         self._id = 0
@@ -60,6 +67,27 @@ class Xihe:
     def metrics(self):
         """Read the snapshot configured by XIHE_METRICS_DIR on the server."""
         return self.call("xihe_metrics")
+
+    def runtime(self, action="status", **params):
+        return self.call("xihe_runtime", action=action, **params)
+
+    def submit(self, question):
+        return self.runtime("submit", question=question)["task"]
+
+    def run(self, frames=8):
+        return self.runtime("run", frames=frames)
+
+    def cancel(self, task):
+        return self.runtime("cancel", task=task)
+
+    def feedback(self, task, accepted):
+        return self.runtime("feedback", task=task, accepted=accepted)
+
+    def rollback(self):
+        return self.runtime("rollback")
+
+    def reset(self):
+        return self.runtime("reset")
 
     def close(self):
         try:

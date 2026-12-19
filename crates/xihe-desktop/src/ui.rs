@@ -357,6 +357,12 @@ impl XiheApp {
                     "{} of {} reviewed answers accepted · {} skill reuses",
                     stats.accepted, stats.reviewed, stats.reused
                 ));
+                let mut auto=stats.adaptive_windows.is_some();
+                if ui.checkbox(&mut auto,"Adapt skill thresholds").on_hover_text("After 16 reviews, raise evidence requirements if a quarter fail. A clean window moves them toward the original settings.").changed(){
+                    let _=self.engine.commands.send(UiCommand::Adaptive(auto));
+                }
+                ui.weak(format!("Revision {} · discover after {} · validate after {}",stats.revision,stats.thresholds[0],stats.thresholds[1]));
+                if let Some(n)=stats.validations{ui.weak(format!("Candidate passed {n} validation tasks"));}
                 ui.weak(format!("{} tokens · {} promotions · {} rollbacks",stats.tokens,stats.promotions,stats.rollbacks));
                 ui.horizontal_wrapped(|ui|{
                     for (label,cmd) in [("Save",UiCommand::SaveLearning),("Restore",UiCommand::LoadLearning),("Delete snapshot",UiCommand::ForgetLearning)]{

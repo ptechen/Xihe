@@ -5,7 +5,7 @@ mod agenda;
 #[cfg(feature = "cluster")]
 mod distributed;
 mod mission;
-pub use agenda::{Agenda, AgendaDriver, GoalState};
+pub use agenda::{Agenda, AgendaDriver, GoalDiscovery, GoalState};
 #[cfg(feature = "cluster")]
 pub use distributed::ClusterDriver;
 mod team;
@@ -64,6 +64,13 @@ struct Remote {
     capability: String,
     attempts: u32,
     prompt: Option<String>,
+    #[serde(default = "legacy_dispatch")]
+    dispatched: bool,
+}
+
+// 旧检查点没有派发标记，运行中节点可能已被接收。全新分派会显式重置标记。
+fn legacy_dispatch() -> bool {
+    true
 }
 
 /// 一个节点仅向一个工作者分派。重试默认关闭。
@@ -800,7 +807,9 @@ impl TaskGraph {
             }
             if node.remote.is_some() {
                 let node = self.nodes.get_mut(id).unwrap();
-                node.remote.as_mut().unwrap().prompt = Some(question);
+                let remote = node.remote.as_mut().unwrap();
+                remote.prompt = Some(question);
+                remote.dispatched = false;
                 node.state = TaskState::Running;
                 wake = true;
                 continue;

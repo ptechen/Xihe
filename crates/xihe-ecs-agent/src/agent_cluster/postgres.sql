@@ -15,3 +15,4 @@ CREATE TABLE IF NOT EXISTS xihe_checkpoints(
     slot TEXT PRIMARY KEY, version INTEGER NOT NULL, revision BIGINT NOT NULL,
     payload BYTEA NOT NULL, effects TEXT[] NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS xihe_votes(capability TEXT NOT NULL,topic TEXT NOT NULL,worker TEXT NOT NULL,revision BIGINT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(capability,topic,worker));

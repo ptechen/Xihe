@@ -323,6 +323,7 @@ impl Goal {
                 capability: cap.clone(),
                 attempts,
                 prompt: None,
+                dispatched: false,
             });
             task.attempt = self.round;
             task.dependencies.clone_from(&offer.needs);

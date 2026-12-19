@@ -49,7 +49,17 @@ pub struct Recall {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Vectors {
+    pub scope: Scope,
+    pub model: String,
+    pub dimensions: usize,
+    pub topics: BTreeMap<String, crate::agent_memory::Embedding>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Knowledge {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectors: Option<Vectors>,
     scopes: BTreeSet<Scope>,
     capacity: usize,
     lifetime: u64,
@@ -73,6 +83,21 @@ impl Knowledge {
                     .is_some_and(|(_, ttl)| now.saturating_sub(*at) <= ttl)
         });
         self.archive.truncate(self.capacity);
+        if let Some(v) = &mut self.vectors {
+            let active: BTreeSet<_> = self
+                .entries
+                .iter()
+                .filter(|(_, c)| c.scope == v.scope)
+                .map(|(_, c)| &c.key)
+                .chain(
+                    self.archive
+                        .iter()
+                        .filter(|(_, r)| r.scope == v.scope)
+                        .map(|(_, r)| &r.key),
+                )
+                .collect();
+            v.topics.retain(|name, _| active.contains(name));
+        }
     }
     pub(super) fn search(&self, query: &str, now: u64, limit: usize) -> Vec<Recall> {
         let query = query.to_lowercase();
@@ -175,6 +200,7 @@ impl Learning {
             .unwrap_or_default();
         entries.retain(|(_, c)| scopes.contains(&c.scope));
         let mut knowledge = Knowledge {
+            vectors: None,
             scopes,
             capacity,
             lifetime,
@@ -283,6 +309,9 @@ impl Learning {
         let Some(k) = &mut self.knowledge else {
             return false;
         };
+        if let Some(v) = k.vectors.as_mut().filter(|v| &v.scope == scope) {
+            v.topics.remove(key);
+        }
         let before = k.entries.len() + k.archive.len() + k.recent.len();
         k.entries.retain(|(_, c)| c.scope != *scope || c.key != key);
         k.archive.retain(|(_, c)| c.scope != *scope || c.key != key);
@@ -413,9 +442,9 @@ impl<'a> SemanticIndex<'a> {
         if !missing.is_empty() {
             let vectors = embedder.embed_all(&missing).await?;
             if vectors.len() != missing.len()
-                || vectors
-                    .iter()
-                    .any(|v| v.dimensions() != embedder.dimensions())
+                || vectors.iter().any(|v| {
+                    v.dimensions() != embedder.dimensions() || v.0.iter().any(|n| !n.is_finite())
+                })
             {
                 return Ok(vec![]);
             }
@@ -433,5 +462,62 @@ impl<'a> SemanticIndex<'a> {
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         Ok(ranked.into_iter().take(limit).map(|(_, r)| r).collect())
+    }
+}
+
+impl Learning {
+    /// 沿授权关系做广度优先检索。返回同一知识域内有多数证据的最短路径，每一步携带来源。
+    pub fn knowledge_path(
+        &self,
+        scope: &Scope,
+        start: &str,
+        target: &str,
+        relations: &[&str],
+        hops: usize,
+    ) -> Option<Vec<Recall>> {
+        let k = self.knowledge.as_ref()?;
+        if start == target || hops == 0 || start.contains('/') || target.contains('/') {
+            return None;
+        }
+        let mut edges = BTreeMap::<String, Vec<Recall>>::new();
+        for edge in k
+            .search("", self.started, usize::MAX)
+            .into_iter()
+            .filter(|r| r.scope == *scope && r.support >= 2 && !r.value.contains('/'))
+        {
+            if let Some((from, relation)) = edge.key.split_once('/')
+                && relations.contains(&relation)
+            {
+                edges.entry(from.to_owned()).or_default().push(edge);
+            }
+        }
+        let mut q = VecDeque::from([(start.to_owned(), Vec::new())]);
+        let mut seen = BTreeSet::from([start.to_owned()]);
+        while let Some((node, path)) = q.pop_front() {
+            if path.len() >= hops {
+                continue;
+            }
+            for edge in edges.remove(&node).unwrap_or_default() {
+                if !seen.insert(edge.value.clone()) {
+                    continue;
+                }
+                let to = edge.value.clone();
+                let mut next = path.clone();
+                next.push(edge);
+                if to == target {
+                    return Some(next);
+                }
+                q.push_back((to, next));
+            }
+        }
+        None
+    }
+    /// 当前可复用的已持久化主题向量数。向量只对同一知识域、模型标识和维数复用。
+    pub fn indexed_topics(&self, scope: &Scope) -> usize {
+        self.knowledge
+            .as_ref()
+            .and_then(|k| k.vectors.as_ref())
+            .filter(|v| v.scope == *scope)
+            .map_or(0, |v| v.topics.len())
     }
 }

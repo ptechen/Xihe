@@ -72,6 +72,7 @@ impl Coordinator {
             lease_ms: lease.as_millis() as i64,
             term: None,
             connection_limit: 128,
+            topics: Default::default(),
         })
     }
     pub(super) fn pg(&self) -> Option<Session<'_>> {
@@ -161,16 +162,18 @@ impl Session<'_> {
         cap: String,
         revision: Option<i64>,
         payload: Option<String>,
+        automatic: bool,
     ) -> SysResult<bool> {
         let (mut tx, _) = self.checked(false).await?;
         let n = query(
-            "INSERT INTO xihe_skills(capability,revision,tools) VALUES($1,$2,$3)
-            ON CONFLICT(capability) DO UPDATE SET tools=excluded.tools,revision=excluded.revision
-            WHERE xihe_skills.revision IS NULL OR excluded.revision>xihe_skills.revision",
+            "INSERT INTO xihe_skills(capability,revision,tools) VALUES($1,CASE WHEN $4 THEN 1 ELSE $2::bigint END,$3)
+            ON CONFLICT(capability) DO UPDATE SET tools=excluded.tools,revision=CASE WHEN $4 THEN coalesce(xihe_skills.revision,0)+1 ELSE excluded.revision END
+            WHERE $4 OR xihe_skills.revision IS NULL OR excluded.revision>xihe_skills.revision",
         )
         .bind(cap)
         .bind(revision)
         .bind(&payload)
+        .bind(automatic)
         .execute(&mut *tx)
         .await?;
         if n.rows_affected() != 1 {
@@ -178,6 +181,17 @@ impl Session<'_> {
         }
         tx.commit().await?;
         Ok(payload.is_some())
+    }
+    pub(super) async fn backlog(&self, cap: &str) -> SysResult<u32> {
+        let (mut tx, _) = self.checked(false).await?;
+        let count: i64 = query_scalar(
+            "SELECT COUNT(*) FROM xihe_jobs WHERE capability=$1 AND state IN ('queued','running')",
+        )
+        .bind(cap)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        u32::try_from(count).map_err(error)
     }
     pub(super) async fn discover(&self, window: i64) -> SysResult<Vec<Availability>> {
         let (mut tx, now) = self.checked(false).await?;
@@ -215,14 +229,26 @@ impl Session<'_> {
         tx.commit().await?;
         Ok(fresh)
     }
-    pub(super) async fn status(&self, ids: &[String]) -> SysResult<Vec<Option<JobState>>> {
+    pub(super) async fn status(
+        &self,
+        ids: &[String],
+        expected: Option<&[Job]>,
+    ) -> SysResult<Vec<Option<JobState>>> {
         let (mut tx, _) = self.checked(false).await?;
-        let rows=query("SELECT state,worker,attempt,output FROM unnest($1::text[]) WITH ORDINALITY AS req(id,pos)
+        let rows=query("SELECT id,state,worker,attempt,output,capability,prompt,attempts FROM unnest($1::text[]) WITH ORDINALITY AS req(id,pos)
             LEFT JOIN xihe_jobs USING(id) ORDER BY pos").bind(ids).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         rows.into_iter()
-            .map(|r| {
-                Ok(match r.try_get::<Option<String>, _>("state")?.as_deref() {
+            .enumerate()
+            .map(|(idx, r)| {
+                let state = r.try_get::<Option<String>, _>("state")?;
+                if let Some(jobs) = expected
+                    && state.is_some()
+                    && job(&r)? != jobs[idx]
+                {
+                    return Ok(None);
+                }
+                Ok(match state.as_deref() {
                     None => None,
                     Some("queued") => Some(JobState::Queued),
                     Some("running") => Some(JobState::Running {
@@ -250,6 +276,20 @@ impl Session<'_> {
                 .bind(&worker).bind(&cap).bind(now).execute(&mut *tx).await?;
         }
         let response = match req {
+            Request::Vote {
+                topic,
+                value,
+                revision,
+            } => {
+                let n=query("INSERT INTO xihe_votes VALUES($1,$2,$3,$4,$5) ON CONFLICT(capability,topic,worker) DO UPDATE SET revision=excluded.revision,value=excluded.value WHERE xihe_votes.revision<excluded.revision")
+                    .bind(cap).bind(topic).bind(worker).bind(revision).bind(value).execute(&mut *tx).await?;
+                Response::Ack(n.rows_affected() == 1)
+            }
+            Request::Consensus { topic, quorum } => {
+                let answer=query_scalar("SELECT value FROM xihe_votes WHERE capability=$1 AND topic=$2 GROUP BY value HAVING COUNT(*)>=$3 AND COUNT(*)*2>(SELECT COUNT(*) FROM xihe_votes WHERE capability=$1 AND topic=$2)")
+                    .bind(cap).bind(topic).bind(i64::from(quorum)).fetch_optional(&mut *tx).await?;
+                Response::Consensus(answer)
+            }
             Request::Skill => {
                 let tools: Option<String> = query_scalar(
                     "SELECT tools FROM xihe_skills WHERE capability=$1 AND tools IS NOT NULL",
@@ -408,7 +448,33 @@ mod tests {
                 .success()
         );
         standby.ctl("start");
-        let first = db.campaign("old", ttl).await.unwrap().unwrap();
+        let first = db
+            .campaign("old", ttl)
+            .await
+            .unwrap()
+            .unwrap()
+            .with_topics(["format"])
+            .unwrap();
+        for w in ["one", "two"] {
+            assert!(matches!(
+                first
+                    .handle(
+                        w.into(),
+                        "read".into(),
+                        Request::Vote {
+                            topic: "format".into(),
+                            value: "csv".into(),
+                            revision: 1
+                        }
+                    )
+                    .await
+                    .unwrap(),
+                Response::Ack(true)
+            ));
+        }
+        assert!(
+            matches!(first.handle("one".into(),"read".into(),Request::Consensus{topic:"format".into(),quorum:2}).await.unwrap(), Response::Consensus(Some(value)) if value=="csv")
+        );
         assert!(db.status("a").await.is_err());
         assert!(db.campaign("standby", ttl).await.unwrap().is_none());
         first.renew_primary().await.unwrap();
@@ -422,6 +488,7 @@ mod tests {
             vec![true; 3]
         );
         assert_eq!(first.submit_many(jobs).await.unwrap(), vec![false; 3]);
+        assert_eq!(first.pg().unwrap().backlog("read").await.unwrap(), 3);
         let request = |req| first.handle("w".into(), "read".into(), req);
         for id in ["a", "b", "c"] {
             let Response::Claimed(Some(l)) = request(Request::Claim).await.unwrap() else {
@@ -451,6 +518,11 @@ mod tests {
         assert_eq!(first.discover(ttl).await.unwrap()[0].pending, 2);
         let library = crate::TeamLibrary::new(2, 4);
         first.sync_skill_at("read", &library, 5).await.unwrap();
+        first
+            .publish_skill("read", &library, None, true)
+            .await
+            .unwrap();
+        assert!(first.sync_skill_at("read", &library, 6).await.is_err());
         assert!(matches!(
             request(Request::Skill).await.unwrap(),
             Response::Skill(None)
@@ -461,7 +533,11 @@ mod tests {
             crate::Learning::new(),
         ));
         world.insert_resource(crate::Agenda::new(4));
-        let checkpoint = first.checkpoint("agents").unwrap();
+        let checkpoint = first
+            .checkpoint("agents")
+            .unwrap()
+            .encrypted([42; 32])
+            .unwrap();
         checkpoint.save(&world).await.unwrap();
         assert!(
             first
@@ -513,7 +589,11 @@ mod tests {
             .unwrap();
         assert!(next.epoch() > first.epoch());
         let mut restored = crate::World::new();
-        let owner = next.checkpoint("agents").unwrap();
+        let owner = next
+            .checkpoint("agents")
+            .unwrap()
+            .encrypted([42; 32])
+            .unwrap();
         let ids = owner.restore(&mut restored).await.unwrap();
         assert!(restored.resource::<crate::Agenda>().is_some());
         assert!(restored.get::<crate::Learning>(ids["reader"]).is_some());
@@ -525,7 +605,11 @@ mod tests {
             crate::AgentStatus::Failed
         );
         let mut other = crate::World::new();
-        let takeover = next.checkpoint("agents").unwrap();
+        let takeover = next
+            .checkpoint("agents")
+            .unwrap()
+            .encrypted([42; 32])
+            .unwrap();
         takeover.restore(&mut other).await.unwrap();
         assert!(owner.save(&restored).await.is_err());
         takeover.save(&other).await.unwrap();

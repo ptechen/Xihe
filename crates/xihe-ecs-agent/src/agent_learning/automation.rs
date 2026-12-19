@@ -10,6 +10,8 @@ use crate::{
 pub(super) struct Published {
     history: WorkflowHistory,
     through: u64,
+    #[cfg_attr(feature = "persist", serde(default))]
+    attempts: usize,
 }
 impl Published {
     pub(super) fn withdraw(&mut self, version: u64, now: u64) {
@@ -23,6 +25,24 @@ impl Learning {
     /// 只读自动工作流的已验证版本。
     pub fn workflow_version(&self) -> Option<u64> {
         self.workflows.as_ref()?.history.active_version()
+    }
+    /// 在宿主提供的独立测试集里验证程序，覆盖所有步骤和恢复分支后才切换版本。
+    pub fn publish_program(
+        &mut self,
+        flow: crate::agent_skill::workflow::SkillWorkflow,
+        registry: &ToolRegistry,
+        cases: &[WorkflowCase],
+    ) -> Option<u64> {
+        let saved = self.workflows.get_or_insert_with(Default::default);
+        if saved.history.matches(&flow) {
+            return None;
+        }
+        let version =
+            saved
+                .history
+                .publish_checked(flow, registry, cases, self.policy.max_versions)?;
+        saved.through = self.started;
+        Some(version)
     }
     /// 手动撤回当前工作流，等待新证据。
     pub fn withdraw_workflow(&mut self) -> bool {
@@ -39,6 +59,13 @@ pub struct WorkflowSystem {
     entity: Entity,
     minimum: usize,
     cases: Vec<WorkflowCase>,
+    author: Option<Author>,
+}
+struct Author {
+    service: crate::LlmService,
+    spec: String,
+    allowed: Vec<String>,
+    attempts: usize,
 }
 impl WorkflowSystem {
     /// 每条候选至少需要两个真实独立任务及两个宿主提供的留出用例。
@@ -47,6 +74,76 @@ impl WorkflowSystem {
             entity,
             minimum: minimum.max(2),
             cases,
+            author: None,
+        }
+    }
+    /// 达到独立成功样本门槛后，尝试从宿主规格生成只读程序。预算随学习快照保存。
+    pub fn with_author(
+        mut self,
+        service: crate::LlmService,
+        spec: impl Into<String>,
+        allowed: impl IntoIterator<Item = impl Into<String>>,
+        attempts: usize,
+    ) -> Self {
+        self.author = Some(Author {
+            service,
+            spec: spec.into(),
+            allowed: allowed.into_iter().map(Into::into).collect(),
+            attempts,
+        });
+        self
+    }
+    async fn generate(&self, ctx: &SystemContext, author: &Author) {
+        let Some((registry, stamp)) = ctx
+            .world
+            .with_existing(&self.access(), |world| {
+                let registry = world.resource::<ToolRegistry>()?.clone();
+                let l = world.get::<Learning>(self.entity)?;
+                let mut accepted = l.records.iter().rev().filter(|e| {
+                    e.feedback == Some(Feedback::Accepted)
+                        && e.workflow_version.is_none()
+                        && e.tool_errors == 0
+                        && e.spend.denied == 0
+                        && !e.control
+                });
+                let last = accepted.next()?.id;
+                if accepted.take(self.minimum - 1).count() < self.minimum - 1
+                    || self.cases.len() < 2
+                {
+                    return None;
+                }
+                let l = world.get_mut::<Learning>(self.entity)?;
+                let saved = l.workflows.get_or_insert_with(Default::default);
+                if saved.attempts >= author.attempts || last <= saved.through {
+                    return None;
+                }
+                saved.attempts += 1;
+                Some((registry, l.identity.clone()))
+            })
+            .await
+        else {
+            return;
+        };
+        let compiler = crate::agent_skill::workflow::SkillCompiler::new(
+            &registry,
+            author.allowed.iter().cloned(),
+        );
+        let program = tokio::select! {
+            _=ctx.stop_token().wait()=>return,
+            r=compiler.synthesize(&author.service,&author.spec)=>r
+        };
+        if let Some(flow) = program {
+            ctx.world
+                .with_existing(&self.access(), |world| {
+                    if let Some(registry) = world.resource::<ToolRegistry>().cloned()
+                        && let Some(l) = world
+                            .get_mut::<Learning>(self.entity)
+                            .filter(|l| Arc::ptr_eq(&l.identity, &stamp))
+                    {
+                        l.publish_program(flow, &registry, &self.cases);
+                    }
+                })
+                .await;
         }
     }
 }
@@ -62,6 +159,9 @@ impl System for WorkflowSystem {
             .and_read_resource::<ToolRegistry>()
     }
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
+        if let Some(author) = &self.author {
+            self.generate(&ctx, author).await;
+        }
         ctx.world
             .with_existing(&self.access(), |world| {
                 let Some(registry) = world.resource::<ToolRegistry>().cloned() else {

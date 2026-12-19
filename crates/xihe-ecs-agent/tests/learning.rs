@@ -1457,6 +1457,22 @@ async fn context_is_scoped_and_a_rejected_strategy_can_only_nominate() {
     assert!(!format!("{r:?}").contains("PRIVATE"));
     assert!(!r.system_prompt().unwrap_or_default().contains("country"));
     let l = learned(&app, id);
+    assert_eq!(l.indexed_topics(&scope), 2);
+    assert_eq!(
+        l.knowledge_path(&scope, "city", "country", &["parent"], 2)
+            .unwrap()
+            .len(),
+        2
+    );
+    #[cfg(feature = "persist")]
+    {
+        let copy: Learning = serde_json::from_slice(&serde_json::to_vec(l).unwrap()).unwrap();
+        assert_eq!(copy.indexed_topics(&scope), 2);
+        assert!(
+            copy.knowledge_path(&Scope::Personal, "city", "country", &["parent"], 2)
+                .is_none()
+        );
+    }
     assert!(l.evolution().active().is_none());
     assert_eq!(
         l.diagnosis().unwrap().proposed.as_ref().unwrap().tools(),

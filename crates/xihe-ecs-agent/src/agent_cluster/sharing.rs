@@ -7,16 +7,25 @@ pub struct SkillPublisher {
     coordinator: Coordinator,
     family: String,
     previous: Option<Option<crate::Skill>>,
-    next: u64,
+    next: Option<u64>,
 }
 impl SkillPublisher {
+    /// 单发布者模式，在协调器事务内递增持久化序号，进程重启不必重新配置序号。
+    pub fn resumable(coordinator: Coordinator, family: impl Into<String>) -> Self {
+        Self {
+            coordinator,
+            family: family.into(),
+            previous: None,
+            next: None,
+        }
+    }
     /// 起始序号应大于该任务族过去使用的发布序号。
     pub fn new(coordinator: Coordinator, family: impl Into<String>, first_revision: u64) -> Self {
         Self {
             coordinator,
             family: family.into(),
             previous: None,
-            next: first_revision,
+            next: Some(first_revision),
         }
     }
 }
@@ -44,14 +53,20 @@ impl System for SkillPublisher {
         else {
             return Ok(());
         };
-        self.coordinator
-            .sync_skill_at(&self.family, &library, self.next)
-            .await?;
+        if let Some(n) = self.next {
+            self.coordinator
+                .sync_skill_at(&self.family, &library, n)
+                .await?;
+            self.next = Some(
+                n.checked_add(1)
+                    .ok_or_else(|| error("skill version exhausted"))?,
+            );
+        } else {
+            self.coordinator
+                .publish_skill(&self.family, &library, None, true)
+                .await?;
+        }
         self.previous = Some(skill);
-        self.next = self
-            .next
-            .checked_add(1)
-            .ok_or_else(|| error("skill version exhausted"))?;
         Ok(())
     }
 }
