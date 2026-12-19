@@ -229,20 +229,32 @@ struct Enrollment {
 #[derive(Clone, Default)]
 struct Changes {
     versions: [Option<Arc<()>>; crate::Shard::COUNT],
-    roster: [Vec<(String, crate::Entity)>; crate::Shard::COUNT],
+    cursors: [crate::ecs_core::storage::Cursor; crate::Shard::COUNT],
+    roster: [BTreeMap<crate::Entity, String>; crate::Shard::COUNT],
     observed: BTreeMap<String, Arc<()>>,
     rebuild: bool,
     dirty: bool,
     pending: BTreeMap<String, crate::Entity>,
 }
 impl Changes {
-    fn update(&mut self, world: &crate::World, changed: u16) {
+    fn update(
+        &mut self,
+        world: &crate::World,
+        changed: u16,
+        touched: &[Option<Vec<crate::Entity>>],
+    ) {
         if self.dirty {
             return;
         }
         let team = world.resource::<TeamExchange>().unwrap();
         for shard in crate::Shard::all().filter(|s| changed & s.bit() != 0) {
-            for (name, id) in &self.roster[shard.index()] {
+            let roster = &self.roster[shard.index()];
+            let ids: Box<dyn Iterator<Item = &crate::Entity> + '_> = match &touched[shard.index()] {
+                Some(ids) => Box::new(ids.iter()),
+                None => Box::new(roster.keys()),
+            };
+            for id in ids {
+                let Some(name) = roster.get(id) else { continue };
                 let current = world.get::<Learning>(*id);
                 let same = match (current, self.observed.get(name)) {
                     (None, None) => true,
@@ -292,7 +304,11 @@ impl Changes {
     fn take_agents(&mut self) -> BTreeMap<String, crate::Entity> {
         if self.dirty {
             self.pending.clear();
-            self.roster.iter().flatten().cloned().collect()
+            self.roster
+                .iter()
+                .flatten()
+                .map(|(id, n)| (n.clone(), *id))
+                .collect()
         } else {
             std::mem::take(&mut self.pending)
         }
@@ -500,14 +516,20 @@ impl super::System for TeamSystem {
                     };
                     let mut names = std::mem::take(&mut team.names);
                     let mut versions = std::mem::take(&mut team.changes.versions);
+                    let mut cursors = std::mem::take(&mut team.changes.cursors);
                     let renamed = names.refresh(world);
-                    let changed = world.changed_shards::<Learning>(&mut versions, |_, _| {});
+                    let mut touched: [Option<Vec<_>>; Shard::COUNT] = Default::default();
+                    let changed = world.changed_shards::<Learning>(&mut versions, |s, part| {
+                        touched[s.index()] =
+                            part.updates(&mut cursors[s.index()]).map(Iterator::collect);
+                    });
                     let team = world.resource_mut::<TeamExchange>().unwrap();
                     team.names = names;
                     team.changes.versions = versions;
+                    team.changes.cursors = cursors;
                     if renamed || team.changes.rebuild {
                         team.changes.rebuild = true;
-                        team.changes.roster.iter_mut().for_each(Vec::clear);
+                        team.changes.roster.iter_mut().for_each(BTreeMap::clear);
                         for (name, member) in &team.members {
                             if member.suspended {
                                 continue;
@@ -519,7 +541,7 @@ impl super::System for TeamSystem {
                                 ));
                             }
                             if let Some(&id) = team.names.by_name.get(name) {
-                                team.changes.roster[Shard::of(id).index()].push((name.clone(), id));
+                                team.changes.roster[Shard::of(id).index()].insert(id, name.clone());
                             }
                         }
                         team.changes.rebuild = false;
@@ -527,7 +549,7 @@ impl super::System for TeamSystem {
                         team.changes.observed.clear();
                     }
                     let mut changes = std::mem::take(&mut team.changes);
-                    changes.update(world, changed);
+                    changes.update(world, changed, &touched);
                     let needed = changes.write_mask();
                     let team = world.resource_mut::<TeamExchange>().unwrap();
                     team.changes = changes;
@@ -554,7 +576,7 @@ impl super::System for TeamSystem {
 }
 
 impl TeamExchange {
-    /// 自动组队时当前综合代价最低的成员。实际任务仍按依赖图和权限分派。
+    /// 自动组队时当前综合代价最低的空闲成员。实际任务仍按依赖图和权限分派。
     pub fn preferred(&self, family: &str) -> Option<&str> {
         self.preferred.get(family).map(String::as_str)
     }
@@ -562,22 +584,31 @@ impl TeamExchange {
 
 /// 在 TeamSystem 之前安装。只接纳在宿主指定的信任域内声明唯一匹配能力的学习实体。
 pub struct TeamFormation {
+    flexible: bool,
     families: std::collections::BTreeSet<String>,
     tokens: [Option<Arc<()>>; crate::Shard::COUNT],
     candidates: [Vec<crate::Entity>; crate::Shard::COUNT],
-    roles: [Vec<(String, String, u64)>; crate::Shard::COUNT],
+    cursors: [[crate::ecs_core::storage::Cursor; crate::Shard::COUNT]; 3],
+    roles: [BTreeMap<crate::Entity, (String, String, Option<u64>)>; crate::Shard::COUNT],
     agents: [Option<Arc<()>>; crate::Shard::COUNT],
     learning: [Option<Arc<()>>; crate::Shard::COUNT],
     last: Option<Arc<()>>,
 }
 impl TeamFormation {
+    /// 对可承担多种角色的实体，按当前负载、历史验收及报价自动选择最低成本角色。
+    pub fn flexible(mut self) -> Self {
+        self.flexible = true;
+        self
+    }
     /// 一个系统对应一个信任域。多种能力同时匹配的实体需要显式注册。
     pub fn new(families: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
+            flexible: false,
             families: families.into_iter().map(Into::into).collect(),
             tokens: Default::default(),
             candidates: Default::default(),
             roles: Default::default(),
+            cursors: Default::default(),
             agents: Default::default(),
             learning: Default::default(),
             last: None,
@@ -598,18 +629,30 @@ impl super::System for TeamFormation {
     async fn run(&mut self, ctx: super::SystemContext) -> super::SysResult {
         ctx.world
             .with_existing(&self.access(), |w| {
-                let changed =
-                    w.changed_shards::<crate::WorkerProfile>(&mut self.tokens, |s, part| {
-                        self.candidates[s.index()] = part.iter().map(|(id, _)| *id).collect();
-                    });
-                for s in crate::Shard::all() {
-                    if s.bit() & changed != 0 && self.tokens[s.index()].is_none() {
-                        self.candidates[s.index()].clear();
-                    }
+                let mut full = 0;
+                let mut touched: [std::collections::BTreeSet<crate::Entity>; crate::Shard::COUNT] =
+                    Default::default();
+                macro_rules! observe {
+                    ($ty:ty, $tokens:ident, $pos:expr) => {{
+                        let mut seen = 0;
+                        let changed = w.changed_shards::<$ty>(&mut self.$tokens, |s, part| {
+                            seen |= s.bit();
+                            if let Some(ids) = part.updates(&mut self.cursors[$pos][s.index()]) {
+                                touched[s.index()].extend(ids);
+                            } else {
+                                full |= s.bit();
+                                if $pos == 0 {
+                                    self.candidates[s.index()] = part.entities().collect();
+                                }
+                            }
+                        });
+                        full |= changed & !seen;
+                        changed
+                    }};
                 }
-                let dirty = changed
-                    | w.changed_shards::<crate::ReactAgent>(&mut self.agents, |_, _| {})
-                    | w.changed_shards::<Learning>(&mut self.learning, |_, _| {});
+                let dirty = observe!(crate::WorkerProfile, tokens, 0)
+                    | observe!(crate::ReactAgent, agents, 1)
+                    | observe!(Learning, learning, 2);
                 let mut refresh = !w.resource::<TeamExchange>().is_some_and(|team| {
                     self.last
                         .as_ref()
@@ -617,30 +660,47 @@ impl super::System for TeamFormation {
                 });
                 for shard in crate::Shard::all().filter(|s| dirty & s.bit() != 0) {
                     let i = shard.index();
-                    let mut roles = Vec::new();
-                    for &id in &self.candidates[i] {
-                        let Some(p) = w.get::<crate::WorkerProfile>(id) else {
-                            continue;
-                        };
-                        let Some(a) = w.get::<crate::ReactAgent>(id) else {
-                            continue;
-                        };
-                        if w.get::<Learning>(id).is_none() {
-                            continue;
-                        }
-                        let mut matches = self
-                            .families
-                            .iter()
-                            .filter_map(|f| p.estimate(f).map(|cost| (f, cost)));
-                        if let Some((family, cost)) = matches.next()
-                            && matches.next().is_none()
-                        {
-                            roles.push((a.name().to_owned(), family.clone(), cost));
-                        }
+                    if self.tokens[i].is_none() {
+                        self.candidates[i].clear();
                     }
-                    if roles != self.roles[i] {
-                        self.roles[i] = roles;
-                        refresh = true;
+                    if full & shard.bit() != 0 {
+                        refresh |= !self.roles[i].is_empty();
+                        self.roles[i].clear();
+                        touched[i].extend(self.candidates[i].iter().copied());
+                    }
+                    for &id in &touched[i] {
+                        let role = (|| {
+                            let p = w.get::<crate::WorkerProfile>(id)?;
+                            let a = w.get::<crate::ReactAgent>(id)?;
+                            w.get::<Learning>(id)?;
+                            let mut matches = self
+                                .families
+                                .iter()
+                                .filter_map(|f| p.estimate(f).map(|cost| (f, cost)));
+                            let selected = if self.flexible {
+                                matches.min_by_key(|(_, cost)| *cost)
+                            } else {
+                                matches.next().filter(|_| matches.next().is_none())
+                            };
+                            if let Some((family, cost)) = selected {
+                                let free = a.status().is_terminal()
+                                    || a.status() == crate::AgentStatus::Idle;
+                                return Some((
+                                    a.name().to_owned(),
+                                    family.clone(),
+                                    free.then_some(cost),
+                                ));
+                            }
+                            None
+                        })();
+                        if role.as_ref() != self.roles[i].get(&id) {
+                            refresh = true;
+                            if let Some(role) = role {
+                                self.roles[i].insert(id, role);
+                            } else {
+                                self.roles[i].remove(&id);
+                            }
+                        }
                     }
                 }
                 if !refresh {
@@ -648,9 +708,9 @@ impl super::System for TeamFormation {
                 }
                 self.last = None;
                 let mut roster = BTreeMap::new();
-                for (name, family, cost) in self.roles.iter().flatten() {
+                for (&id, (name, family, cost)) in self.roles.iter().flatten() {
                     if roster
-                        .insert(name.clone(), (family.clone(), *cost))
+                        .insert(name.clone(), (family.clone(), *cost, id))
                         .is_some()
                     {
                         return Err(crate::ecs_schedule::SystemError::new(
@@ -659,15 +719,51 @@ impl super::System for TeamFormation {
                         ));
                     }
                 }
-                let Some(team) = w.resource_mut::<TeamExchange>() else {
+                let Some(team) = w.resource::<TeamExchange>() else {
                     return Ok(());
                 };
+                let mut migrations = BTreeMap::new();
+                for (name, (family, _, id)) in &roster {
+                    if team.discovered.contains(name)
+                        && team.members.get(name).is_some_and(|e| e.family != *family)
+                        && let Some(l) = w.get::<Learning>(*id)
+                    {
+                        migrations.insert(
+                            name.clone(),
+                            (
+                                l.evolution.revision(),
+                                l.records.iter().map(|e| e.id).collect(),
+                            ),
+                        );
+                    }
+                }
+                let team = w.resource_mut::<TeamExchange>().unwrap();
                 let mut best = BTreeMap::<String, (u64, String)>::new();
-                for (name, (family, cost)) in &roster {
+                for (name, (family, cost, _)) in &roster {
+                    if team.discovered.contains(name)
+                        && let Some(old) = team.members.get(name).filter(|e| e.family != *family)
+                    {
+                        // 只迁移自动加入的成员。旧能力的发布和投票不能转移到新角色。
+                        if let Some(history) = team.library.families.get_mut(&old.family) {
+                            history.retain(|p| p.author != Member::Named(name.clone()));
+                            for p in history {
+                                p.transfers
+                                    .retain(|t| t.recipient != Member::Named(name.clone()));
+                            }
+                        }
+                        if let Some((revision, scored)) = migrations.remove(name) {
+                            let member = team.members.get_mut(name).unwrap();
+                            member.family.clone_from(family);
+                            member.scored = scored;
+                            member.revision = Some(revision);
+                            team.changes.rebuild = true;
+                        }
+                    }
                     if team.enroll(name, family) {
                         team.discovered.insert(name.clone());
                     }
                     if team.members.get(name).is_some_and(|e| e.family == *family)
+                        && let Some(cost) = cost
                         && best.get(family).is_none_or(|(old, _)| cost < old)
                     {
                         best.insert(family.clone(), (*cost, name.clone()));
@@ -678,7 +774,7 @@ impl super::System for TeamFormation {
                     let Some(e) = team.members.get_mut(name) else {
                         continue;
                     };
-                    let enabled = roster.get(name).is_some_and(|(f, _)| f == &e.family);
+                    let enabled = roster.get(name).is_some_and(|(f, _, _)| f == &e.family);
                     if !enabled {
                         if let Some(history) = team.library.families.get_mut(&e.family) {
                             history.retain(|p| p.author != Member::Named(name.clone()));

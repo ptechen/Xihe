@@ -18,6 +18,10 @@ pub struct CognitionSystem {
     encoder: Arc<dyn Embedder>,
     threshold: f64,
     minimum: usize,
+    #[cfg(feature = "persist")]
+    disk: Option<(super::RecallStore, usize)>,
+    approximate: Option<(usize, super::RecallIndex)>,
+    revision: Option<(Arc<()>, u64)>,
     relation: Option<(String, usize)>,
 }
 impl CognitionSystem {
@@ -29,8 +33,63 @@ impl CognitionSystem {
             encoder,
             threshold,
             minimum: 2,
+            #[cfg(feature = "persist")]
+            disk: None,
+            approximate: None,
+            revision: None,
             relation: None,
         }
+    }
+    /// 使用私有磁盘索引，owner 必须在同一数据库内唯一且稳定。每次准备新任务时同步删除和过期。
+    #[cfg(feature = "persist")]
+    pub fn persistent(
+        mut self,
+        path: impl AsRef<std::path::Path>,
+        owner: &str,
+        budget: std::num::NonZeroUsize,
+    ) -> SysResult<Self> {
+        let db = super::RecallStore::for_agent(path, owner, self.scope.clone(), &*self.encoder)?;
+        self.disk = Some((db, budget.get()));
+        self.approximate = None;
+        self.revision = None;
+        Ok(self)
+    }
+    #[cfg(feature = "persist")]
+    async fn disk_search(&mut self, l: &Learning, question: &str) -> SysResult<Vec<Recall>> {
+        let (store, budget) = self.disk.as_ref().unwrap();
+        let k = l.knowledge.as_ref().unwrap();
+        if !self
+            .revision
+            .as_ref()
+            .is_some_and(|(v, _)| Arc::ptr_eq(v, &k.epoch))
+        {
+            let items = k
+                .search("", l.started, usize::MAX)
+                .into_iter()
+                .filter(|r| r.scope == self.scope && r.support >= self.minimum)
+                .collect();
+            store.reconcile(items, &*self.encoder).await?;
+            self.revision = Some((k.epoch.clone(), l.started));
+        }
+        let q = self
+            .encoder
+            .embed(question)
+            .await
+            .map_err(|e| crate::ecs_schedule::SystemError::new("recall", e.to_string()))?;
+        store.nearest(q, self.threshold, 4, *budget).await
+    }
+    /// 用近似向量索引限制精排候选数。
+    pub fn approximate(mut self, budget: usize) -> Self {
+        #[cfg(feature = "persist")]
+        {
+            self.disk = None;
+        }
+        self.revision = None;
+        self.approximate = Some((
+            budget,
+            super::RecallIndex::new(self.scope.clone(), self.encoder.dimensions()),
+        ));
+        self
     }
     /// 沿命中的同域关系继续查询。最终上下文最多四条。
     pub fn with_relation(mut self, relation: impl Into<String>, hops: usize) -> Self {
@@ -45,7 +104,8 @@ impl Learning {
             return;
         };
         let Some(k) = &self.knowledge else { return };
-        let live = k.search("", self.started, usize::MAX);
+        let selected = c.keys.iter().cloned().collect();
+        let live = k.filtered("", self.started, usize::MAX, Some((&c.scope, &selected)));
         let mut facts = Vec::new();
         for key in &c.keys {
             let Some(r) = live
@@ -108,24 +168,41 @@ impl System for CognitionSystem {
         };
         l.started = l.started.saturating_add(1);
         l.knowledge.as_mut().unwrap().expire(l.started);
-        let mut index = super::knowledge::SemanticIndex::new(self.scope.clone(), &*self.encoder);
+        #[cfg(feature = "persist")]
+        let disk_hits = if self.disk.is_some() {
+            Some(tokio::select! {
+                _=ctx.stop_token().wait()=>return Ok(()),
+                r=tokio::time::timeout(Duration::from_secs(5),self.disk_search(&l,&question))=>r.map_err(|_|crate::ecs_schedule::SystemError::new("recall","disk search timeout"))??,
+            })
+        } else {
+            None
+        };
+        #[cfg(not(feature = "persist"))]
+        let disk_hits: Option<Vec<Recall>> = None;
         let dimensions = self.encoder.dimensions();
         let model = self.encoder.id().to_string();
-        if let Some(v) = l
-            .knowledge
-            .as_mut()
-            .unwrap()
-            .vectors
-            .take()
-            .filter(|v| v.scope == self.scope && v.model == model && v.dimensions == dimensions)
-        {
-            index.cache = v.topics;
-        }
-        let semantic = tokio::select! {
-            _=ctx.stop_token().wait()=>return Ok(()),
-            r=tokio::time::timeout(Duration::from_secs(5),index.search(&l,&question,self.threshold,4))=>r.ok().and_then(Result::ok).unwrap_or_default()
+        let (semantic, topics) = if let Some(hits) = disk_hits {
+            (hits, Default::default())
+        } else {
+            let mut index =
+                super::knowledge::SemanticIndex::new(self.scope.clone(), &*self.encoder);
+            if let Some(v) =
+                l.knowledge.as_mut().unwrap().vectors.take().filter(|v| {
+                    v.scope == self.scope && v.model == model && v.dimensions == dimensions
+                })
+            {
+                index.cache = v.topics;
+            }
+            index.approximate = self.approximate.take();
+            index.revision = self.revision.take();
+            let semantic = tokio::select! {
+                _=ctx.stop_token().wait()=>return Ok(()),
+                r=tokio::time::timeout(Duration::from_secs(5),index.search(&l,&question,self.threshold,4))=>r.ok().and_then(Result::ok).unwrap_or_default()
+            };
+            self.approximate = index.approximate;
+            self.revision = index.revision;
+            (semantic, index.cache)
         };
-        let topics = index.cache;
         let mut keys = Vec::new();
         for r in semantic.into_iter().chain(l.recall(&question, usize::MAX)) {
             if r.scope != self.scope || r.support < self.minimum || keys.contains(&r.key) {
@@ -164,7 +241,7 @@ impl System for CognitionSystem {
                             dimensions,
                             topics,
                         });
-                        k.expire(l.started);
+                        k.prune_vectors();
                     }
                     l.prepared = Some(Box::new(Context {
                         task,

@@ -18,11 +18,31 @@ fn identity(root: &Path, name: &str) -> Result<Identity> {
 async fn coordinate(leader: Coordinator, root: &Path, address: SocketAddr, run: &str) -> SysResult {
     let fail = |e: &dyn std::fmt::Display| SystemError::new("probe", e.to_string());
     let tls = identity(root, "server").map_err(|e| fail(&e))?;
-    let workers = vec![Enrollment {
+    let mut workers = vec![Enrollment {
         worker: "probe".into(),
         capability: CAP.into(),
         certificate: fs::read(root.join("worker.der")).map_err(|e| fail(&e))?,
     }];
+    // Optional dedicated identity for exercising the remote control path in the drill.
+    let leader = if root.join("control.der").is_file() {
+        workers.push(Enrollment {
+            worker: "control".into(),
+            capability: CAP.into(),
+            certificate: fs::read(root.join("control.der")).map_err(|e| fail(&e))?,
+        });
+        leader.grant_controller(
+            "control",
+            CAP,
+            ControlGrants {
+                submit: true,
+                monitor: true,
+                cancel: true,
+                retry: true,
+            },
+        )?
+    } else {
+        leader
+    };
     let socket = TcpListener::bind(address).await.map_err(|e| fail(&e))?;
     let jobs: Vec<_> = (0..16)
         .map(|i| Job::new(format!("probe-{run}-{i}"), CAP, format!("msg-{i}")).idempotent(3))

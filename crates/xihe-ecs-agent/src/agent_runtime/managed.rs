@@ -14,6 +14,7 @@ pub struct RuntimeBuilder {
     names: std::collections::HashSet<String>,
     react: React,
     learning: LearningSystem,
+    routing: Option<SystemSpec>,
     before: Vec<SystemSpec>,
     critics: Vec<SystemSpec>,
     evaluators: Vec<SystemSpec>,
@@ -39,6 +40,7 @@ impl AgentRuntime {
             app,
             react: React::new(),
             learning: LearningSystem::new(),
+            routing: None,
             before: vec![],
             critics: vec![],
             evaluators: vec![],
@@ -140,6 +142,20 @@ impl RuntimeBuilder {
         self.learning = system;
         self
     }
+    /// 自动为普通提交和图派发选择策略。一个运行时共享一个路由统计资源。
+    pub fn routing(
+        mut self,
+        router: crate::agent_learning::MetaRouter,
+        trials: Vec<crate::agent_learning::MetaTrial>,
+    ) -> SysResult<Self> {
+        if self.routing.is_some() {
+            return Err(err("duplicate router"));
+        }
+        let system = crate::agent_learning::Routing::new(&router, trials)?;
+        self.app.insert_resource(router);
+        self.routing = Some(SystemSpec::new("routing", system));
+        Ok(self)
+    }
     /// 推理之前准备只读工作流。
     pub fn workflow(mut self, system: WorkflowSystem) -> Self {
         self.before.push(SystemSpec::new(
@@ -168,6 +184,14 @@ impl RuntimeBuilder {
     pub fn discovery(mut self, system: GoalDiscovery) -> Self {
         self.critics.push(SystemSpec::new(
             format!("discovery-{}", self.critics.len()),
+            system,
+        ));
+        self
+    }
+    /// 在有可用队列槽位时主动探索宿主授权的目标。
+    pub fn initiative(mut self, system: Initiative) -> Self {
+        self.critics.push(SystemSpec::new(
+            format!("initiative-{}", self.critics.len()),
             system,
         ));
         self
@@ -249,6 +273,9 @@ impl RuntimeBuilder {
             app.add_system(spec);
         } else if self.agenda.is_some() || app.world().has_resource::<TaskGraph>() {
             app.add_system(SystemSpec::new("graph", GraphDriver));
+        }
+        if let Some(spec) = self.routing {
+            app.add_system(spec);
         }
         for spec in self.before {
             app.add_system(spec);

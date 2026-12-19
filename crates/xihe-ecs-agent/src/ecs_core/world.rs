@@ -309,6 +309,24 @@ impl World {
         });
     }
 
+    pub(crate) fn edit_selected<T: Component, F>(&mut self, ids: &[Entity], mut f: F)
+    where
+        F: FnMut(Entity, &mut T, &ReadContext<'_>),
+    {
+        let resources = &self.resources;
+        self.storages
+            .edit_subset(Some(ids), |entity, value, storages| {
+                f(
+                    entity,
+                    value,
+                    &ReadContext {
+                        storages,
+                        resources,
+                    },
+                );
+            });
+    }
+
     // --- 资源 ----------------------------------------------------------
 
     /// 插入一个资源，返回先前的值。

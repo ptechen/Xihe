@@ -79,6 +79,11 @@ pub trait System: Send + Sync {
         Access::exclusive()
     }
 
+    /// 需要主动唤醒休眠中的事件驱动器。仅适用于非零时间周期。
+    fn wake_when_idle(&self) -> bool {
+        false
+    }
+
     /// 供调度器使用的可选节奏覆盖。
     fn period(&self) -> Option<Period> {
         None

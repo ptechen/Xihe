@@ -239,6 +239,45 @@ impl RemoteWorker {
         Ok((sent_at, response))
     }
 
+    pub(super) async fn control(
+        &self,
+        cap: &str,
+        action: ClusterAction,
+    ) -> SysResult<serde_json::Value> {
+        match self
+            .rpc(
+                Request::Control {
+                    expected: cap.to_owned(),
+                    action,
+                },
+                &mut 0,
+                None,
+            )
+            .await?
+            .1
+        {
+            Response::Control(result) => Ok(result),
+            _ => Err(error("control action rejected")),
+        }
+    }
+    pub(super) async fn round(
+        &self,
+        topic: &str,
+        window: Duration,
+        value: Option<String>,
+    ) -> SysResult<Duration> {
+        let request = Request::Round {
+            topic: topic.into(),
+            ms: window.as_millis() as i64,
+            value,
+        };
+        match self.rpc(request, &mut 0, None).await?.1 {
+            Response::Window(ms) if ms <= window.as_millis() as u64 => {
+                Ok(Duration::from_millis(ms))
+            }
+            _ => Err(error("round rejected")),
+        }
+    }
     /// 仅发送宿主审核过的短值。每个证书身份在同一能力和主题内只保留最新一票。
     pub async fn vote(&self, topic: &str, value: &str, revision: i64) -> SysResult<bool> {
         if !valid_key(topic) || !valid_key(value) || revision < 1 {
@@ -280,6 +319,13 @@ impl RemoteWorker {
         {
             Response::Consensus(value) => Ok(value),
             _ => Err(error("invalid consensus response")),
+        }
+    }
+    /// 获取证书能力上的已验收模型版本，执行前由宿主解析和复验制品。
+    pub async fn model_version(&self) -> SysResult<Option<ModelVersion>> {
+        match self.rpc(Request::Model, &mut 0, None).await?.1 {
+            Response::Model(v) => Ok(v),
+            _ => Err(error("model lookup rejected")),
         }
     }
     /// 只获取证书登记能力上的团队技能。调用者仍须通过 Learning::propose 进行独立验证。

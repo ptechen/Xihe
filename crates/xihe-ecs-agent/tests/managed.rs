@@ -326,3 +326,301 @@ async fn policy_search_explores_then_prefers_the_higher_review_rate() {
     l.set_adaptive_policy(None);
     assert_eq!(l.stats().thresholds, [2, 1]);
 }
+
+#[tokio::test]
+async fn one_world_parallel_goals_share_workers_without_overwriting_answers() {
+    let mut b = AgentRuntime::configure(model("ok"), tools());
+    for name in ["a", "b"] {
+        b.register(
+            ReactAgent::new(name, ""),
+            Learning::new(),
+            WorkerProfile::default().offer(name, 1, &[], "work"),
+        )
+        .unwrap();
+    }
+    let mut a = Agenda::new(5).concurrent();
+    let mut goal = |name: &str, deps: &[u64]| {
+        a.enqueue(
+            Goal {
+                first: SubGoal::new(name, "task"),
+                revisions: 0,
+            },
+            0,
+            deps,
+        )
+        .unwrap()
+    };
+    let x = goal("a", &[]);
+    let y = goal("b", &[]);
+    let z = goal("a", &[]);
+    let last = goal("b", &[x, y, z]);
+    let mut rt = b
+        .agenda(a, GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap();
+    rt.run(1).await.unwrap();
+    assert_eq!(
+        rt.app()
+            .world()
+            .resource::<Agenda>()
+            .unwrap()
+            .running()
+            .collect::<Vec<_>>(),
+        [x, y, z]
+    );
+    rt.run(1).await.unwrap();
+    for id in [x, y] {
+        let graph = rt
+            .app()
+            .world()
+            .resource::<TaskGraph>()
+            .unwrap()
+            .goal_graph(id)
+            .unwrap();
+        assert_eq!(
+            graph.state(if id == x { "a" } else { "b" }),
+            Some(&TaskState::Running)
+        );
+    }
+    #[cfg(feature = "persist")]
+    {
+        let cp = SqliteCheckpoint::open(":memory:", "concurrent").unwrap();
+        cp.save(rt.app().world()).await.unwrap();
+        let mut app = App::new();
+        app.insert_resource(model("ok")).insert_resource(tools());
+        cp.restore(app.world_mut()).await.unwrap();
+        rt = AgentRuntime::builder(app)
+            .agenda(Agenda::default(), GoalDriver::new(|_| Verification::Accept))
+            .build()
+            .await
+            .unwrap();
+    }
+    rt.run(15).await.unwrap();
+    let a = rt.app().world().resource::<Agenda>().unwrap();
+    for id in [x, y, z, last] {
+        assert_eq!(a.state(id), Some(&GoalState::Done(Ok(()))));
+    }
+}
+
+#[tokio::test]
+async fn proactive_planning_has_a_durable_budget_and_deduplicates() {
+    let provider = MockProvider::echo(r#"{"target":"qa","request":"probe"}"#);
+    let make = || {
+        Initiative::new(
+            "coverage",
+            Planner::new(
+                LlmService::from_provider(provider.clone()),
+                "cover qa",
+                ["qa"],
+            ),
+            2,
+            1,
+            2,
+            |g| g.request == "probe",
+        )
+    };
+    let mut b = AgentRuntime::configure(model("ok"), tools());
+    b.register(ReactAgent::new("tester", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = b
+        .initiative(make())
+        .agenda(Agenda::new(4), GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap();
+    for _ in 0..6 {
+        rt.run(2).await.unwrap();
+    }
+    let a = rt.app().world().resource::<Agenda>().unwrap();
+    assert_eq!(a.state(1), Some(&GoalState::Done(Ok(()))));
+    assert_eq!(a.state(2), None);
+    assert_eq!(provider.call_count(), 2);
+    let saved = serde_json::to_vec(a).unwrap();
+    let mut restarted = AgentRuntime::configure(model("ok"), tools())
+        .initiative(make())
+        .agenda(
+            serde_json::from_slice(&saved).unwrap(),
+            GoalDriver::new(|_| Verification::Accept),
+        )
+        .build()
+        .await
+        .unwrap();
+    restarted.run(3).await.unwrap();
+    assert_eq!(provider.call_count(), 2);
+}
+
+#[tokio::test]
+async fn parallel_goals_prefer_free_workers_at_equal_cost() {
+    let mut b = AgentRuntime::configure(model("ok"), tools());
+    for name in ["a", "b"] {
+        b.register(ReactAgent::new(name, ""), Learning::new(), profile())
+            .unwrap();
+    }
+    let mut a = Agenda::new(2).concurrent();
+    for n in 0..2 {
+        a.enqueue(
+            Goal {
+                first: SubGoal::new("qa", format!("job{n}")),
+                revisions: 0,
+            },
+            n,
+            &[],
+        )
+        .unwrap();
+    }
+    let mut rt = b
+        .agenda(a, GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap();
+    rt.run(2).await.unwrap();
+    let graph = rt.app().world().resource::<TaskGraph>().unwrap();
+    for (id, worker) in [(2, "a"), (1, "b")] {
+        let g = graph.goal_graph(id).unwrap();
+        assert_eq!(g.worker("qa"), Some(worker));
+        assert_eq!(g.state("qa"), Some(&TaskState::Running));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn initiative_wakes_idle_runtime_and_rejects_low_value_proposals() {
+    let p = MockProvider::with_script([
+        Reply::text(r#"{"target":"qa","request":"discard"}"#),
+        Reply::text(r#"{"target":"qa","request":"useful"}"#),
+    ]);
+    let init = Initiative::new(
+        "research",
+        Planner::new(LlmService::from_provider(p.clone()), "test", ["qa"]),
+        2,
+        0,
+        0,
+        |_| true,
+    )
+    .every(std::time::Duration::from_secs(5))
+    .with_value(8, |g| (g.request == "useful").then_some(5));
+    let mut b = AgentRuntime::configure(model("ok"), tools());
+    b.register(ReactAgent::new("r", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = b
+        .initiative(init)
+        .agenda(Agenda::default(), GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap();
+    let start = tokio::time::Instant::now();
+    tokio::time::timeout(std::time::Duration::from_secs(6), rt.listen(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(start.elapsed() >= std::time::Duration::from_secs(5));
+    assert_eq!(p.call_count(), 2);
+    rt.run(8).await.unwrap();
+    assert_eq!(
+        rt.app().world().resource::<Agenda>().unwrap().state(1),
+        Some(&GoalState::Done(Ok(())))
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(30), rt.listen(1))
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn expired_goal_cannot_dispatch_dependents() {
+    let mut a = Agenda::default();
+    let goal = || Goal {
+        first: SubGoal::new("qa", "work"),
+        revisions: 0,
+    };
+    let x = a.enqueue(goal(), 0, &[]).unwrap();
+    let y = a.enqueue(goal(), 0, &[x]).unwrap();
+    assert!(a.limit_wait(x, 0));
+    let mut rt = AgentRuntime::configure(model("ok"), tools())
+        .agenda(a, GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap();
+    rt.run(1).await.unwrap();
+    let a = rt.app().world().resource::<Agenda>().unwrap();
+    assert_eq!(
+        a.state(x),
+        Some(&GoalState::Done(Err("goal expired".into())))
+    );
+    assert!(matches!(a.state(y), Some(GoalState::Done(Err(_)))));
+}
+
+#[tokio::test]
+async fn proposed_milestones_are_atomic_and_depend_on_acceptance() {
+    let mut b = AgentRuntime::configure(model("ok"), tools());
+    b.register(ReactAgent::new("w", ""), Learning::new(), profile())
+        .unwrap();
+    let p = MockProvider::with_script([
+        Reply::text(r#"[{"target":"qa","request":"one"},{"target":"forbidden","request":"leak"}]"#),
+        Reply::text(r#"[{"target":"qa","request":"one"},{"target":"qa","request":"two"}]"#),
+    ]);
+    let init = Initiative::new(
+        "research",
+        Planner::new(LlmService::from_provider(p), "explore", ["qa"]),
+        2,
+        0,
+        0,
+        |_| true,
+    )
+    .horizon(std::num::NonZeroUsize::new(2).unwrap())
+    .with_value(30, |_| Some(1));
+    let mut rt = b
+        .initiative(init)
+        .agenda(
+            Agenda::new(4),
+            GoalDriver::new(|_| Verification::Reject("stop".into())),
+        )
+        .build()
+        .await
+        .unwrap();
+    rt.run(1).await.unwrap();
+    assert!(
+        rt.app()
+            .world()
+            .resource::<Agenda>()
+            .unwrap()
+            .state(1)
+            .is_none()
+    );
+    rt.run(10).await.unwrap();
+    let a = rt.app().world().resource::<Agenda>().unwrap();
+    assert!(matches!(a.state(1), Some(GoalState::Done(Err(_)))));
+    assert_eq!(
+        a.state(2),
+        Some(&GoalState::Done(Err("prerequisite failed".into())))
+    );
+    assert!(a.state(3).is_none());
+}
+
+#[tokio::test]
+async fn milestone_protocol_does_not_change_for_the_last_free_slot() {
+    let mut b = AgentRuntime::configure(model("ok"), tools());
+    b.register(ReactAgent::new("w", ""), Learning::new(), profile())
+        .unwrap();
+    let p = MockProvider::text(r#"[{"target":"qa","request":"last"}]"#);
+    let init = Initiative::new(
+        "research",
+        Planner::new(LlmService::from_provider(p), "explore", ["qa"]),
+        1,
+        0,
+        0,
+        |_| true,
+    )
+    .horizon(std::num::NonZeroUsize::new(2).unwrap());
+    let mut rt = b
+        .initiative(init)
+        .agenda(Agenda::new(1), GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap();
+    rt.run(10).await.unwrap();
+    assert!(matches!(
+        rt.app().world().resource::<Agenda>().unwrap().state(1),
+        Some(GoalState::Done(Ok(_)))
+    ));
+}

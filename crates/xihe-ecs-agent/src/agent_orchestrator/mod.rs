@@ -16,8 +16,8 @@ pub use graph::ClusterDriver;
 mod semantic;
 pub use graph::{
     Agenda, AgendaDriver, Assessment, CapabilityScore, Goal, GoalDiscovery, GoalDriver,
-    GoalProgress, GoalState, GraphDriver, GraphTask, PlanRevision, PlannedGoal, Planner, SubGoal,
-    TaskEvidence, TaskGraph, TaskState, Verification, WorkerProfile,
+    GoalProgress, GoalState, GraphDriver, GraphTask, Initiative, PlanRevision, PlannedGoal,
+    Planner, SubGoal, TaskEvidence, TaskGraph, TaskState, Verification, WorkerProfile,
 };
 pub use semantic::SemanticRouter;
 

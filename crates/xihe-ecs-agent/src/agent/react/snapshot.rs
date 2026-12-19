@@ -2,6 +2,7 @@
 use super::*;
 use crate::World;
 use crate::agent::replay::JournalData;
+use crate::agent_learning::{EvolutionManifest, MetaRouter};
 use crate::agent_memory::{Embedder, HashingEmbedder, InMemoryStore, MemoryRecord, SearchOptions};
 use crate::ecs_schedule::SystemError;
 use crate::effects::{EffectBarrier, EffectSink};
@@ -130,6 +131,10 @@ struct State {
     agenda: Option<crate::Agenda>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exchange: Option<crate::TeamExchange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    router: Option<MetaRouter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    releases: Option<EvolutionManifest>,
     #[serde(default)]
     graph_runs: Option<u64>,
     journal: Option<JournalData>,
@@ -172,6 +177,8 @@ static CHECKPOINT_READS: LazyLock<Access> = LazyLock::new(|| {
         .and_read_resource::<TaskGraph>()
         .and_read_resource::<crate::Agenda>()
         .and_read_resource::<crate::TeamExchange>()
+        .and_read_resource::<MetaRouter>()
+        .and_read_resource::<EvolutionManifest>()
         .and_read_resource::<Work>()
         .and_read_resource::<MemoryService>()
         .and_read_resource::<Journal>()
@@ -217,6 +224,8 @@ impl Capture {
                 graph: world.resource::<TaskGraph>().cloned(),
                 agenda: world.resource::<crate::Agenda>().cloned(),
                 exchange: world.resource::<crate::TeamExchange>().cloned(),
+                router: world.resource::<MetaRouter>().map(MetaRouter::saved_scores),
+                releases: world.resource::<EvolutionManifest>().cloned(),
                 graph_runs: world.resource::<Work>().map(|work| work.next_run),
                 // 在同一个组件读视图中冻结日志，避免异步读取记忆期间其他任务先完成写回。
                 journal: world.resource::<Journal>().map(|journal| {
@@ -256,6 +265,13 @@ struct Slot {
 
 #[async_trait::async_trait]
 impl EffectSink for Slot {
+    #[cfg(feature = "cluster")]
+    async fn prepare_dispatch(&self, world: &crate::WorldHandle) -> SysResult {
+        let (db, view) = self.lock_for_capture(world).await;
+        let capture = Capture::new(&view);
+        drop(view);
+        self.write(db, capture).await
+    }
     async fn record(&self, world: &crate::WorldHandle, entity: Entity, task_id: u64) -> SysResult {
         let db = self.assignments.read().await;
         let task = TaskKey {
@@ -692,6 +708,12 @@ impl RuntimeCheckpoint {
         }
         if let Some(journal) = journal {
             world.insert_resource(journal);
+        }
+        if let Some(router) = state.router {
+            world.insert_resource(router);
+        }
+        if let Some(releases) = state.releases {
+            world.insert_resource(releases);
         }
         if let Some(agenda) = state.agenda {
             world.insert_resource(agenda);

@@ -43,6 +43,9 @@ impl TaskGraph {
 
     fn jobs(&self) -> SysResult<Vec<(String, Job)>> {
         let mut jobs = Vec::new();
+        for g in self.parallel.values() {
+            jobs.extend(g.jobs()?);
+        }
         for node in self
             .active_nodes()
             .filter(|n| n.state == TaskState::Running)
@@ -59,6 +62,18 @@ impl TaskGraph {
         Ok(jobs)
     }
 
+    fn job_owner(&mut self, node: &str, job: &Job) -> Option<&mut Self> {
+        if self.parallel.is_empty() {
+            return self
+                .nodes
+                .get(node)
+                .is_some_and(|t| self.remote_id(t) == job.id)
+                .then_some(self);
+        }
+        self.parallel
+            .values_mut()
+            .find(|g| g.nodes.get(node).is_some_and(|t| g.remote_id(t) == job.id))
+    }
     fn receive_remote(&mut self, node: &str, job: &Job, outcome: Result<String, String>) {
         let Some(task) = self.nodes.get(node) else {
             return;
@@ -150,8 +165,10 @@ async fn watch(
     use tokio::time::Instant;
     let deliver = |node: String, job: Job, outcome| {
         commands.enqueue(move |world| {
-            if let Some(graph) = world.resource_mut::<TaskGraph>() {
-                graph.receive_remote(&node, &job, outcome);
+            if let Some(graph) = world.resource_mut::<TaskGraph>()
+                && let Some(g) = graph.job_owner(&node, &job)
+            {
+                g.receive_remote(&node, &job, outcome);
             }
         });
     };
@@ -173,6 +190,7 @@ async fn watch(
             }
         }
     }
+    let mut activate = recovered;
     while !pending.is_empty() {
         let c = route.borrow_and_update().clone();
         let started = Instant::now();
@@ -182,9 +200,12 @@ async fn watch(
             .map(|at| grace.saturating_sub(at.elapsed()))
             .min()
             .unwrap_or(grace);
-        let result = tokio::time::timeout(remaining, c.reconcile(&jobs)).await;
+        let result = tokio::time::timeout(remaining, c.reconcile(&jobs, activate)).await;
         let states = match result {
-            Ok(Ok(states)) => states,
+            Ok(Ok(states)) => {
+                activate = activate && states.iter().any(Option::is_none);
+                states
+            }
             _ => vec![None; pending.len()],
         };
         for ((node, job), state) in std::mem::take(&mut pending).into_iter().zip(states) {
@@ -235,7 +256,14 @@ impl System for ClusterDriver {
     fn access(&self) -> Access {
         GraphDriver.access()
     }
-    async fn run(&mut self, ctx: SystemContext) -> SysResult {
+    async fn run(&mut self, mut ctx: SystemContext) -> SysResult {
+        let manual = ctx
+            .world
+            .with_existing(&Access::read_resource::<TaskGraph>(), |w| {
+                w.checkpoint.get()
+            })
+            .await;
+        ctx.extend_effect_barriers(manual);
         ctx.world
             .with_existing(&Access::write_resource::<TaskGraph>(), |world| {
                 let graph = world
@@ -265,13 +293,73 @@ impl System for ClusterDriver {
                     if self.watching.iter().any(|w| w.ids.contains(&job.id)) {
                         continue;
                     }
-                    let remote = graph.nodes.get_mut(&node).unwrap().remote.as_mut().unwrap();
+                    let remote = graph
+                        .job_owner(&node, &job)
+                        .unwrap()
+                        .nodes
+                        .get_mut(&node)
+                        .unwrap()
+                        .remote
+                        .as_mut()
+                        .unwrap();
                     batches[usize::from(remote.dispatched)].push((node, job));
-                    remote.dispatched = true;
+                    if ctx.effect_barriers.is_empty() {
+                        remote.dispatched = true;
+                    }
                 }
                 Ok::<_, SystemError>(batches)
             })
             .await?;
+        if !ctx.effect_barriers.is_empty() && new_batches.iter().any(|batch| !batch.is_empty()) {
+            if !new_batches[0].is_empty() {
+                // 预留事务成功后，检查点写失败或进程中断都不会让节点提前领取。
+                let broker = self.coordinator.borrow().clone();
+                broker
+                    .store_jobs(
+                        new_batches[0].iter().map(|(_, j)| j.clone()).collect(),
+                        true,
+                    )
+                    .await?;
+                ctx.world
+                    .with_existing(
+                        &Access::write_resource::<TaskGraph>(),
+                        |world| -> SysResult {
+                            let graph = world
+                                .resource_mut::<TaskGraph>()
+                                .ok_or_else(|| invalid("missing graph"))?;
+                            for (node, job) in &new_batches[0] {
+                                let graph = graph
+                                    .job_owner(node, job)
+                                    .ok_or_else(|| invalid("missing staged graph"))?;
+                                let task = graph
+                                    .nodes
+                                    .get(node)
+                                    .ok_or_else(|| invalid("missing staged task"))?;
+                                if graph.remote_id(task) != job.id
+                                    || task.state != TaskState::Running
+                                {
+                                    return Err(invalid("staged task changed"));
+                                }
+                                graph
+                                    .nodes
+                                    .get_mut(node)
+                                    .unwrap()
+                                    .remote
+                                    .as_mut()
+                                    .unwrap()
+                                    .dispatched = true;
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await?;
+            }
+            for barrier in ctx.effect_barriers.iter() {
+                barrier.prepare_dispatch(&ctx.world).await?;
+            }
+            let [fresh, recovered] = &mut new_batches;
+            recovered.append(fresh);
+        }
         for (recovered, batch) in new_batches.iter_mut().enumerate() {
             if batch.is_empty() {
                 continue;

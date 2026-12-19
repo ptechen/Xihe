@@ -7,6 +7,7 @@ use std::{
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Names {
+    cursors: [crate::ecs_core::storage::Cursor; Shard::COUNT],
     tokens: [Option<Arc<()>>; Shard::COUNT],
     groups: [Vec<(Entity, String)>; Shard::COUNT],
     pub by_name: HashMap<String, Entity>,
@@ -26,12 +27,16 @@ impl Names {
             }
             let changed = world.changed_shards::<ReactAgent>(&mut self.tokens, |shard, part| {
                 let items = &mut self.groups[shard.index()];
-                if items.len() != part.len()
-                    || items
-                        .iter()
-                        .zip(part.iter())
-                        .any(|((id, n), (key, a))| id != key || n != a.name())
-                {
+                if let Some(ids) = part.updates(&mut self.cursors[shard.index()]) {
+                    for id in ids {
+                        if let Some((i, agent)) = part.find(id)
+                            && items[i].1 != agent.name()
+                        {
+                            items[i].1 = agent.name().to_owned();
+                            dirty = true;
+                        }
+                    }
+                } else {
                     *items = part
                         .iter()
                         .map(|(id, a)| (*id, a.name().to_owned()))

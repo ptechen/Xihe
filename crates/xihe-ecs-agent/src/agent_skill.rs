@@ -132,5 +132,10 @@ impl SkillPlan {
     }
 }
 
+pub mod program;
 /// 带前置条件、参数和验收分支的宿主工作流。
 pub mod workflow;
+
+/// 在独立进程中执行通过宿主样例验收的 WebAssembly 数据转换。
+#[cfg(feature = "wasm")]
+pub mod wasm;

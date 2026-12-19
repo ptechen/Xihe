@@ -3,11 +3,11 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-struct Offer {
+pub(super) struct Offer {
     #[serde(default)]
     remote_attempts: Option<u32>,
     cost: u32,
-    needs: Vec<String>,
+    pub(super) needs: Vec<String>,
     instruction: String,
 }
 
@@ -39,11 +39,13 @@ impl CapabilityScore {
 /// 附加到常驻 ReactAgent 的能力。声明只用于路由，不能授予工具访问权。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WorkerProfile {
-    offers: BTreeMap<String, Offer>,
+    pub(super) offers: BTreeMap<String, Offer>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     scores: BTreeMap<String, CapabilityScore>,
     #[serde(skip)]
     load: u32,
+    #[serde(skip)]
+    remote_load: BTreeMap<String, u32>,
 }
 
 impl WorkerProfile {
@@ -53,10 +55,20 @@ impl WorkerProfile {
         Some(
             u64::from(offer.cost)
                 .saturating_add(u64::from(self.load))
+                .saturating_add(u64::from(*self.remote_load.get(cap).unwrap_or(&0)))
                 .saturating_add(self.score(cap).map_or(0, |s| s.penalty(offer.cost))),
         )
     }
 
+    #[cfg(feature = "cluster")]
+    pub(crate) fn remote_pressure(&self, cap: &str) -> Option<u32> {
+        self.offers.get(cap)?.remote_attempts?;
+        Some(self.remote_load.get(cap).copied().unwrap_or(0))
+    }
+    #[cfg(feature = "cluster")]
+    pub(crate) fn set_remote_pressure(&mut self, cap: &str, n: u32) {
+        self.remote_load.insert(cap.into(), n);
+    }
     /// 设置宿主观测的额外排队成本。重启时重新采样。
     pub fn set_load(&mut self, cost: u32) {
         self.load = cost;
@@ -137,7 +149,27 @@ pub(super) struct Goal {
     pub(super) allowed: Option<BTreeSet<String>>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct RetryIndex {
+    names: crate::agent::names::Names,
+    directory: capability::Directory,
+}
 impl TaskGraph {
+    pub(super) fn retry_candidates(
+        &mut self,
+        world: &World,
+        target: &str,
+        allowed: Option<&BTreeSet<String>>,
+    ) -> SysResult<BTreeSet<Entity>> {
+        let index = self.retry_index.get_or_insert_with(Default::default);
+        let renamed = index.names.refresh(world);
+        if !index.names.duplicates.is_empty() {
+            return Err(invalid("duplicate agent names"));
+        }
+        index.directory.refresh(world, renamed);
+        index.directory.candidates(world, target, allowed)
+    }
+
     /// 根据当前实体构造依赖图。每个能力只执行一次，共享上游输出。
     /// 只有可安全重复的工作才应指定正数重规划预算。
     pub fn plan(
@@ -155,6 +187,25 @@ impl TaskGraph {
         replans: usize,
         allowed: Option<BTreeSet<String>>,
     ) -> SysResult<Self> {
+        Self::plan_available(
+            world,
+            target,
+            request,
+            replans,
+            allowed,
+            &HashSet::new(),
+            None,
+        )
+    }
+    pub(super) fn plan_available(
+        world: &World,
+        target: String,
+        request: String,
+        replans: usize,
+        allowed: Option<BTreeSet<String>>,
+        occupied: &HashSet<String>,
+        candidates: Option<&BTreeSet<Entity>>,
+    ) -> SysResult<Self> {
         let goal = Goal {
             target,
             request,
@@ -164,7 +215,7 @@ impl TaskGraph {
             excluded: BTreeSet::new(),
             selected: BTreeMap::new(),
         };
-        goal.solve(world, &Self::default())
+        goal.solve(world, &Self::default(), occupied, candidates)
     }
 
     /// 查看目标或子任务当前使用的工作者。
@@ -219,7 +270,11 @@ impl TaskGraph {
         }
         goal.remaining -= 1;
         goal.round += 1;
-        if let Ok(next) = goal.solve(world, self) {
+        let Ok(ids) = self.retry_candidates(world, &goal.target, goal.allowed.as_ref()) else {
+            return false;
+        };
+        if let Ok(mut next) = goal.solve(world, self, &HashSet::new(), Some(&ids)) {
+            next.retry_index = self.retry_index.take();
             *self = next;
             return true;
         }
@@ -238,10 +293,23 @@ impl Goal {
         self.remaining = 0;
     }
 
-    fn solve(mut self, world: &World, previous: &TaskGraph) -> SysResult<TaskGraph> {
+    fn solve(
+        mut self,
+        world: &World,
+        previous: &TaskGraph,
+        occupied: &HashSet<String>,
+        candidates: Option<&BTreeSet<Entity>>,
+    ) -> SysResult<TaskGraph> {
         let mut offers = Vec::new();
         let mut names = HashSet::new();
-        for (id, agent) in world.query::<(Entity, &ReactAgent)>() {
+        let workers: Box<dyn Iterator<Item = (Entity, &ReactAgent)> + '_> = match candidates {
+            Some(ids) => Box::new(
+                ids.iter()
+                    .filter_map(|&id| world.get::<ReactAgent>(id).map(|a| (id, a))),
+            ),
+            None => Box::new(world.query::<(Entity, &ReactAgent)>()),
+        };
+        for (id, agent) in workers {
             if !names.insert(agent.name()) {
                 return Err(invalid("duplicate agent names"));
             }
@@ -269,34 +337,49 @@ impl Goal {
         // 正成本使已选路径上的代价严格递减。只含环且没有可行入口的目标无法求解。
         let mut best: BTreeMap<&str, (u64, &str, &Offer)> = BTreeMap::new();
         let completed = |cap: &str| matches!(previous.state(cap), Some(TaskState::Finished(_)));
-        for _ in 0..offers.len() {
-            let mut changed = false;
-            for &(cap, worker, offer, quote) in &offers {
-                if completed(cap) {
-                    continue;
+        // 每个报价只在全部依赖定价后入堆一次。正成本保证出堆时没有未发现的更低报价。
+        let mut dependents = HashMap::<&str, Vec<usize>>::new();
+        let mut pending = Vec::with_capacity(offers.len());
+        let mut ready = std::collections::BinaryHeap::new();
+        let rank = |i: usize, cost: u64| {
+            let worker = offers[i].1;
+            std::cmp::Reverse((cost, occupied.contains(worker), worker, i))
+        };
+        for (i, &(cap, _, offer, quote)) in offers.iter().enumerate() {
+            let mut count = 0usize;
+            if !completed(cap) {
+                for dep in offer.needs.iter().filter(|dep| !completed(dep)) {
+                    dependents.entry(dep.as_str()).or_default().push(i);
+                    count += 1;
                 }
-                let Some(cost) = offer.needs.iter().try_fold(quote, |sum, dep| {
-                    if completed(dep) {
-                        Some(sum)
-                    } else {
-                        sum.checked_add(best.get(dep.as_str())?.0)
-                    }
-                }) else {
-                    continue;
-                };
-                if best
-                    .get(cap)
-                    .is_none_or(|&(old, name, _)| (cost, worker) < (old, name))
-                {
-                    best.insert(cap, (cost, worker, offer));
-                    changed = true;
+                if count == 0 {
+                    ready.push(rank(i, quote));
                 }
             }
-            if !changed {
+            pending.push((count, Some(quote)));
+        }
+        while let Some(std::cmp::Reverse((cost, _, worker, i))) = ready.pop() {
+            let (cap, _, offer, _) = offers[i];
+            if best.contains_key(cap) {
+                continue;
+            }
+            best.insert(cap, (cost, worker, offer));
+            if cap == self.target {
                 break;
+            }
+            for &j in dependents.get(cap).into_iter().flatten() {
+                let (count, sum) = &mut pending[j];
+                *sum = sum.and_then(|s| s.checked_add(cost));
+                *count -= 1;
+                if *count == 0
+                    && let Some(quote) = *sum
+                {
+                    ready.push(rank(j, quote));
+                }
             }
         }
         let mut graph = TaskGraph::new(previous.max_children);
+        graph.priority = previous.priority;
         graph.run_id = previous.run_id;
         graph.progress = previous.progress.clone();
         graph.cluster_run = previous.cluster_run.clone();

@@ -1,13 +1,15 @@
 //! 仅重新检查发生写入的分片。名字的所有权包括已结束的常驻任务。
 use super::*;
 use crate::WorldView;
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 struct Group {
     names: Vec<(Entity, String)>,
-    runnable: Vec<Entity>,
-    needs_binding: bool,
-    busy: bool,
+    cursor: crate::ecs_core::storage::Cursor,
+    runnable: BTreeSet<Entity>,
+    needs_binding: BTreeSet<Entity>,
+    busy: BTreeSet<Entity>,
 }
 
 #[derive(Default)]
@@ -23,14 +25,20 @@ impl AgentIndex {
         let mut renamed = false;
         let changed = view.changed_shards::<ReactAgent>(&mut self.revisions, |shard, part| {
             let group = &mut self.groups[shard.index()];
-            group.runnable.clear();
-            group.needs_binding = false;
-            group.busy = false;
-            if group.names.len() != part.len() {
-                renamed = true;
-                group.names.truncate(part.len());
+            let delta = part.updates(&mut group.cursor);
+            if delta.is_none() {
+                group.runnable.clear();
+                group.needs_binding.clear();
+                group.busy.clear();
+                if group.names.len() != part.len() {
+                    renamed = true;
+                    group.names.truncate(part.len());
+                }
             }
-            for (i, (entity, agent)) in part.iter().enumerate() {
+            let mut visit = |i: usize, entity: &Entity, agent: &ReactAgent| {
+                group.runnable.remove(entity);
+                group.needs_binding.remove(entity);
+                group.busy.remove(entity);
                 if group
                     .names
                     .get(i)
@@ -45,14 +53,30 @@ impl AgentIndex {
                     }
                 }
                 if agent.awaits_model() || agent.has_decision() {
-                    group.runnable.push(*entity);
+                    group.runnable.insert(*entity);
                 }
-                group.needs_binding |= agent.decision.is_none()
+                if agent.decision.is_none()
                     && agent
                         .awaiting
                         .as_ref()
-                        .is_some_and(ParkedApproval::needs_binding);
-                group.busy |= agent.status == AgentStatus::Working || agent.has_decision();
+                        .is_some_and(ParkedApproval::needs_binding)
+                {
+                    group.needs_binding.insert(*entity);
+                }
+                if agent.status == AgentStatus::Working || agent.has_decision() {
+                    group.busy.insert(*entity);
+                }
+            };
+            if let Some(ids) = delta {
+                for entity in ids {
+                    if let Some((i, agent)) = part.find(entity) {
+                        visit(i, &entity, agent);
+                    }
+                }
+            } else {
+                for (i, (id, agent)) in part.iter().enumerate() {
+                    visit(i, id, agent);
+                }
             }
         });
         if changed == 0 {
@@ -84,7 +108,7 @@ impl AgentIndex {
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.groups.iter().any(|group| group.busy)
+        self.groups.iter().any(|group| !group.busy.is_empty())
     }
 
     pub(super) async fn prepare(&mut self, ctx: &ReactFrame, pool: &ExecutionPool) {
@@ -99,7 +123,7 @@ impl AgentIndex {
                     .and_read_shard::<ReactAgent>(shard)
                     .and_write_shard::<Learning>(shard);
             }
-            if group.needs_binding {
+            if !group.needs_binding.is_empty() {
                 access = access.and_write_shard::<ReactAgent>(shard);
             }
         }
@@ -110,7 +134,12 @@ impl AgentIndex {
         if access.is_empty() {
             return;
         }
-        let bind = self.groups.iter().any(|group| group.needs_binding);
+        let bindings: Vec<_> = self
+            .groups
+            .iter()
+            .flat_map(|g| g.needs_binding.iter().copied())
+            .collect();
+        let bind = !bindings.is_empty();
         if bind {
             access = access.and_read_resource::<ToolRegistry>();
         }
@@ -118,7 +147,7 @@ impl AgentIndex {
             access = access.and_read_resource::<LlmService>();
         }
         ctx.world.with_existing(&access, |world| {
-            world.edit_with::<Learning, _>(|entity, learning, others| {
+            world.edit_selected::<Learning, _>(&self.ready, |entity, learning, others| {
                 if let Some(agent) = others.get::<ReactAgent>(entity)
                     && (agent.awaits_model() || agent.has_decision())
                 {
@@ -127,7 +156,7 @@ impl AgentIndex {
                 }
             });
             if bind {
-                world.edit_with::<ReactAgent, _>(|_, agent, resources| {
+                world.edit_selected::<ReactAgent, _>(&bindings, |_, agent, resources| {
                     if agent.decision.is_none() && let Some(pending) = &mut agent.awaiting {
                         pending.bind_if_missing(resources.resource::<ToolRegistry>());
                     }

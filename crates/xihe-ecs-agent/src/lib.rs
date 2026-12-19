@@ -111,9 +111,9 @@ pub use crate::agent_observer::{EventKind, Observer, RuntimeHealth, RuntimeMonit
 pub use crate::agent_orchestrator::{
     Agenda, AgendaDriver, Assessment, Blackboard, CapabilityScore, FanOut, FanOutResult,
     FanOutTask, Goal, GoalDiscovery, GoalDriver, GoalProgress, GoalState, GraphDriver, GraphTask,
-    Handoff, HandoffWhenFinished, PlanRevision, PlannedGoal, Planner, Roster, RouteTask, Router,
-    SemanticRouter, SubGoal, Supervisor, SupervisorAssign, TaskEvidence, TaskGraph, TaskState,
-    Verification, WorkerProfile,
+    Handoff, HandoffWhenFinished, Initiative, PlanRevision, PlannedGoal, Planner, Roster,
+    RouteTask, Router, SemanticRouter, SubGoal, Supervisor, SupervisorAssign, TaskEvidence,
+    TaskGraph, TaskState, Verification, WorkerProfile,
 };
 pub use crate::agent_runtime::{
     AgentRuntime, App, Driver, LlmPlugin, ObserverPlugin, Plugin, ReactPlugin, RuntimeBuilder,

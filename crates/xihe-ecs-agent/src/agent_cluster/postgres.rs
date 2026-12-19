@@ -66,6 +66,9 @@ impl Coordinator {
         {
             query(stmt).execute(&mut *tx).await?;
         }
+        sqlx::raw_sql(include_str!("monitor_pg.sql"))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(Self {
             db: Backend::Pg(pool),
@@ -73,6 +76,7 @@ impl Coordinator {
             term: None,
             connection_limit: 128,
             topics: Default::default(),
+            controllers: Default::default(),
         })
     }
     pub(super) fn pg(&self) -> Option<Session<'_>> {
@@ -157,6 +161,35 @@ impl Session<'_> {
         }
         Ok((tx, now))
     }
+    pub(super) async fn release_training(
+        &self,
+        plan: &TrainingJob,
+        next: &ModelVersion,
+    ) -> SysResult<bool> {
+        let (mut tx, _) = self.checked(false).await?;
+        let result = if let Some(prev) = &plan.parent {
+            query(
+                "UPDATE xihe_models SET revision=$2,version=$3
+                   WHERE capability=$1 AND revision=$4 AND version=$5",
+            )
+            .bind(&plan.target)
+            .bind(next.revision)
+            .bind(&next.version)
+            .bind(prev.revision)
+            .bind(&prev.version)
+            .execute(&mut *tx)
+            .await?
+        } else {
+            query("INSERT INTO xihe_models VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+                .bind(&plan.target)
+                .bind(next.revision)
+                .bind(&next.version)
+                .execute(&mut *tx)
+                .await?
+        };
+        tx.commit().await?;
+        Ok(result.rows_affected() == 1)
+    }
     pub(super) async fn publish(
         &self,
         cap: String,
@@ -208,12 +241,73 @@ impl Session<'_> {
             })
             .collect()
     }
-    pub(super) async fn submit(&self, jobs: Vec<Job>) -> SysResult<Vec<bool>> {
+    pub(super) async fn reservations(&self, ms: i64) -> SysResult<Vec<String>> {
+        let (mut tx, now) = self.checked(false).await?;
+        let ids=query_scalar("SELECT id FROM xihe_jobs WHERE state='staged' AND (deadline IS NULL OR deadline<=$1) ORDER BY id").bind(now.saturating_sub(ms)).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(ids)
+    }
+    pub(super) async fn abandon(&self, id: &str) -> SysResult<bool> {
         let (mut tx, _) = self.checked(false).await?;
+        let n=query("UPDATE xihe_jobs SET state='failed',output='reservation abandoned',deadline=NULL WHERE id=$1 AND state='staged'").bind(id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(n.rows_affected() == 1)
+    }
+    pub(super) async fn monitor(&self, cap: &str, after: i64) -> SysResult<serde_json::Value> {
+        use serde_json::json;
+        let (mut tx, now) = self.checked(false).await?;
+        query("INSERT INTO xihe_streams VALUES($1,0) ON CONFLICT DO NOTHING")
+            .bind(cap)
+            .execute(&mut *tx)
+            .await?;
+        let latest = query_scalar("SELECT seq FROM xihe_streams WHERE cap=$1 FOR SHARE")
+            .bind(cap)
+            .fetch_one(&mut *tx)
+            .await?;
+        let events = query(
+            "SELECT seq,state,worker FROM xihe_events
+                            WHERE cap=$1 AND seq>$2 ORDER BY seq LIMIT 64",
+        )
+        .bind(cap)
+        .bind(after)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|r| {
+            Ok(json!({
+                "seq":r.try_get::<i64,_>(0)?,
+                "state":r.try_get::<String,_>(1)?,
+                "worker":r.try_get::<Option<String>,_>(2)?
+            }))
+        })
+        .collect::<SysResult<Vec<_>>>()?;
+        let workers = query("SELECT w.worker,(SELECT COUNT(*) FROM xihe_jobs j
+                             WHERE j.worker=w.worker AND j.capability=w.capability AND j.state='running')
+                             FROM xihe_workers w WHERE w.capability=$1 AND w.seen>=$2
+                             ORDER BY w.worker LIMIT 257")
+            .bind(cap).bind(now-60000).fetch_all(&mut *tx).await?.into_iter()
+            .map(|r| Ok(json!({
+                "name":r.try_get::<String,_>(0)?,
+                "running":r.try_get::<i64,_>(1)?
+            }))).collect::<SysResult<Vec<_>>>()?;
+        tx.commit().await?;
+        Ok(control::snapshot(cap, after, latest, events, workers))
+    }
+    pub(super) async fn manage(&self, cap: &str, id: &str, retry: Option<&str>) -> SysResult<bool> {
+        let (mut tx, _) = self.checked(false).await?;
+        let result=match retry{
+            None=>query("UPDATE xihe_jobs SET state='failed',output='cancelled by host',deadline=NULL WHERE id=$1 AND capability=$2 AND state IN ('queued','running')").bind(id).bind(cap).execute(&mut *tx).await?,
+            Some(new_id)=>query("INSERT INTO xihe_jobs(id,capability,prompt,attempts,state) SELECT $3,capability,prompt,attempts,'queued' FROM xihe_jobs WHERE id=$1 AND capability=$2 AND state='failed' ON CONFLICT(id) DO NOTHING").bind(id).bind(cap).bind(new_id).execute(&mut *tx).await?
+        };
+        tx.commit().await?;
+        Ok(result.rows_affected() == 1)
+    }
+    pub(super) async fn submit(&self, jobs: Vec<Job>, state: &str) -> SysResult<Vec<bool>> {
+        let (mut tx, now) = self.checked(false).await?;
         let mut fresh = Vec::with_capacity(jobs.len());
         for j in jobs {
-            let created=query("INSERT INTO xihe_jobs(id,capability,prompt,attempts) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING")
-                .bind(&j.id).bind(&j.capability).bind(&j.prompt).bind(i64::from(j.max_attempts)).execute(&mut *tx).await?.rows_affected()==1;
+            let created=query("INSERT INTO xihe_jobs(id,capability,prompt,attempts,state,deadline) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING")
+                .bind(&j.id).bind(&j.capability).bind(&j.prompt).bind(i64::from(j.max_attempts)).bind(state).bind((state=="staged").then_some(now)).execute(&mut *tx).await?.rows_affected()==1;
             if !created
                 && job(
                     &query("SELECT id,capability,prompt,attempts FROM xihe_jobs WHERE id=$1")
@@ -233,8 +327,17 @@ impl Session<'_> {
         &self,
         ids: &[String],
         expected: Option<&[Job]>,
+        activate: bool,
     ) -> SysResult<Vec<Option<JobState>>> {
         let (mut tx, _) = self.checked(false).await?;
+        if activate && let Some(batch) = expected {
+            let caps: Vec<_> = batch.iter().map(|j| j.capability.as_str()).collect();
+            let prompts: Vec<_> = batch.iter().map(|j| j.prompt.as_str()).collect();
+            let attempts: Vec<_> = batch.iter().map(|j| i64::from(j.max_attempts)).collect();
+            query("UPDATE xihe_jobs j SET state='queued',deadline=NULL FROM unnest($1::text[],$2::text[],$3::text[],$4::bigint[]) AS b(id,cap,prompt,attempts)
+             WHERE j.state='staged' AND j.id=b.id AND j.capability=b.cap AND j.prompt=b.prompt AND j.attempts=b.attempts")
+             .bind(ids).bind(caps).bind(prompts).bind(attempts).execute(&mut *tx).await?;
+        }
         let rows=query("SELECT id,state,worker,attempt,output,capability,prompt,attempts FROM unnest($1::text[]) WITH ORDINALITY AS req(id,pos)
             LEFT JOIN xihe_jobs USING(id) ORDER BY pos").bind(ids).fetch_all(&mut *tx).await?;
         tx.commit().await?;
@@ -249,7 +352,7 @@ impl Session<'_> {
                     return Ok(None);
                 }
                 Ok(match state.as_deref() {
-                    None => None,
+                    None | Some("staged") => None,
                     Some("queued") => Some(JobState::Queued),
                     Some("running") => Some(JobState::Running {
                         worker: r.try_get("worker")?,
@@ -276,6 +379,34 @@ impl Session<'_> {
                 .bind(&worker).bind(&cap).bind(now).execute(&mut *tx).await?;
         }
         let response = match req {
+            Request::Control { .. } => Response::Ack(false),
+            Request::Round { topic, ms, value } => {
+                query("INSERT INTO xihe_rounds VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
+                    .bind(&cap)
+                    .bind(&topic)
+                    .bind(now + ms)
+                    .bind(ms)
+                    .execute(&mut *tx)
+                    .await?;
+                let row=query("SELECT deadline,ms FROM xihe_rounds WHERE capability=$1 AND topic=$2 FOR UPDATE").bind(&cap).bind(&topic).fetch_one(&mut *tx).await?;
+                let deadline: i64 = row.try_get("deadline")?;
+                let now = clock(&mut tx).await?;
+                if row.try_get::<i64, _>("ms")? != ms {
+                    return Ok(Response::Ack(false));
+                }
+                if deadline > now
+                    && let Some(value) = value
+                {
+                    query("INSERT INTO xihe_votes VALUES($1,$2,$3,1,$4) ON CONFLICT DO NOTHING")
+                        .bind(cap)
+                        .bind(topic)
+                        .bind(worker)
+                        .bind(value)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                Response::Window((deadline - now).max(0) as u64)
+            }
             Request::Vote {
                 topic,
                 value,
@@ -286,9 +417,32 @@ impl Session<'_> {
                 Response::Ack(n.rows_affected() == 1)
             }
             Request::Consensus { topic, quorum } => {
+                if topic.starts_with(r#"["round","#) {
+                    let end: Option<i64> = query_scalar("SELECT deadline FROM xihe_rounds WHERE capability=$1 AND topic=$2 FOR SHARE")
+                        .bind(&cap).bind(&topic).fetch_optional(&mut *tx).await?;
+                    let now = clock(&mut tx).await?;
+                    if end.is_none_or(|deadline| deadline > now) {
+                        return Ok(Response::Consensus(None));
+                    }
+                }
                 let answer=query_scalar("SELECT value FROM xihe_votes WHERE capability=$1 AND topic=$2 GROUP BY value HAVING COUNT(*)>=$3 AND COUNT(*)*2>(SELECT COUNT(*) FROM xihe_votes WHERE capability=$1 AND topic=$2)")
                     .bind(cap).bind(topic).bind(i64::from(quorum)).fetch_optional(&mut *tx).await?;
                 Response::Consensus(answer)
+            }
+            Request::Model => {
+                let row = query("SELECT revision,version FROM xihe_models WHERE capability=$1")
+                    .bind(cap)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                Response::Model(
+                    row.map(|r| {
+                        Ok::<_, sqlx::Error>(ModelVersion {
+                            revision: r.try_get(0)?,
+                            version: r.try_get(1)?,
+                        })
+                    })
+                    .transpose()?,
+                )
             }
             Request::Skill => {
                 let tools: Option<String> = query_scalar(
@@ -448,13 +602,82 @@ mod tests {
                 .success()
         );
         standby.ctl("start");
+        let round = r#"["round","ops",1]"#;
         let first = db
             .campaign("old", ttl)
             .await
             .unwrap()
             .unwrap()
-            .with_topics(["format"])
+            .with_topics(["format", round])
             .unwrap();
+        first
+            .store_jobs(vec![Job::new("abandoned", "deferred", "x")], true)
+            .await
+            .unwrap();
+        assert_eq!(
+            first.reservations(Duration::ZERO).await.unwrap(),
+            ["abandoned"]
+        );
+        assert!(first.abandon_reservation("abandoned").await.unwrap());
+        let control = ClusterControl::new(first.clone(), "ops")
+            .unwrap()
+            .allow_submit()
+            .allow_management()
+            .allow_monitor();
+        let monitor = || ClusterAction::Monitor { after: 0 };
+        assert_eq!(control.execute(monitor()).await.unwrap()["cursor"], 0);
+        let ballot = |value: &str| Request::Round {
+            topic: round.into(),
+            ms: 2000,
+            value: Some(value.into()),
+        };
+        let decision = || Request::Consensus {
+            topic: round.into(),
+            quorum: 2,
+        };
+        for (node, value) in [("one", "csv"), ("one", "xml"), ("two", "csv")] {
+            assert!(
+                matches!(first.handle(node.into(),"read".into(),ballot(value)).await.unwrap(),Response::Window(n) if n>0)
+            );
+        }
+        assert!(matches!(
+            first
+                .handle("one".into(), "read".into(), decision())
+                .await
+                .unwrap(),
+            Response::Consensus(None)
+        ));
+        control
+            .execute(ClusterAction::Submit {
+                id: "old".into(),
+                prompt: "pg".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            control
+                .execute(ClusterAction::Cancel { id: "old".into() })
+                .await
+                .unwrap()["cancelled"],
+            true
+        );
+        assert_eq!(
+            control
+                .execute(ClusterAction::Retry {
+                    id: "old".into(),
+                    new_id: "new".into()
+                })
+                .await
+                .unwrap()["inserted"],
+            true
+        );
+        let staged = Job::new("pg-stage", "deferred", "task");
+        first.store_jobs(vec![staged.clone()], true).await.unwrap();
+        assert_eq!(first.status("pg-stage").await.unwrap(), None);
+        assert_eq!(
+            first.reconcile(&[staged], true).await.unwrap(),
+            vec![Some(JobState::Queued)]
+        );
         for w in ["one", "two"] {
             assert!(matches!(
                 first
@@ -527,6 +750,36 @@ mod tests {
             request(Request::Skill).await.unwrap(),
             Response::Skill(None)
         ));
+        let plan = TrainingJob {
+            id: "fit".into(),
+            trainer: "train".into(),
+            target: "read".into(),
+            dataset: "data".into(),
+            parent: None,
+        };
+        first.submit(plan.job().unwrap()).await.unwrap();
+        let train = |req| first.handle("trainer".into(), "train".into(), req);
+        assert!(matches!(
+            train(Request::Claim).await.unwrap(),
+            Response::Claimed(Some(_))
+        ));
+        assert!(matches!(
+            train(Request::Complete {
+                id: "fit".into(),
+                attempt: 1,
+                result: Ok("v1".into())
+            })
+            .await
+            .unwrap(),
+            Response::Ack(true)
+        ));
+        assert!(
+            first
+                .release_training(&plan, |v| v == "v1")
+                .await
+                .unwrap()
+                .is_some()
+        );
         let mut world = crate::World::new();
         let reader = world.spawn_with((
             crate::ReactAgent::new("reader", "").ask("open"),
@@ -588,6 +841,36 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(next.epoch() > first.epoch());
+        let next = next.with_topics(["format", round]).unwrap();
+        let events = ClusterControl::new(next.clone(), "ops")
+            .unwrap()
+            .allow_monitor()
+            .execute(monitor())
+            .await
+            .unwrap();
+        assert_eq!(events["cursor"], 3);
+        assert_eq!(events["events"][1]["state"], "failed");
+        for node in ["three", "four"] {
+            assert!(matches!(
+                next.handle(node.into(), "read".into(), ballot("xml"))
+                    .await
+                    .unwrap(),
+                Response::Window(0)
+            ));
+        }
+        assert!(
+            matches!(next.handle("one".into(),"read".into(),decision()).await.unwrap(),Response::Consensus(Some(value)) if value=="csv")
+        );
+        assert!(
+            matches!(next.handle("one".into(),"read".into(),Request::Model).await.unwrap(),
+            Response::Model(Some(v)) if v.version=="v1")
+        );
+        assert!(
+            next.release_training(&plan, |_| true)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let mut restored = crate::World::new();
         let owner = next
             .checkpoint("agents")

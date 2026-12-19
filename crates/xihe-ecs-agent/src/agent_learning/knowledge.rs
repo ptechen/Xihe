@@ -2,6 +2,7 @@
 use super::{ExperienceId, Feedback, Learning};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 /// 由宿主绑定的知识域。项目、团队同名时仍然分开。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -53,11 +54,26 @@ pub(super) struct Vectors {
     pub scope: Scope,
     pub model: String,
     pub dimensions: usize,
-    pub topics: BTreeMap<String, crate::agent_memory::Embedding>,
+    pub topics: BTreeMap<String, Arc<crate::agent_memory::Embedding>>,
 }
+
+#[derive(Debug, Default)]
+struct Positions {
+    live: Vec<usize>,
+    archived: Vec<usize>,
+}
+type Topics = BTreeMap<Scope, BTreeMap<String, Positions>>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Knowledge {
+    // 只缓存当前快照的位置，不在检查点中重复保存证据。
+    #[serde(skip)]
+    positions: std::sync::OnceLock<Arc<Topics>>,
+    // 自上次可见快照以来的新证据。过期、删除和换域时丢弃，强制全量校准。
+    #[serde(skip)]
+    changes: Option<(Arc<()>, BTreeSet<String>)>,
+    #[serde(skip)]
+    pub(super) epoch: Arc<()>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectors: Option<Vectors>,
     scopes: BTreeSet<Scope>,
@@ -72,17 +88,58 @@ pub(super) struct Knowledge {
 }
 
 impl Knowledge {
+    fn positions(&self) -> &Topics {
+        self.positions.get_or_init(|| {
+            let mut map = Topics::new();
+            for (i, (_, c)) in self.entries.iter().enumerate() {
+                map.entry(c.scope.clone())
+                    .or_default()
+                    .entry(c.key.clone())
+                    .or_default()
+                    .live
+                    .push(i);
+            }
+            for (i, (_, r)) in self.archive.iter().enumerate() {
+                map.entry(r.scope.clone())
+                    .or_default()
+                    .entry(r.key.clone())
+                    .or_default()
+                    .archived
+                    .push(i);
+            }
+            Arc::new(map)
+        })
+    }
+    fn invalidate(&mut self) {
+        self.positions.take();
+        self.changes = None;
+        Arc::make_mut(&mut self.epoch);
+    }
     pub(super) fn expire(&mut self, now: u64) {
-        self.entries
-            .retain(|(at, _)| now.saturating_sub(*at) <= self.lifetime);
+        let before = (self.entries.len(), self.archive.len());
+        // 证据和摘要均按任务序号倒序存放。只裁掉过期的尾部，旧快照也保留该顺序。
         self.entries.truncate(self.capacity);
-        self.archive.retain(|(at, r)| {
-            self.scopes.contains(&r.scope)
-                && self
-                    .retention
-                    .is_some_and(|(_, ttl)| now.saturating_sub(*at) <= ttl)
-        });
+        while self
+            .entries
+            .back()
+            .is_some_and(|(at, _)| now.saturating_sub(*at) > self.lifetime)
+        {
+            self.entries.pop_back();
+        }
         self.archive.truncate(self.capacity);
+        while self.archive.back().is_some_and(|(at, _)| {
+            self.retention
+                .is_none_or(|(_, ttl)| now.saturating_sub(*at) > ttl)
+        }) {
+            self.archive.pop_back();
+        }
+        if before == (self.entries.len(), self.archive.len()) {
+            return;
+        }
+        self.invalidate();
+        self.prune_vectors();
+    }
+    pub(super) fn prune_vectors(&mut self) {
         if let Some(v) = &mut self.vectors {
             let active: BTreeSet<_> = self
                 .entries
@@ -100,6 +157,15 @@ impl Knowledge {
         }
     }
     pub(super) fn search(&self, query: &str, now: u64, limit: usize) -> Vec<Recall> {
+        self.filtered(query, now, limit, None)
+    }
+    pub(super) fn filtered(
+        &self,
+        query: &str,
+        now: u64,
+        limit: usize,
+        only: Option<(&Scope, &BTreeSet<String>)>,
+    ) -> Vec<Recall> {
         let query = query.to_lowercase();
         let matches = |key: &str| {
             query.is_empty()
@@ -108,8 +174,22 @@ impl Knowledge {
                     .split(|c: char| !c.is_alphanumeric())
                     .any(|s| !s.is_empty() && query.contains(s))
         };
+        let selected = only.map(|(scope, keys)| {
+            let topics = self.positions().get(scope);
+            keys.iter()
+                .filter_map(|k| topics?.get(k))
+                .collect::<Vec<_>>()
+        });
         let mut groups = BTreeMap::new();
-        for (age, claim) in &self.entries {
+        let entries: Box<dyn Iterator<Item = &(u64, Claim)> + '_> = match &selected {
+            None => Box::new(self.entries.iter()),
+            Some(positions) => Box::new(
+                positions
+                    .iter()
+                    .flat_map(|p| p.live.iter().map(|&i| &self.entries[i])),
+            ),
+        };
+        for (age, claim) in entries {
             if !self.scopes.contains(&claim.scope) || !matches(&claim.key) {
                 continue;
             }
@@ -118,6 +198,7 @@ impl Knowledge {
                 .or_insert_with(Vec::new)
                 .push((age, claim));
         }
+        let live_keys: BTreeSet<_> = groups.keys().copied().collect();
         let mut found = Vec::new();
         for ((scope, key), items) in groups {
             let observations = items.len();
@@ -147,22 +228,29 @@ impl Knowledge {
                 }
             }
         }
-        for (at, archived) in &self.archive {
-            if !matches(&archived.key) {
+        let positions: BTreeMap<_, _> = found
+            .iter()
+            .enumerate()
+            .map(|(i, r)| ((r.scope.clone(), r.key.clone()), i))
+            .collect();
+        let archive: Box<dyn Iterator<Item = &(u64, Recall)> + '_> = match &selected {
+            None => Box::new(self.archive.iter()),
+            Some(groups) => Box::new(
+                groups
+                    .iter()
+                    .flat_map(|p| p.archived.iter().map(|&i| &self.archive[i])),
+            ),
+        };
+        for (at, archived) in archive {
+            if !self.scopes.contains(&archived.scope) || !matches(&archived.key) {
                 continue;
             }
-            if let Some(live) = found
-                .iter_mut()
-                .find(|r| r.scope == archived.scope && r.key == archived.key)
-            {
+            if let Some(&i) = positions.get(&(archived.scope.clone(), archived.key.clone())) {
+                let live = &mut found[i];
                 if live.value == archived.value && archived.support > live.support {
                     *live = archived.clone();
                 }
-            } else if !self
-                .entries
-                .iter()
-                .any(|(_, c)| c.scope == archived.scope && c.key == archived.key)
-            {
+            } else if !live_keys.contains(&(&archived.scope, &archived.key)) {
                 let mut r = archived.clone();
                 r.score /= now.saturating_sub(*at).saturating_add(1);
                 found.push(r);
@@ -193,13 +281,17 @@ impl Learning {
                 Scope::Team(n) | Scope::Project(n) => !n.trim().is_empty(),
             })
             .collect();
-        let (mut entries, archive, retention) = self
+        let (mut entries, mut archive, retention) = self
             .knowledge
             .take()
             .map(|k| (k.entries, k.archive, k.retention))
             .unwrap_or_default();
         entries.retain(|(_, c)| scopes.contains(&c.scope));
+        archive.retain(|(_, r)| scopes.contains(&r.scope));
         let mut knowledge = Knowledge {
+            epoch: Default::default(),
+            positions: Default::default(),
+            changes: None,
             vectors: None,
             scopes,
             capacity,
@@ -253,6 +345,13 @@ impl Learning {
         memory
             .archive
             .retain(|(_, r)| r.scope != scope || r.key != key || r.value == claim.value);
+        memory.positions.take();
+        if Arc::strong_count(&memory.epoch) > 1 {
+            memory.changes = Some((std::mem::take(&mut memory.epoch), BTreeSet::new()));
+        }
+        if let Some((_, changed)) = &mut memory.changes {
+            changed.insert(key.clone());
+        }
         memory.entries.insert(pos, (sample.id, claim));
         memory.expire(self.started);
         if let Some((minimum, _)) = memory.retention {
@@ -309,6 +408,7 @@ impl Learning {
         let Some(k) = &mut self.knowledge else {
             return false;
         };
+        k.invalidate();
         if let Some(v) = k.vectors.as_mut().filter(|v| &v.scope == scope) {
             v.topics.remove(key);
         }
@@ -370,17 +470,16 @@ impl Learning {
         if relation.trim().is_empty() || relation.contains('/') || subject.contains('/') {
             return vec![];
         }
-        let mut edges: BTreeMap<_, _> = k
-            .search("", self.started, usize::MAX)
-            .into_iter()
-            .filter(|r| r.scope == *scope && !r.value.contains('/'))
-            .map(|r| (r.key.clone(), r))
-            .collect();
         let mut node = subject.to_owned();
         let mut chain = Vec::new();
         let mut seen = BTreeSet::from([node.clone()]);
         while chain.len() < hops {
-            let Some(edge) = edges.remove(&format!("{node}/{relation}")) else {
+            let keys = BTreeSet::from([format!("{node}/{relation}")]);
+            let Some(edge) = k
+                .filtered("", self.started, 1, Some((scope, &keys)))
+                .pop()
+                .filter(|e| !e.value.contains('/'))
+            else {
                 break;
             };
             node = edge.value.clone();
@@ -393,11 +492,13 @@ impl Learning {
     }
 }
 
-/// 为一个域和一个嵌入器缓存主题向量，不缓存事实值或查询文本。
+/// 为一个域和一个嵌入器缓存主题向量。启用近似检索时还保留最近的多数结论快照。
 pub struct SemanticIndex<'a> {
+    pub(super) revision: Option<(Arc<()>, u64)>,
     scope: Scope,
     embedder: &'a dyn crate::agent_memory::Embedder,
-    pub(super) cache: BTreeMap<String, crate::agent_memory::Embedding>,
+    pub(super) approximate: Option<(usize, super::RecallIndex)>,
+    pub(super) cache: BTreeMap<String, Arc<crate::agent_memory::Embedding>>,
 }
 
 impl<'a> SemanticIndex<'a> {
@@ -406,10 +507,21 @@ impl<'a> SemanticIndex<'a> {
         Self {
             scope,
             embedder,
+            revision: None,
+            approximate: None,
             cache: BTreeMap::new(),
         }
     }
 
+    /// 启用近似检索，限制每次向量精排数量。仍逐次核实知识可见性。
+    pub fn approximate(mut self, budget: usize) -> Self {
+        self.revision = None;
+        self.approximate = Some((
+            budget,
+            super::RecallIndex::new(self.scope.clone(), self.embedder.dimensions()),
+        ));
+        self
+    }
     /// 按当前知识重新核对可见性、过期和冲突，仅对新增主题及查询计算向量。
     pub async fn search(
         &mut self,
@@ -421,23 +533,80 @@ impl<'a> SemanticIndex<'a> {
         let scope = &self.scope;
         let embedder = self.embedder;
         let Some(k) = &learning.knowledge else {
+            self.revision = None;
             self.cache.clear();
             return Ok(vec![]);
         };
         if query.trim().is_empty() || limit == 0 || !k.scopes.contains(scope) {
+            self.revision = None;
             self.cache.clear();
             return Ok(vec![]);
         }
+        let lookup = |index: &super::RecallIndex,
+                      q: &crate::agent_memory::Embedding,
+                      budget: usize,
+                      as_of: u64| {
+            if as_of == learning.started {
+                return index.nearest(q, threshold, limit, budget);
+            }
+            // 同分时以当前年龄权重排序。只查命中主题，避免重新归纳整份历史。
+            let hits = index.ranked(q, threshold, budget);
+            let keys = hits.iter().map(|(_, r)| r.key.clone()).collect();
+            let mut updated: BTreeMap<_, _> = k
+                .filtered("", learning.started, budget, Some((scope, &keys)))
+                .into_iter()
+                .map(|r| (r.key.clone(), r))
+                .collect();
+            let mut ranked: Vec<_> = hits
+                .into_iter()
+                .filter_map(|(score, r)| updated.remove(&r.key).map(|item| (score, item)))
+                .collect();
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.score.cmp(&a.1.score)));
+            ranked.into_iter().take(limit).map(|(_, r)| r).collect()
+        };
+        if let Some((budget, index)) = &self.approximate
+            && let Some((v, t)) = &self.revision
+            && Arc::ptr_eq(v, &k.epoch)
+        {
+            return Ok(lookup(index, &embedder.embed(query).await?, *budget, *t));
+        }
+        let delta = match (&self.revision, &k.changes) {
+            (Some((version, _)), Some((previous, keys))) if Arc::ptr_eq(version, previous) => {
+                Some(keys)
+            }
+            _ => None,
+        };
+        let as_of = if delta.is_some() {
+            self.revision.as_ref().unwrap().1
+        } else {
+            learning.started
+        };
+        self.revision = None;
         let items: Vec<_> = k
-            .search("", learning.started, usize::MAX)
+            .filtered(
+                "",
+                learning.started,
+                usize::MAX,
+                delta.map(|keys| (scope, keys)),
+            )
             .into_iter()
             .filter(|r| r.scope == *scope)
             .collect();
         let names: BTreeSet<_> = items.iter().map(|r| r.key.clone()).collect();
-        self.cache.retain(|name, _| names.contains(name));
+        if let Some(keys) = delta {
+            for key in keys.difference(&names) {
+                self.cache.remove(key);
+                if let Some((_, index)) = &mut self.approximate {
+                    index.remove(key);
+                }
+            }
+        } else {
+            self.cache.retain(|name, _| names.contains(name));
+        }
         let missing: Vec<_> = names
-            .into_iter()
-            .filter(|name| !self.cache.contains_key(name))
+            .iter()
+            .filter(|name| !self.cache.contains_key(*name))
+            .cloned()
             .collect();
         if !missing.is_empty() {
             let vectors = embedder.embed_all(&missing).await?;
@@ -448,9 +617,25 @@ impl<'a> SemanticIndex<'a> {
             {
                 return Ok(vec![]);
             }
-            self.cache.extend(missing.into_iter().zip(vectors));
+            self.cache
+                .extend(missing.into_iter().zip(vectors.into_iter().map(Arc::new)));
         }
         let query = embedder.embed(query).await?;
+        if let Some((budget, index)) = &mut self.approximate {
+            if delta.is_none() {
+                index.prune(&names);
+            }
+            let topics = k.positions().get(scope);
+            for item in items {
+                let cold = topics
+                    .and_then(|m| m.get(&item.key))
+                    .is_none_or(|p| p.live.is_empty());
+                let v = &self.cache[&item.key];
+                index.sync(item, v, cold);
+            }
+            self.revision = Some((k.epoch.clone(), as_of));
+            return Ok(lookup(index, &query, *budget, as_of));
+        }
         let vectors: Vec<_> = items.iter().map(|r| &self.cache[&r.key]).collect();
         let mut ranked: Vec<_> = items
             .into_iter()
@@ -479,25 +664,21 @@ impl Learning {
         if start == target || hops == 0 || start.contains('/') || target.contains('/') {
             return None;
         }
-        let mut edges = BTreeMap::<String, Vec<Recall>>::new();
-        for edge in k
-            .search("", self.started, usize::MAX)
-            .into_iter()
-            .filter(|r| r.scope == *scope && r.support >= 2 && !r.value.contains('/'))
-        {
-            if let Some((from, relation)) = edge.key.split_once('/')
-                && relations.contains(&relation)
-            {
-                edges.entry(from.to_owned()).or_default().push(edge);
-            }
-        }
         let mut q = VecDeque::from([(start.to_owned(), Vec::new())]);
         let mut seen = BTreeSet::from([start.to_owned()]);
         while let Some((node, path)) = q.pop_front() {
             if path.len() >= hops {
                 continue;
             }
-            for edge in edges.remove(&node).unwrap_or_default() {
+            let keys = relations
+                .iter()
+                .filter(|r| !r.contains('/'))
+                .map(|r| format!("{node}/{r}"))
+                .collect();
+            for edge in k.filtered("", self.started, usize::MAX, Some((scope, &keys))) {
+                if edge.support < 2 || edge.value.contains('/') {
+                    continue;
+                }
                 if !seen.insert(edge.value.clone()) {
                     continue;
                 }

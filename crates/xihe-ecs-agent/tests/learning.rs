@@ -1192,7 +1192,26 @@ async fn knowledge_consolidates_traverses_and_forgets_contradicted_edges() {
     let encoder = xihe::agent_memory::HashingEmbedder::new(256);
     let mut index = xihe::agent_learning::SemanticIndex::new(scope.clone(), &encoder);
     assert_eq!(index.search(l, "A/parent", 0.99, 1).await.unwrap().len(), 1);
+    let mut approximate =
+        xihe::agent_learning::SemanticIndex::new(scope.clone(), &encoder).approximate(128);
+    for _ in 0..2 {
+        assert_eq!(
+            approximate
+                .search(l, "A/parent", 0.99, 1)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    }
     assert!(l.forget_fact(&scope, "A/parent"));
+    assert!(
+        approximate
+            .search(l, "A/parent", 0.99, 1)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         index
             .search(l, "A/parent", 0.99, 1)
@@ -1510,4 +1529,109 @@ async fn online_training_capture_excludes_unreviewed_rejected_and_held_out_sampl
         );
     }
     assert_eq!(corpus.counts(), (1, 0));
+}
+
+#[tokio::test]
+async fn semantic_deltas_preserve_age_conflicts_and_expiration() {
+    use xihe::agent_learning::{Claim, Scope, SemanticIndex};
+    let scope = Scope::Personal;
+    let (mut app, id) = setup(
+        MockProvider::with_script((0..5).map(|_| Reply::text("42"))),
+        Learning::new().with_knowledge([scope.clone()], 20, 2),
+        check(),
+    )
+    .await;
+    let encoder = xihe::agent_memory::HashingEmbedder::new(128);
+    let mut ann = SemanticIndex::new(scope.clone(), &encoder).approximate(16);
+    let mut exact = SemanticIndex::new(scope.clone(), &encoder);
+    for step in 0..5 {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        if step <= 2 {
+            let key = l.experiences().back().unwrap().key();
+            let (subject, value) = [("a/key", "one"), ("b/key", "two"), ("a/key", "wrong")][step];
+            assert!(l.learn_fact(
+                key,
+                Claim {
+                    scope: scope.clone(),
+                    key: subject.into(),
+                    value: value.into(),
+                    source: step.to_string(),
+                    importance: 5
+                }
+            ));
+        }
+        for query in ["a/key", "b/key"] {
+            let hits = ann.search(l, query, 0.999, 1).await.unwrap();
+            let expected = exact.search(l, query, 0.999, 1).await.unwrap();
+            assert_eq!(
+                serde_json::to_value(hits).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+        }
+        if step == 2 {
+            assert!(l.follow(&scope, "a", "key", 1).is_empty());
+        }
+    }
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
+async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
+    use xihe::agent_learning::{Claim, Scope};
+    let dir = tempfile::tempdir().unwrap();
+    let model = MockProvider::with_script((0..4).map(|_| Reply::text("42")));
+    let mut app = App::new();
+    app.insert_resource(ToolRegistry::new())
+        .insert_resource(LlmService::from_provider(model.clone()));
+    let id = app.world_mut().spawn_with((
+        ReactAgent::new("reader", ""),
+        Learning::new().with_knowledge([Scope::Personal], 8, 8),
+    ));
+    let path = dir.path().join("recall.db");
+    let recall = CognitionSystem::new(
+        id,
+        Scope::Personal,
+        std::sync::Arc::new(xihe::agent_memory::HashingEmbedder::new(128)),
+        0.5,
+    )
+    .persistent(&path, "reader", 10.try_into().unwrap())
+    .unwrap();
+    app.add_system(SystemSpec::new("recall", recall));
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.add(check()).await.unwrap();
+    for i in 0..2 {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        let key = l.experiences().back().unwrap().key();
+        assert!(l.learn_fact(
+            key,
+            Claim {
+                scope: Scope::Personal,
+                key: "capital".into(),
+                value: "Paris".into(),
+                source: i.to_string(),
+                importance: 10
+            }
+        ));
+    }
+    let db = rusqlite::Connection::open(path).unwrap();
+    for expected in [1, 0] {
+        app.world_mut()
+            .get_mut::<ReactAgent>(id)
+            .unwrap()
+            .push_question("capital");
+        app.run(4).await.unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM recall_items", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            format!("{:?}", model.last_request()).contains("Paris"),
+            expected == 1
+        );
+        learner(&mut app, id).forget_fact(&Scope::Personal, "capital");
+    }
 }

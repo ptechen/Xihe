@@ -84,6 +84,18 @@ pub struct XiheApp {
     learn: bool,
     frames: std::collections::VecDeque<f32>,
     health: Option<xihe::RuntimeHealth>,
+    cluster_job: String,
+    cluster_retry: String,
+    cluster_watch: bool,
+    cluster_pending: bool,
+    cluster_poll: std::time::Instant,
+    cluster_prompt: String,
+    cluster_result: String,
+    cursor: i64,
+    workers_more: bool,
+    workers: Vec<(String, u64)>,
+    transitions: std::collections::VecDeque<String>,
+    quality: std::collections::VecDeque<f32>,
     storage: String,
     review: Option<xihe::ExperienceId>,
     learned: Option<(xihe::LearningStats, Vec<String>)>,
@@ -127,6 +139,18 @@ impl XiheApp {
             learn: false,
             frames: Default::default(),
             health: None,
+            cluster_job: String::new(),
+            cluster_retry: String::new(),
+            cluster_watch: false,
+            cluster_pending: false,
+            cluster_poll: std::time::Instant::now(),
+            cluster_prompt: String::new(),
+            cluster_result: String::new(),
+            cursor: 0,
+            workers_more: false,
+            workers: Default::default(),
+            transitions: Default::default(),
+            quality: Default::default(),
             storage: String::new(),
             review: None,
             learned: None,
@@ -213,8 +237,57 @@ impl XiheApp {
     fn drain_engine(&mut self) {
         while let Ok(event) = self.engine.events.try_recv() {
             match event {
+                UiEvent::Cluster(message) => {
+                    self.cluster_pending = false;
+                    if let Ok(page) = serde_json::from_str::<serde_json::Value>(&message)
+                        && let Some(cursor) = page["cursor"].as_i64()
+                    {
+                        self.cursor = cursor;
+                        self.workers_more = page["workers_more"] == true;
+                        if page["gap"] == true {
+                            self.transitions.clear();
+                            self.cluster_result =
+                                "Earlier events expired. Showing retained events.".into();
+                        }
+                        self.workers = page["workers"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|node| {
+                                Some((node["name"].as_str()?.to_owned(), node["running"].as_u64()?))
+                            })
+                            .collect();
+                        for event in page["events"].as_array().into_iter().flatten() {
+                            self.transitions.push_back(format!(
+                                "#{} · {} · {}",
+                                event["seq"],
+                                event["state"].as_str().unwrap_or("?"),
+                                event["worker"].as_str().unwrap_or("queue")
+                            ));
+                            if self.transitions.len() > 12 {
+                                self.transitions.pop_front();
+                            }
+                        }
+                        if page["more"] == true {
+                            self.cluster_poll = std::time::Instant::now();
+                        }
+                    } else {
+                        self.cluster_result = message;
+                    }
+                }
                 UiEvent::Storage(message) => self.storage = message,
                 UiEvent::Learning { stats, skill, key } if self.learn => {
+                    if stats.reviewed > 0
+                        && self.learned.as_ref().is_none_or(|(old, _)| {
+                            old.reviewed != stats.reviewed || old.accepted != stats.accepted
+                        })
+                    {
+                        self.quality
+                            .push_back(stats.accepted as f32 / stats.reviewed as f32);
+                        if self.quality.len() > 48 {
+                            self.quality.pop_front();
+                        }
+                    }
                     self.review = key;
                     self.learned = Some((stats, skill));
                 }
@@ -321,6 +394,135 @@ impl XiheApp {
                 },
             );
         }
+        if (std::env::var_os("XIHE_CLUSTER_DB").is_some()
+            || std::env::var_os("XIHE_CLUSTER_REMOTE").is_some())
+            && let Ok(cap) = std::env::var("XIHE_CLUSTER_CAPABILITY")
+        {
+            use xihe::agent_cluster::ClusterAction;
+            ui.collapsing(format!("Cluster · {cap}"), |ui| {
+                ui.add_enabled_ui(matches!(self.task, TaskState::Idle), |ui| {
+                    let monitor = std::env::var("XIHE_CLUSTER_MONITOR").as_deref() == Ok("1");
+                    ui.checkbox(
+                        &mut self.cluster_watch,
+                        if monitor {
+                            "Watch workers and events"
+                        } else {
+                            "Monitor job or capacity every 3 s"
+                        },
+                    );
+                    if self.cluster_watch && matches!(self.task, TaskState::Idle) {
+                        let now = std::time::Instant::now();
+                        if !self.cluster_pending && now >= self.cluster_poll {
+                            let action = if monitor {
+                                ClusterAction::Monitor { after: self.cursor }
+                            } else if self.cluster_job.trim().is_empty() {
+                                ClusterAction::Capacity
+                            } else {
+                                ClusterAction::Status {
+                                    id: self.cluster_job.clone(),
+                                }
+                            };
+                            self.cluster_pending = self
+                                .engine
+                                .commands
+                                .send(UiCommand::Cluster(action))
+                                .is_ok();
+                            self.cluster_poll =
+                                now + std::time::Duration::from_secs(if monitor { 1 } else { 3 });
+                        }
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(1));
+                    }
+                    if ui.button("Refresh capacity").clicked() {
+                        let _ = self
+                            .engine
+                            .commands
+                            .send(UiCommand::Cluster(ClusterAction::Capacity));
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut self.cluster_job).hint_text("Job ID"));
+                    if ui.button("Check status").clicked() {
+                        let _ =
+                            self.engine
+                                .commands
+                                .send(UiCommand::Cluster(ClusterAction::Status {
+                                    id: self.cluster_job.clone(),
+                                }));
+                    }
+                    let manage = std::env::var("XIHE_CLUSTER_MANAGE").as_deref() == Ok("1");
+                    if (manage || std::env::var("XIHE_CLUSTER_CANCEL").as_deref() == Ok("1"))
+                        && ui
+                            .add_enabled(
+                                !self.cluster_job.is_empty(),
+                                egui::Button::new("Cancel job"),
+                            )
+                            .clicked()
+                    {
+                        let _ =
+                            self.engine
+                                .commands
+                                .send(UiCommand::Cluster(ClusterAction::Cancel {
+                                    id: self.cluster_job.clone(),
+                                }));
+                    }
+                    if manage || std::env::var("XIHE_CLUSTER_RETRY").as_deref() == Ok("1") {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cluster_retry)
+                                .hint_text("New job ID"),
+                        );
+                        ui.weak("Retry may repeat external effects.");
+                        if ui
+                            .add_enabled(
+                                !self.cluster_job.is_empty()
+                                    && !self.cluster_retry.is_empty()
+                                    && self.cluster_job != self.cluster_retry,
+                                egui::Button::new("Retry failed job"),
+                            )
+                            .clicked()
+                        {
+                            let _ = self.engine.commands.send(UiCommand::Cluster(
+                                ClusterAction::Retry {
+                                    id: self.cluster_job.clone(),
+                                    new_id: self.cluster_retry.clone(),
+                                },
+                            ));
+                        }
+                    }
+                    if std::env::var("XIHE_CLUSTER_SUBMIT").as_deref() == Ok("1") {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.cluster_prompt)
+                                .hint_text("Worker request"),
+                        );
+                        if ui.button("Submit job").clicked() {
+                            let _ = self.engine.commands.send(UiCommand::Cluster(
+                                ClusterAction::Submit {
+                                    id: self.cluster_job.clone(),
+                                    prompt: self.cluster_prompt.clone(),
+                                },
+                            ));
+                        }
+                    }
+                });
+                if !self.workers.is_empty() || !self.transitions.is_empty() {
+                    ui.label(format!("{} active workers", self.workers.len()));
+                    egui::ScrollArea::vertical()
+                        .id_salt("cluster-feed")
+                        .max_height(160.)
+                        .show(ui, |ui| {
+                            if self.workers_more {
+                                ui.weak("Showing the first 256 active workers");
+                            }
+                            for (name, running) in &self.workers {
+                                ui.label(format!("{cap} → {name} · {running} running"));
+                            }
+                            ui.separator();
+                            for row in self.transitions.iter().rev() {
+                                ui.weak(row);
+                            }
+                        });
+                }
+                ui.label(&self.cluster_result);
+            });
+        }
         const HELP: &str = "Learn tool sequences from your reviews. Turning this off clears session guidance. Saved snapshots remain until deleted.";
         ui.add_enabled_ui(matches!(self.task, TaskState::Idle), |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -332,6 +534,7 @@ impl XiheApp {
                     self.review = None;
                     self.storage.clear();
                     self.learned = None;
+                    self.quality.clear();
                     let _ = self.engine.commands.send(UiCommand::Learning(self.learn));
                 }
                 if let Some(key) = self.review {
@@ -357,6 +560,15 @@ impl XiheApp {
                     "{} of {} reviewed answers accepted · {} skill reuses",
                     stats.accepted, stats.reviewed, stats.reused
                 ));
+                if let Some(last)=self.quality.back(){
+                    ui.add(egui::ProgressBar::new(*last).text(format!("Acceptance {:.0}%",100.*last)));
+                    let (rect,_)=ui.allocate_exact_size(vec2(ui.available_width(),28.),Sense::hover());
+                    let width=rect.width()/48.;
+                    for (i,x) in self.quality.iter().enumerate(){
+                        let bar=Rect::from_min_size(egui::pos2(rect.left()+i as f32*width,rect.bottom()-x*rect.height()),vec2((width-1.).max(1.),x*rect.height()));
+                        ui.painter().rect_filled(bar,1.,ui.visuals().hyperlink_color);
+                    }
+                }
                 let mut auto=stats.adaptive_windows.is_some();
                 if ui.checkbox(&mut auto,"Adapt skill thresholds").on_hover_text("After 16 reviews, raise evidence requirements if a quarter fail. A clean window moves them toward the original settings.").changed(){
                     let _=self.engine.commands.send(UiCommand::Adaptive(auto));

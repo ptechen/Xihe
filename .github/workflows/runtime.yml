@@ -14,6 +14,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: rustup update stable --no-self-update && rustup default stable
       - run: rustup component add clippy rustfmt
       - run: cargo fmt --all -- --check
@@ -36,11 +39,28 @@ jobs:
       - run: python3 -m pip install numpy==2.0.2
       - run: echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
       - run: cargo build --locked -p xihe --features postgres --example failover --example produce --bin xihe-mcp
-      - run: python3 -B sdk/python/test_xihe.py
+      - run: XIHE_TEST_CLUSTER=1 python3 -B sdk/python/test_xihe.py
       - run: python3 -B -W error sdk/python/test_training.py
+      - run: python3 -B scripts/test_acceptance.py
+      - run: python3 -B sdk/python/test_autonomy.py
       - run: python3 -B scripts/failover.py
       - run: cargo test --locked -p xihe --features postgres --lib physical_standby_recovers_jobs_and_fences_old_attempts -- --ignored
       - run: cargo run --locked -p xihe --example relay -- 100000 1000
         env:
           XIHE_RELAY_P95_US: ${{ vars.XIHE_RELAY_P95_US }}
-      - run: cargo run --locked -p xihe --features persist --example soak -- 100000 60
+      - run: cargo run --locked -p xihe --example recall -- 10000
+      - run: cargo run --locked -p xihe --example routing -- 1000 10 10
+      - run: cargo build --locked -p xihe --features persist --example soak
+      - run: python3 -B scripts/endurance.py target/endurance --binary target/debug/examples/soak --seconds 60
+  transformer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: python3 -m pip install numpy==2.0.2 transformers==4.57.6 safetensors==0.7.0
+      - run: cargo build --locked -p xihe --example produce --bin xihe-mcp
+      - run: HF_HUB_OFFLINE=1 python3 -B sdk/python/test_transformer.py

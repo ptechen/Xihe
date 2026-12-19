@@ -2,13 +2,52 @@
 //! 在 ReAct 之后运行 [`LearningSystem`]。只有宿主提交的验收结果可以产生技能。
 //! 独立任务域应使用不同的实体。经验中不保存问题、回答、工具参数或返回值。
 
+/// 与 ECS 快照一起保存的模型标识和技能版本。模型路径、引擎和执行权限由宿主重新提供。
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct EvolutionManifest {
+    models: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) wasm: std::collections::BTreeMap<String, Vec<u8>>,
+}
+impl EvolutionManifest {
+    /// 绑定已通过验收的不可变模型版本标识。
+    pub fn bind_model(&mut self, domain: &str, version: &str) -> crate::ecs_schedule::SysResult {
+        if domain.trim().is_empty()
+            || version.is_empty()
+            || !version
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err(crate::ecs_schedule::SystemError::new(
+                "manifest",
+                "invalid model or domain",
+            ));
+        }
+        self.models.insert(domain.into(), version.into());
+        Ok(())
+    }
+    /// 读取域对应的模型标识，宿主应核对本地已验收版本再启用。
+    pub fn model(&self, domain: &str) -> Option<&str> {
+        self.models.get(domain).map(String::as_str)
+    }
+}
+
 mod automation;
 mod knowledge;
+mod recall_index;
+#[cfg(feature = "persist")]
+mod recall_store;
+pub use recall_index::RecallIndex;
+#[cfg(feature = "persist")]
+pub use recall_store::RecallStore;
 mod reasoning;
 pub use reasoning::{CognitionSystem, Diagnosis, ReflectionSystem};
 mod layers;
+mod meta;
+pub(crate) use meta::Routing;
 mod mining;
 pub use automation::WorkflowSystem;
+pub use meta::{MetaRouter, MetaTrial, Strategy};
 mod team;
 pub use knowledge::{Claim, Recall, Scope, SemanticIndex};
 pub use layers::{Fact, Procedure, WorkingMemory};
@@ -1018,6 +1057,8 @@ pub struct LearningSystem {
     training: Option<Arc<dyn Fn(Entity, &Experience, &str, &str) + Send + Sync>>,
     extractor: Option<Arc<dyn Fn(Entity, &Experience, &str) -> Vec<Claim> + Send + Sync>>,
     revisions: [Option<Arc<()>>; Shard::COUNT],
+    trials: [std::collections::BTreeSet<Entity>; Shard::COUNT],
+    cursors: [crate::ecs_core::storage::Cursor; Shard::COUNT],
     pending: u16,
 }
 
@@ -1092,7 +1133,23 @@ impl System for LearningSystem {
                 let mut active = 0;
                 let changed =
                     view.changed_shards::<Learning>(&mut self.revisions, |shard, part| {
-                        if part.iter().any(|(_, learning)| learning.trial.is_some()) {
+                        let trials = &mut self.trials[shard.index()];
+                        if let Some(ids) = part.updates(&mut self.cursors[shard.index()]) {
+                            for id in ids {
+                                if part.get(id).is_some_and(|l| l.trial.is_some()) {
+                                    trials.insert(id);
+                                } else {
+                                    trials.remove(&id);
+                                }
+                            }
+                        } else {
+                            trials.clear();
+                            trials.extend(
+                                part.iter()
+                                    .filter_map(|(id, l)| l.trial.is_some().then_some(*id)),
+                            );
+                        }
+                        if !trials.is_empty() {
                             active |= shard.bit();
                         }
                     });
@@ -1113,9 +1170,13 @@ impl System for LearningSystem {
         );
         let checks = ctx
             .world
-            .with_access(&access, |world| {
+            .with_existing(&access, |world| {
                 let mut checks = Vec::new();
-                world.edit_with::<Learning, _>(|entity, learning, others| {
+                let ids: Vec<_> = Shard::all()
+                    .filter(|s| mask & s.bit() != 0)
+                    .flat_map(|s| self.trials[s.index()].iter().copied())
+                    .collect();
+                world.edit_selected::<Learning, _>(&ids, |entity, learning, others| {
                     if let Some(agent) = others.get::<ReactAgent>(entity)
                         && let Some(sample) = learning.collect(agent)
                         && sample.finished

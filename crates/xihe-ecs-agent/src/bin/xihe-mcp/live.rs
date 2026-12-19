@@ -12,6 +12,7 @@ pub(super) struct Live {
     service: LlmService,
     id: Entity,
     sequence: u64,
+    limit: Option<std::num::NonZeroU32>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -28,7 +29,10 @@ pub(super) fn descriptor() -> Value {
     json!({"name":"xihe_runtime","description":"Control the isolated agent of this stdio session. Submit a question, run 1-32 frames, query status, cancel or review by task number, roll back a strategy or reset the session. Only the host-selected model and echo tool are available.",
         "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","run","status","cancel","feedback","rollback","reset"]},"question":{"type":"string","minLength":1,"maxLength":8192},"frames":{"type":"integer","minimum":1,"maximum":32},"task":{"type":"integer","minimum":1},"accepted":{"type":"boolean"}},"required":["action"],"additionalProperties":false}})
 }
-async fn create(service: LlmService) -> Result<(AgentRuntime, Entity), String> {
+async fn create(
+    service: LlmService,
+    limit: Option<std::num::NonZeroU32>,
+) -> Result<(AgentRuntime, Entity), String> {
     let mut tools = ToolRegistry::new();
     tools.register(EchoTool);
     let mut b = AgentRuntime::configure(service, tools);
@@ -38,19 +42,28 @@ async fn create(service: LlmService) -> Result<(AgentRuntime, Entity), String> {
         .with_token_budget(16384)
         .with_time_limit(std::time::Duration::from_secs(60))
         .allow_tools(["echo"]);
+    let mut agent = ReactAgent::new("session", "Answer the user concisely.").with_guardrails(guard);
+    if let Some(n) = limit {
+        agent = agent.with_output_limit(n);
+    }
     let id = b
-        .register(
-            ReactAgent::new("session", "Answer the user concisely.").with_guardrails(guard),
-            Learning::new(),
-            WorkerProfile::default(),
-        )
+        .register(agent, Learning::new(), WorkerProfile::default())
         .map_err(|e| e.to_string())?;
     Ok((b.build().await.map_err(|e| e.to_string())?, id))
 }
 impl Live {
     pub(super) fn from_args() -> Result<Option<Self>, String> {
         let args = std::env::args().skip(1).collect::<Vec<_>>();
-        let service = match args.as_slice() {
+        let (args, limit) = match args.as_slice() {
+            [local, _, _, flag, n] if local == "--local" && flag == "--max-output-tokens" => {
+                let n = n
+                    .parse::<std::num::NonZeroU32>()
+                    .map_err(|_| "invalid output budget")?;
+                (&args[..3], Some(n))
+            }
+            _ => (args.as_slice(), None),
+        };
+        let service = match args {
             [] => return Ok(None),
             [flag] if flag == "--runtime-demo" => {
                 LlmService::from_provider(MockProvider::echo("ok"))
@@ -79,13 +92,14 @@ impl Live {
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        let (runtime, id) = rt.block_on(create(service.clone()))?;
+        let (runtime, id) = rt.block_on(create(service.clone(), limit))?;
         Ok(Some(Self {
             rt,
             runtime,
             service,
             id,
             sequence: 0,
+            limit,
         }))
     }
     pub(super) fn call(&mut self, args: Value) -> Result<Value, String> {
@@ -135,7 +149,8 @@ impl Live {
             }
             Action::Rollback if self.runtime.rollback(id) => {}
             Action::Reset => {
-                (self.runtime, self.id) = self.rt.block_on(create(self.service.clone()))?;
+                (self.runtime, self.id) =
+                    self.rt.block_on(create(self.service.clone(), self.limit))?;
             }
             Action::Status => {}
             _ => return Err("invalid task, state or limits".into()),
@@ -147,8 +162,12 @@ impl Live {
             .world()
             .get::<ReactAgent>(self.id)
             .unwrap();
+        let clean = a.status() == AgentStatus::Finished
+            && l.experiences()
+                .back()
+                .is_some_and(|e| e.finished && e.tool_errors == 0 && e.spend.denied == 0);
         Ok(
-            json!({"task":(a.status()!=AgentStatus::Idle).then_some(self.sequence),"status":a.status().as_str(),"answer":a.answer(),"learning":l.stats(),"revision":l.evolution().revision(),"candidate":l.evolution().candidate().map(|c|c.skill.tools()),"strategy":l.evolution().active().map(|s|s.skill.tools())}),
+            json!({"clean":clean,"task":(a.status()!=AgentStatus::Idle).then_some(self.sequence),"status":a.status().as_str(),"answer":a.answer(),"learning":l.stats(),"revision":l.evolution().revision(),"candidate":l.evolution().candidate().map(|c|c.skill.tools()),"strategy":l.evolution().active().map(|s|s.skill.tools())}),
         )
     }
     fn status(&self) -> AgentStatus {

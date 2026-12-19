@@ -9,7 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-xihe = { workspace = true, features = ["openai", "hitl", "persist"] }
+xihe = { workspace = true, features = ["openai", "hitl", "persist", "cluster"] }
 ring = "0.17"
 alacritty_terminal = "0.26"
 async-trait.workspace = true

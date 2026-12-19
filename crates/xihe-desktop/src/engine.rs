@@ -48,6 +48,8 @@ mod learning_store;
 /// GUI 发给引擎的命令。
 #[derive(Debug)]
 pub enum UiCommand {
+    /// 在宿主授权的队列和能力内执行。
+    Cluster(xihe::agent_cluster::ClusterAction),
     /// 一条新的用户消息。
     Ask(String),
     /// 按会话启用学习，关闭时删除学习数据。
@@ -82,6 +84,8 @@ pub enum UiCommand {
 /// 引擎发给 GUI 的事件。
 #[derive(Clone, Debug)]
 pub enum UiEvent {
+    /// 只返回进度与容量。
+    Cluster(String),
     /// 智能体状态变化。
     Status {
         /// 智能体名。
@@ -426,6 +430,44 @@ async fn run_worker(
             None => cmd_rx.recv().await,
         };
         let task = match command {
+            Some(UiCommand::Cluster(action)) => {
+                let result = async {
+                    use xihe::agent_cluster::ClusterControl;
+                    let cap = std::env::var("XIHE_CLUSTER_CAPABILITY")
+                        .map_err(|_| "missing capability".to_string())?;
+                    let mut c = match (
+                        std::env::var_os("XIHE_CLUSTER_DB"),
+                        std::env::var_os("XIHE_CLUSTER_REMOTE"),
+                    ) {
+                        (Some(path), None) => ClusterControl::local(path, &cap),
+                        (None, Some(config)) => ClusterControl::remote_config(config, &cap),
+                        _ => return Err("choose exactly one cluster endpoint".to_string()),
+                    }
+                    .map_err(|e| e.to_string())?;
+                    if std::env::var("XIHE_CLUSTER_MONITOR").as_deref() == Ok("1") {
+                        c = c.allow_monitor();
+                    }
+                    if std::env::var("XIHE_CLUSTER_CANCEL").as_deref() == Ok("1") {
+                        c = c.allow_cancel();
+                    }
+                    if std::env::var("XIHE_CLUSTER_RETRY").as_deref() == Ok("1") {
+                        c = c.allow_retry();
+                    }
+                    if std::env::var("XIHE_CLUSTER_MANAGE").as_deref() == Ok("1") {
+                        c = c.allow_management();
+                    }
+                    if std::env::var("XIHE_CLUSTER_SUBMIT").as_deref() == Ok("1") {
+                        c = c.allow_submit();
+                    }
+                    c.execute(action)
+                        .await
+                        .map(|v| v.to_string())
+                        .map_err(|e| e.to_string())
+                }
+                .await;
+                bus.send(UiEvent::Cluster(result.unwrap_or_else(|e| e)));
+                continue;
+            }
             Some(UiCommand::Ask(text)) => text,
             Some(UiCommand::Learning(enabled)) => {
                 if enabled {
