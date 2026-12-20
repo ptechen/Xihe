@@ -1,6 +1,6 @@
 //! 按任务量或时长执行离线持续学习。每 250 个任务保存并恢复整个团队。
 use std::time::{Duration, Instant};
-use xihe::{
+use xihe_ecs_agent::{
     agent_learning::{Claim, Scope},
     *,
 };

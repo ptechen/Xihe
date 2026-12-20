@@ -1,7 +1,7 @@
 //! 组合运行时、并行目标与受控技能的端到端测试。
 use serde_json::json;
-use xihe::agent_skill::workflow::{SkillCompiler, WorkflowCase};
-use xihe::*;
+use xihe_ecs_agent::agent_skill::workflow::{SkillCompiler, WorkflowCase};
+use xihe_ecs_agent::*;
 fn tools() -> ToolRegistry {
     let mut t = ToolRegistry::new();
     t.register(EchoTool);

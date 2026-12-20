@@ -1,6 +1,6 @@
 //! 稀疏协作负载。按批唤醒常驻 Agent，每个向下一个发送一次消息，在帧边界交付。
 use std::{sync::Arc, time::Instant};
-use xihe::*;
+use xihe_ecs_agent::*;
 
 #[tokio::main]
 async fn main() {

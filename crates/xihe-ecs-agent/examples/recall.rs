@@ -1,6 +1,6 @@
 //! 合成检索验证。唯一的确定性向量作为自命中基准，逐项检查删改可见性。
 use std::{collections::BTreeSet, time::Instant};
-use xihe::{
+use xihe_ecs_agent::{
     agent_learning::{Recall, RecallIndex, Scope},
     agent_memory::Embedding,
 };

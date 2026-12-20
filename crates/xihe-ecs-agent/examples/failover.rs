@@ -1,7 +1,7 @@
 //! 独立主备协调进程和工作进程探针。只使用指定的测试库和专用证书。
 use std::{env, fs, net::SocketAddr, path::Path, time::Duration};
 use tokio::net::TcpListener;
-use xihe::{
+use xihe_ecs_agent::{
     agent_cluster::*,
     ecs_schedule::{StopToken, SysResult, SystemError},
 };

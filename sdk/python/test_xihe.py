@@ -1,4 +1,4 @@
-"""Run after cargo build -p xihe --bin xihe-mcp."""
+"""Run after cargo build -p xihe-ecs-agent --bin xihe-mcp."""
 import os
 import unittest
 from xihe import Xihe

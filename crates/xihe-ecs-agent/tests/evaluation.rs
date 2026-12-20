@@ -1,6 +1,6 @@
 //! 独立评测、技能组合与版本切换。
 use serde_json::json;
-use xihe::{agent_llm::ToolDescriptor, *};
+use xihe_ecs_agent::{agent_llm::ToolDescriptor, *};
 
 fn lookup(id: &str) -> Case {
     Case::exact(id, format!("find {id}"), "A").fixture(
@@ -283,7 +283,7 @@ async fn competing_strategies_require_quality_before_call_savings() {
 
 #[tokio::test]
 async fn matching_aliases_cannot_hide_a_model_change_between_or_within_cases() {
-    use xihe::agent_llm::GenerationResponse;
+    use xihe_ecs_agent::agent_llm::GenerationResponse;
     let suite = Benchmark::new("solve", vec![lookup("a"), lookup("b")]).unwrap();
     let skill = Skill::sequence(["lookup"]).unwrap();
     for (base, first, last, eligible) in [
@@ -398,7 +398,7 @@ struct UsageProvider {
 }
 
 #[async_trait::async_trait]
-impl xihe::agent_llm::Provider for UsageProvider {
+impl xihe_ecs_agent::agent_llm::Provider for UsageProvider {
     fn id(&self) -> &str {
         "usage"
     }
@@ -407,9 +407,10 @@ impl xihe::agent_llm::Provider for UsageProvider {
     }
     async fn generate(
         &self,
-        request: &xihe::agent_llm::GenerationRequest,
-    ) -> Result<xihe::agent_llm::GenerationResponse, xihe::agent_llm::LlmError> {
-        use xihe::agent_llm::*;
+        request: &xihe_ecs_agent::agent_llm::GenerationRequest,
+    ) -> Result<xihe_ecs_agent::agent_llm::GenerationResponse, xihe_ecs_agent::agent_llm::LlmError>
+    {
+        use xihe_ecs_agent::agent_llm::*;
         if request.messages.last().unwrap().role != Role::Tool {
             return Ok(GenerationResponse::text("")
                 .with_model("fixed")

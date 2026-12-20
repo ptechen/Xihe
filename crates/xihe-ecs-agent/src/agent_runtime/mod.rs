@@ -136,7 +136,7 @@ impl App {
     /// 回调应快速返回自有数据。最后一个订阅者释放后自动停止计算。
     ///
     /// ```
-    /// use xihe::{App, ReactAgent};
+    /// use xihe_ecs_agent::{App, ReactAgent};
     /// let mut app = App::new();
     /// let count = app.watch(|world| world.count::<ReactAgent>());
     /// let commands = app.commands();

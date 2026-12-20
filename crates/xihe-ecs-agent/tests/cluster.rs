@@ -2,7 +2,7 @@
 #![cfg(feature = "cluster")]
 use std::time::Duration;
 use tokio::net::TcpListener;
-use xihe::{LlmService, MockProvider, agent_cluster::*, ecs_schedule::StopToken};
+use xihe_ecs_agent::{LlmService, MockProvider, agent_cluster::*, ecs_schedule::StopToken};
 
 fn identity(name: &str) -> (Identity, Vec<u8>) {
     let pair = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();
@@ -162,7 +162,7 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
         Some("csv")
     );
     {
-        use xihe::{
+        use xihe_ecs_agent::{
             System, SystemContext, World, WorldHandle,
             agent_learning::{MetaRouter, Strategy},
         };
@@ -236,10 +236,10 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
         assert!(!system.wake_when_idle());
     }
     let (app, author) = verified_team().await;
-    let team = xihe::agent_learning::Scope::Team("writers".into());
+    let team = xihe_ecs_agent::agent_learning::Scope::Team("writers".into());
     let mut origin = app
         .world()
-        .get::<xihe::Learning>(author)
+        .get::<xihe_ecs_agent::Learning>(author)
         .unwrap()
         .clone()
         .with_knowledge([team.clone()], 8, 32);
@@ -249,7 +249,7 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
     for &proof in &proofs {
         assert!(origin.learn_fact(
             proof,
-            xihe::agent_learning::Claim {
+            xihe_ecs_agent::agent_learning::Claim {
                 scope: team.clone(),
                 key: "format".into(),
                 value: "csv".into(),
@@ -540,7 +540,7 @@ async fn standby_uses_the_same_durable_queue_and_stops_after_ack() {
 
 #[tokio::test]
 async fn distributed_graph_restores_remote_result_once_and_runs_local_dependent() {
-    use xihe::{
+    use xihe_ecs_agent::{
         App, GraphTask, ReactAgent, ReactPlugin, SqliteCheckpoint, SystemSpec, TaskGraph, TaskState,
     };
     let db = Coordinator::open(":memory:", Duration::from_secs(5)).unwrap();
@@ -582,7 +582,7 @@ async fn distributed_graph_restores_remote_result_once_and_runs_local_dependent(
     let (mut publisher, author) = verified_team().await;
     let team = publisher
         .world()
-        .resource::<xihe::TeamExchange>()
+        .resource::<xihe_ecs_agent::TeamExchange>()
         .unwrap()
         .library();
     assert!(db.sync_skill("read", team).await.unwrap());
@@ -593,7 +593,9 @@ async fn distributed_graph_restores_remote_result_once_and_runs_local_dependent(
     publisher.run(1).await.unwrap();
     let skill = worker.suggested_skill().await.unwrap().unwrap();
     assert_eq!(skill.tools(), ["echo"]);
-    use xihe::{EchoTool, Learning, System, SystemContext, ToolRegistry, World, WorldHandle};
+    use xihe_ecs_agent::{
+        EchoTool, Learning, System, SystemContext, ToolRegistry, World, WorldHandle,
+    };
     let mut local = World::new();
     let id = local.spawn_with((Learning::new().require_benchmark(),));
     let mut tools = ToolRegistry::new();
@@ -608,7 +610,7 @@ async fn distributed_graph_restores_remote_result_once_and_runs_local_dependent(
         assert_eq!(e.candidate().unwrap().skill.tools(), ["echo"]);
     })
     .await;
-    let mut recipient = xihe::Learning::new();
+    let mut recipient = xihe_ecs_agent::Learning::new();
     assert!(recipient.propose(skill));
     assert!(recipient.evolution().active().is_none());
     assert!(
@@ -706,8 +708,8 @@ async fn distributed_graph_restores_remote_result_once_and_runs_local_dependent(
     serving.await.unwrap().unwrap();
 }
 
-async fn verified_team() -> (xihe::App, xihe::Entity) {
-    use xihe::{
+async fn verified_team() -> (xihe_ecs_agent::App, xihe_ecs_agent::Entity) {
+    use xihe_ecs_agent::{
         App, EchoTool, Feedback, Learning, LearningSystem, ReactAgent, ReactPlugin, Reply,
         SystemSpec, TeamExchange, TeamSystem, ToolRegistry,
     };
@@ -761,7 +763,7 @@ async fn verified_team() -> (xihe::App, xihe::Entity) {
 
 #[tokio::test]
 async fn remote_capacity_routes_plans_and_prevents_unsafe_local_dispatch() {
-    use xihe::{App, GraphDriver, ReactAgent, SystemSpec, TaskGraph, WorkerProfile};
+    use xihe_ecs_agent::{App, GraphDriver, ReactAgent, SystemSpec, TaskGraph, WorkerProfile};
     let mut app = App::new();
     let profile = Availability {
         capability: "read".into(),
@@ -783,7 +785,7 @@ async fn remote_capacity_routes_plans_and_prevents_unsafe_local_dispatch() {
     assert!(app.run(1).await.is_err());
     assert_eq!(
         app.world().get::<ReactAgent>(proxy).unwrap().status(),
-        xihe::AgentStatus::Idle
+        xihe_ecs_agent::AgentStatus::Idle
     );
     app.world_mut()
         .get_mut::<WorkerProfile>(proxy)
@@ -810,7 +812,7 @@ async fn primary_handoff_fences_stale_writers_and_restores_snapshots() {
     assert!(a.submit(Job::new("bad", "read", "old")).await.is_err());
     leader.renew_primary().await.unwrap();
     leader.submit(Job::new("good", "read", "ok")).await.unwrap();
-    let library = xihe::TeamLibrary::new(1, 2);
+    let library = xihe_ecs_agent::TeamLibrary::new(1, 2);
     leader.sync_skill_at("read", &library, 2).await.unwrap();
     assert!(leader.sync_skill_at("read", &library, 1).await.is_err());
     assert!(leader.sync_skill("read", &library).await.is_err());
@@ -915,7 +917,7 @@ async fn batches_are_idempotent_ordered_and_atomic() {
 
 #[tokio::test]
 async fn remote_graph_survives_primary_change_without_resubmission() {
-    use xihe::{App, GraphTask, SystemSpec, TaskGraph, TaskState};
+    use xihe_ecs_agent::{App, GraphTask, SystemSpec, TaskGraph, TaskState};
     let path = tempfile::tempdir().unwrap();
     let file = path.path().join("queue.db");
     let base = Coordinator::open(&file, Duration::from_secs(5)).unwrap();
@@ -979,7 +981,7 @@ async fn remote_graph_survives_primary_change_without_resubmission() {
 
 #[tokio::test]
 async fn missing_accepted_job_times_out_without_resubmitting_across_restart() {
-    use xihe::{App, GraphTask, SqliteCheckpoint, SystemSpec, TaskGraph, TaskState};
+    use xihe_ecs_agent::{App, GraphTask, SqliteCheckpoint, SystemSpec, TaskGraph, TaskState};
     let original = Coordinator::open(":memory:", Duration::from_secs(2)).unwrap();
     let mut app = App::new();
     let mut graph = TaskGraph::default();
@@ -1060,7 +1062,7 @@ async fn supervised_standby_takes_over_and_keeps_renewing() {
 
 #[tokio::test]
 async fn failed_dispatch_checkpoint_leaves_no_claimable_job_and_restore_resumes_it() {
-    use xihe::{App, GraphTask, SqliteCheckpoint, SystemSpec, TaskGraph};
+    use xihe_ecs_agent::{App, GraphTask, SqliteCheckpoint, SystemSpec, TaskGraph};
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("state.db");
     let queue = dir.path().join("queue.db");
@@ -1108,6 +1110,6 @@ async fn failed_dispatch_checkpoint_leaves_no_claimable_job_and_restore_resumes_
     cp.restore(check.world_mut()).await.unwrap();
     assert_eq!(
         check.world().resource::<TaskGraph>().unwrap().state("q"),
-        Some(&xihe::TaskState::Running)
+        Some(&xihe_ecs_agent::TaskState::Running)
     );
 }

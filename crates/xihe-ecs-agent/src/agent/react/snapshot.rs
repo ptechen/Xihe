@@ -13,7 +13,8 @@ use std::{any::Any, collections::HashSet, path::Path, time::SystemTime};
 use tokio::sync::{Mutex, OwnedRwLockWriteGuard, RwLock};
 
 // 恢复时还不知道将接管工作的 ReAct 系统名。
-pub(super) const RESTORED_OWNER: &str = "xihe::checkpoint::restored_agents";
+pub(super) const RESTORED_OWNER: &str =
+    concat!(env!("CARGO_CRATE_NAME"), "::checkpoint::restored_agents");
 
 fn error(message: impl Display) -> SystemError {
     SystemError::new("checkpoint", message.to_string())

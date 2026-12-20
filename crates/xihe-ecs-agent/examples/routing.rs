@@ -1,6 +1,6 @@
 //! 在常驻团队中只唤醒部分智能体，检查路由计分不漏记、不重放。
 use std::time::Instant;
-use xihe::{
+use xihe_ecs_agent::{
     agent_learning::{MetaRouter, Strategy},
     *,
 };

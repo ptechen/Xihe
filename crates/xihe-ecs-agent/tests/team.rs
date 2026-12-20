@@ -1,5 +1,5 @@
 //! 成本规划、动态组队和重规划的边界。
-use xihe::*;
+use xihe_ecs_agent::*;
 
 fn add(world: &mut World, worker: &str, cap: &str, cost: u32, deps: &[&str]) -> Entity {
     world.spawn_with((

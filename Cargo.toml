@@ -14,7 +14,7 @@ repository = "https://github.com/taochen/xihe"
 
 [workspace.dependencies]
 # --- in-crate ---
-xihe = { path = "crates/xihe-ecs-agent", version = "0.1.0" }
+xihe-ecs-agent = { path = "crates/xihe-ecs-agent", version = "0.1.0" }
 
 # --- external ---
 # Kept deliberately small: everything here is in the offline registry cache.

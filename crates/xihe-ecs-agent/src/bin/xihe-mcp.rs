@@ -7,7 +7,7 @@ use std::{
     collections::BTreeMap,
     io::{self, BufRead, Read, Write},
 };
-use xihe::{GraphTask, ReactAgent, TaskGraph, WorkerProfile, World};
+use xihe_ecs_agent::{GraphTask, ReactAgent, TaskGraph, WorkerProfile, World};
 
 const MAX_FRAME: u64 = 256 * 1024;
 const VERSION: &str = "2025-06-18";
@@ -111,7 +111,7 @@ fn execute(tool: &str, args: Value) -> Result<Value, String> {
             let dir = std::env::var_os("XIHE_METRICS_DIR").ok_or("metrics disabled")?;
             let input = std::fs::File::open(std::path::PathBuf::from(dir).join("xihe.json"))
                 .map_err(|_| "metrics unavailable")?;
-            let health: xihe::RuntimeHealth =
+            let health: xihe_ecs_agent::RuntimeHealth =
                 serde_json::from_reader(input.take(8192)).map_err(|_| "invalid metrics")?;
             serde_json::to_value(health).map_err(|_| invalid())
         }
@@ -163,7 +163,7 @@ impl Session {
         live: &mut Option<live::Live>,
         #[cfg(feature = "cluster")] cluster: &Option<(
             tokio::runtime::Runtime,
-            xihe::agent_cluster::ClusterControl,
+            xihe_ecs_agent::agent_cluster::ClusterControl,
         )>,
     ) -> Option<Value> {
         let id = &v["id"];
@@ -251,7 +251,7 @@ fn main() -> io::Result<()> {
         let args: Vec<_> = std::env::args().skip(1).collect();
         match args.as_slice() {
             [flag, path, cap, extra @ ..] if flag == "--cluster" || flag == "--remote-cluster" => {
-                use xihe::agent_cluster::ClusterControl;
+                use xihe_ecs_agent::agent_cluster::ClusterControl;
                 let mut c = if flag == "--remote-cluster" {
                     ClusterControl::remote_config(path, cap)
                 } else {
@@ -321,7 +321,9 @@ fn main() -> io::Result<()> {
 }
 
 async fn simulate(graph: TaskGraph, order: Vec<String>) -> Result<Value, String> {
-    use xihe::{App, GraphDriver, LlmService, MockProvider, ReactPlugin, SystemSpec, TaskState};
+    use xihe_ecs_agent::{
+        App, GraphDriver, LlmService, MockProvider, ReactPlugin, SystemSpec, TaskState,
+    };
     let mut app = App::new();
     let model = MockProvider::echo("ok");
     app.world_mut().spawn_with((ReactAgent::new("mock", ""),));

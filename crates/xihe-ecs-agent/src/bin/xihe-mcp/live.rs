@@ -1,7 +1,7 @@
 //! 可选的进程内单实体控制。服务地址和模型只能由启动进程的宿主设置。
 use serde::Deserialize;
 use serde_json::{Value, json};
-use xihe::{
+use xihe_ecs_agent::{
     AgentRuntime, AgentStatus, EchoTool, Entity, Feedback, Guardrails, Learning, LlmService,
     MockProvider, ReactAgent, ToolRegistry, WorkerProfile,
 };
@@ -70,7 +70,7 @@ impl Live {
             }
             #[cfg(feature = "openai")]
             [flag, port, model] if flag == "--local" && super::valid(model) => {
-                use xihe::agent_llm::{OpenAiConfig, OpenAiProvider};
+                use xihe_ecs_agent::agent_llm::{OpenAiConfig, OpenAiProvider};
                 let port = port
                     .parse::<std::num::NonZeroU16>()
                     .map_err(|_| "invalid port")?;

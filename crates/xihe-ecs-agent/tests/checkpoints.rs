@@ -8,7 +8,7 @@ use std::{
     },
     time::Duration,
 };
-use xihe::{
+use xihe_ecs_agent::{
     agent_llm::ToolCall,
     agent_memory::{Embedding, MemoryRecord, MemoryStore},
     *,
@@ -299,7 +299,7 @@ async fn replaying_a_restored_approval_never_executes_the_remaining_tools() {
 
 #[tokio::test]
 async fn restoring_an_interrupted_approved_write_closes_the_tool_round() {
-    use xihe::agent_llm::ToolDescriptor;
+    use xihe_ecs_agent::agent_llm::ToolDescriptor;
 
     struct Write(Arc<AtomicUsize>);
     #[async_trait::async_trait]
@@ -454,7 +454,7 @@ async fn last_frame_includes_deferred_creates_updates_and_deletes() {
         .spawn_with((ReactAgent::new("retained", ""),));
     app.add_system(SystemSpec::new(
         "edit",
-        xihe::ecs_schedule::system("edit", move |ctx| async move {
+        xihe_ecs_agent::ecs_schedule::system("edit", move |ctx| async move {
             ctx.enqueue(move |world| {
                 world.despawn(old);
                 world
@@ -505,7 +505,7 @@ async fn custom_react_owner_can_settle_after_restore() {
 
 #[tokio::test]
 async fn retry_identity_survives_an_approval_checkpoint_and_another_retry() {
-    use xihe::agent_llm::LlmError;
+    use xihe_ecs_agent::agent_llm::LlmError;
     let db = SqliteCheckpoint::open(":memory:", "retry").unwrap();
     let count = Arc::new(AtomicUsize::new(0));
     let model = MockProvider::with_script([
@@ -566,7 +566,7 @@ async fn retry_identity_survives_an_approval_checkpoint_and_another_retry() {
 
 #[tokio::test]
 async fn non_finite_memory_cannot_overwrite_a_valid_checkpoint() {
-    use xihe::agent_memory::{HashingEmbedder, SearchOptions};
+    use xihe_ecs_agent::agent_memory::{HashingEmbedder, SearchOptions};
     let db = SqliteCheckpoint::open(":memory:", "keep").unwrap();
     let mut world = World::new();
     let valid = InMemoryStore::new();
@@ -636,11 +636,11 @@ async fn nested_schedule_preserves_the_outer_automatic_checkpoint() {
 }
 
 async fn automatic_checkpoint_crash(nested: bool) {
-    use xihe::agent_llm::ToolDescriptor;
+    use xihe_ecs_agent::agent_llm::ToolDescriptor;
     struct Nested(Schedule);
     #[async_trait::async_trait]
     impl System for Nested {
-        async fn run(&mut self, ctx: SystemContext) -> xihe::ecs_schedule::SysResult {
+        async fn run(&mut self, ctx: SystemContext) -> xihe_ecs_agent::ecs_schedule::SysResult {
             self.0.execute(&ctx).await
         }
     }
@@ -1363,8 +1363,8 @@ async fn concurrent_checkpoint_does_not_commit_another_agents_inflight_approval(
 
 async fn resume_after_concurrent_snapshot(call_id: &str) {
     use tokio::sync::Notify;
-    use xihe::agent::{ApprovalRequest, Approver, Decision, React};
-    use xihe::agent_llm::{
+    use xihe_ecs_agent::agent::{ApprovalRequest, Approver, Decision, React};
+    use xihe_ecs_agent::agent_llm::{
         GenerationRequest, GenerationResponse, LlmError, Provider, ToolDescriptor,
     };
 
@@ -1533,7 +1533,9 @@ async fn a_partial_view_cannot_replace_a_complete_manual_checkpoint() {
     let handle = WorldHandle::new(world);
     db.save(&*handle.read().await).await.unwrap();
     let view = handle
-        .view(&xihe::ecs_schedule::Access::read_resource::<Journal>())
+        .view(&xihe_ecs_agent::ecs_schedule::Access::read_resource::<
+            Journal,
+        >())
         .await;
     assert!(db.save(&view).await.is_err());
     drop(view);

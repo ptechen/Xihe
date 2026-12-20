@@ -93,7 +93,11 @@ impl Display for MemoryError {
                 write!(f, "invalid memory configuration: {message}")
             }
             Self::Disabled { feature } => {
-                write!(f, "feature `{feature}` is not enabled in xihe")
+                write!(
+                    f,
+                    "feature `{feature}` is not enabled in {}",
+                    env!("CARGO_PKG_NAME")
+                )
             }
         }
     }
@@ -149,7 +153,7 @@ mod tests {
     fn disabled_features_say_the_feature_name() {
         assert_eq!(
             MemoryError::disabled("persist").to_string(),
-            "feature `persist` is not enabled in xihe"
+            "feature `persist` is not enabled in xihe-ecs-agent"
         );
     }
 

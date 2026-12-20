@@ -1,7 +1,7 @@
 //! 常驻驱动、到期通知和稀疏查询。
 use std::time::Duration;
 use tokio::time::timeout;
-use xihe::*;
+use xihe_ecs_agent::*;
 
 #[tokio::test]
 async fn frame_cadence_preserves_one_mark_across_event_budgets() {
@@ -129,7 +129,7 @@ async fn idle_sleep_is_interruptible_and_earlier_deadlines_win() {
 
 #[tokio::test]
 async fn aborted_frame_requeues_events_and_normal_run_keeps_settling() {
-    use xihe::ecs_schedule::system;
+    use xihe_ecs_agent::ecs_schedule::system;
     let mut app = App::new();
     let id = app.world_mut().spawn_with((0u32,));
     let wakes = app.wakes();
@@ -174,7 +174,7 @@ async fn stopping_before_wake_requeues_but_stopping_after_dispatch_consumes_the_
 }
 
 async fn check_stopped_frame(separate_stage: bool) {
-    use xihe::ecs_schedule::system;
+    use xihe_ecs_agent::ecs_schedule::system;
     let mut app = App::new();
     let id = app.world_mut().spawn_with((0u32,));
     let wakes = app.wakes();

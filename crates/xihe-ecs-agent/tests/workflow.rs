@@ -1,6 +1,6 @@
 //! 宿主工作流的权限、版本和分支。
 use serde_json::json;
-use xihe::{agent_skill::workflow::*, *};
+use xihe_ecs_agent::{agent_skill::workflow::*, *};
 
 fn step() -> SkillStep {
     let mut step = SkillStep::new("echo", Route::Passed);

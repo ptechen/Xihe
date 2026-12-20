@@ -22,23 +22,23 @@ metrics](#runtime-metrics) and [local evaluation](#evaluation-and-training-data)
 
 ## Modules
 
-Everything lives in the `xihe` crate. Modules carry an `ecs_` or `agent_` prefix by domain; `agent` itself is the ReAct core.
+Use `xihe-ecs-agent` in Cargo.toml and `xihe_ecs_agent` in Rust imports. Modules carry an `ecs_` or `agent_` prefix by domain. The `agent` module implements the ReAct core.
 
 | Module | What it owns |
 | --- | --- |
-| `xihe::ecs_core` | Entities, components, resources, queries |
-| `xihe::ecs_schedule` | Systems, stages, deferred commands, per-system tracing spans, the stop token |
-| `xihe::agent_llm` | Chat requests, providers, a scripted mock |
-| `xihe::agent_memory` | Embeddings, a vector store, conversation windows |
-| `xihe::agent_learning` | Per-agent experience, feedback and optional task evaluation |
-| `xihe::agent_skill` | Bounded tool sequences, branches and composition |
-| `xihe::agent_evaluation` | Isolated benchmarks and paired strategy comparisons |
-| `xihe::agent_cluster` | Durable jobs and authenticated workers with the `cluster` feature |
-| `xihe::agent_evolution` | Candidate validation, strategy versions and rollback |
-| `xihe::agent` | Tools, guardrails, structured output, the ReAct loop |
-| `xihe::agent_orchestrator` | Handoffs, semantic routing, a supervisor, fan-out, task graphs and child agents |
-| `xihe::agent_observer` | An event log and a snapshot |
-| `xihe::agent_runtime` | Plugins, the app, the frame driver |
+| `xihe_ecs_agent::ecs_core` | Entities, components, resources, queries |
+| `xihe_ecs_agent::ecs_schedule` | Systems, stages, deferred commands, per-system tracing spans, the stop token |
+| `xihe_ecs_agent::agent_llm` | Chat requests, providers, a scripted mock |
+| `xihe_ecs_agent::agent_memory` | Embeddings, a vector store, conversation windows |
+| `xihe_ecs_agent::agent_learning` | Per-agent experience, feedback and optional task evaluation |
+| `xihe_ecs_agent::agent_skill` | Bounded tool sequences, branches and composition |
+| `xihe_ecs_agent::agent_evaluation` | Isolated benchmarks and paired strategy comparisons |
+| `xihe_ecs_agent::agent_cluster` | Durable jobs and authenticated workers with the `cluster` feature |
+| `xihe_ecs_agent::agent_evolution` | Candidate validation, strategy versions and rollback |
+| `xihe_ecs_agent::agent` | Tools, guardrails, structured output, the ReAct loop |
+| `xihe_ecs_agent::agent_orchestrator` | Handoffs, semantic routing, a supervisor, fan-out, task graphs and child agents |
+| `xihe_ecs_agent::agent_observer` | An event log and a snapshot |
+| `xihe_ecs_agent::agent_runtime` | Plugins, the app, the frame driver |
 
 ## Run the demo
 
@@ -51,8 +51,8 @@ The demo routes a question to a researcher, lets it call a tool, then hands the 
 ## A minimal agent
 
 ```rust
-use xihe::prelude::*;
-use xihe::MockProvider;
+use xihe_ecs_agent::prelude::*;
+use xihe_ecs_agent::MockProvider;
 
 let mut app = App::new();
 app.add(ToolsPlugin).await?;
@@ -70,7 +70,7 @@ return to baseline after two rejected answers. The example clears the conversati
 between tasks and checks scripted answers against a reference table.
 
 ```bash
-cargo run -p xihe --example learning
+cargo run -p xihe-ecs-agent --example learning
 ```
 
 Learning is opt-in. Attach `Learning` to the same entity as the agent. Register
@@ -79,7 +79,7 @@ despawns the worker. Use one entity per task family and trust boundary. Children
 start without a learning component.
 
 ```rust
-use xihe::{MockProvider, prelude::*};
+use xihe_ecs_agent::{MockProvider, prelude::*};
 
 let mut app = App::new();
 app.add(LlmPlugin::new(LlmService::from_provider(MockProvider::text("A")))).await?;
@@ -149,7 +149,7 @@ Run the offline [evolution example](crates/xihe-ecs-agent/examples/evolution.rs)
 to discover a lookup sequence on two tasks and check it on two different tasks.
 
 ```bash
-cargo run -p xihe --example evolution
+cargo run -p xihe-ecs-agent --example evolution
 ```
 
 Build a `Benchmark` from `Case::exact` or `Case::graded` with distinct IDs.
@@ -279,7 +279,7 @@ local. The host can serialize the eight-version history, roll back and
 register a clone as a read-only tool. Re-register after changing the version.
 
 ```rust
-use xihe::agent_skill::program::ProgramSkill;
+use xihe_ecs_agent::agent_skill::program::ProgramSkill;
 let mut square = ProgramSkill::new("square").unwrap();
 let code = r#"["input","dup","mul","return"]"#;
 assert_eq!(square.install(code, &[(-3, 9), (5, 25)]), Some(1));
@@ -320,7 +320,7 @@ after restoring a world. Register workers before calling `build`.
 The host supplies all tools, models, authorization and evaluation functions.
 
 ```rust
-use xihe::*;
+use xihe_ecs_agent::*;
 
 let service = LlmService::from_provider(MockProvider::echo("ok"));
 let mut builder = AgentRuntime::configure(service, ToolRegistry::new());
@@ -444,7 +444,7 @@ uses the last 24 bytes of context. It is intended for small tasks with short
 answers. Use a fresh directory for each version.
 
 ```sh
-cargo run -p xihe --example produce -- target/samples
+cargo run -p xihe-ecs-agent --example produce -- target/samples
 python3 -B sdk/python/xihe_train.py train target/samples target/v1
 python3 -B sdk/python/xihe_train.py predict target/v1/student.npz "sample 181 color blue"
 ```
@@ -463,8 +463,8 @@ on the same synthetic warehouse tasks with a read-only lookup fixture.
 Both spend real inference tokens. Neither changes a live policy.
 
 ```sh
-cargo run -p xihe --features openai --example evaluate -- 8000 MODEL_ID
-cargo run -p xihe --features openai --example evaluate -- 8000 MODEL_ID --tools
+cargo run -p xihe-ecs-agent --features openai --example evaluate -- 8000 MODEL_ID
+cargo run -p xihe-ecs-agent --features openai --example evaluate -- 8000 MODEL_ID --tools
 ```
 
 ### Local transformer adapters
@@ -662,7 +662,7 @@ Archived topics use the cold index while the reusable embedding cache
 keeps full precision. The corresponding
 `CognitionSystem` option limits vector comparisons. Evidence checks and
 keyword recall can still visit all live records. To measure self-retrieval
-on synthetic vectors, run `cargo run --release -p xihe --example recall -- 100000`.
+on synthetic vectors, run `cargo run --release -p xihe-ecs-agent --example recall -- 100000`.
 
 With `persist`, `agent_learning::RecallStore::open(path, scope, encoder, dimensions)`
 maintains SQLite buckets and relations. Use a stable, nonzero vector for
@@ -704,7 +704,7 @@ artifacts, models, strategies and transfer directions on restore. Use
 `MetaRouter::resume` on an idle or completed agent to track new trials.
 The routing system watches changes per shard and rebuilds its view after
 structural changes. To measure a sparse team run
-`cargo run --release -p xihe --example routing -- 10000 10 60`. Arguments
+`cargo run --release -p xihe-ecs-agent --example routing -- 10000 10 60`. Arguments
 are registered agents, active agents per batch and number of batches.
 
 ### Sharing verified skills
@@ -742,8 +742,8 @@ agent with work, and `HandoffWhenFinished` passes the answer on — all in one
 On an `app` that already has `ToolsPlugin`, `LlmPlugin` and an `EchoTool` registered:
 
 ```rust
-use xihe::prelude::*;
-use xihe::{Handoff, HandoffWhenFinished, Roster, RouteTask, Router};
+use xihe_ecs_agent::prelude::*;
+use xihe_ecs_agent::{Handoff, HandoffWhenFinished, Roster, RouteTask, Router};
 
 let mut roster = Roster::new();
 roster.spawn(app.world_mut(), "looks facts up", ReactAgent::new("researcher", "find the fact"));
@@ -779,7 +779,7 @@ separate access declarations, even for the same Rust type. Shard count is
 independent of the ReAct concurrency policy.
 
 ```rust
-use xihe::{Access, Schedule, Shard, SystemSpec};
+use xihe_ecs_agent::{Access, Schedule, Shard, SystemSpec};
 
 struct Age(u64);
 let mut schedule = Schedule::new();
@@ -893,7 +893,7 @@ during a frame cause another frame while the budget allows. Pending commands
 survive a stop or an exhausted budget and run on the next invocation.
 
 ```rust
-use xihe::{App, ReactAgent};
+use xihe_ecs_agent::{App, ReactAgent};
 
 let mut app = App::new();
 let count = app.watch(|world| world.count::<ReactAgent>());
@@ -932,7 +932,7 @@ the world, every ready agent can proceed. Install
 calls. These settings leave ECS queries and other systems unchanged.
 
 ```rust
-use xihe::{ExecutionPool, LlmService, MockProvider};
+use xihe_ecs_agent::{ExecutionPool, LlmService, MockProvider};
 
 let mut pool = ExecutionPool::new(64, 16, 4);
 pool.register("local", LlmService::from_provider(MockProvider::echo("ok")), 2);
@@ -992,7 +992,7 @@ their values. Both named and extra fields support type unions such as
 Add a graph to an app with an LLM service and a resident agent named `lead`.
 
 ```rust
-use xihe::{GraphDriver, GraphTask, ReactPlugin, SystemSpec, TaskGraph};
+use xihe_ecs_agent::{GraphDriver, GraphTask, ReactPlugin, SystemSpec, TaskGraph};
 
 let mut graph = TaskGraph::new(2);
 graph.add(GraphTask::child("facts", "lead", "Collect facts"))?
@@ -1211,7 +1211,7 @@ caller drops the acknowledgement future. The worker drains the queue and
 exits once all handles and World bindings are released.
 
 ```rust
-use xihe::{SqliteCheckpoint, SystemSpec};
+use xihe_ecs_agent::{SqliteCheckpoint, SystemSpec};
 
 let checkpoint = SqliteCheckpoint::open("runs.sqlite", "team")?;
 app.add_system(SystemSpec::new("checkpoint", checkpoint.clone()));
@@ -1281,7 +1281,7 @@ starts two local processes using temporary certificates, a SQLite queue and
 a mock model. It uses the loopback interface and needs no API key.
 
 ```bash
-cargo run -p xihe --features cluster --example cluster
+cargo run -p xihe-ecs-agent --features cluster --example cluster
 ```
 
 1. Open a `Coordinator` with a durable SQLite path and a lease duration from
@@ -1472,13 +1472,13 @@ replay, stops the primary, promotes the replica and verifies the recovered
 jobs, checkpoint, execution intents and publication ordering.
 
 ```sh
-cargo test -p xihe --features postgres --lib physical_standby_recovers_jobs_and_fences_old_attempts -- --ignored
+cargo test -p xihe-ecs-agent --features postgres --lib physical_standby_recovers_jobs_and_fences_old_attempts -- --ignored
 ```
 
 ### Coordinator takeover drill
 
 ```sh
-cargo build -p xihe --features postgres --example failover --bin xihe-mcp
+cargo build -p xihe-ecs-agent --features postgres --example failover --bin xihe-mcp
 python3 -B scripts/failover.py
 ```
 
@@ -1554,7 +1554,7 @@ dispatched together share one polling task.
 Enable `app.schedule_mut().profile_frames(true)` and read `frame_timing()`
 for the last successful schedule duration, time spent selecting due systems
 and their count. To run the offline 10,000-entity notification workload use
-`cargo test -p xihe --test event_runtime profile_sparse -- --nocapture`.
+`cargo test -p xihe-ecs-agent --test event_runtime profile_sparse -- --nocapture`.
 This workload measures component updates and excludes inference.
 
 The [scale workload](crates/xihe-ecs-agent/examples/scale.rs) checks 1,000
@@ -1565,8 +1565,8 @@ Its arguments are minimum task count and optional minimum duration in seconds.
 Both workloads run offline.
 
 ```sh
-cargo run --offline -p xihe --example scale -- 50
-cargo run --offline -p xihe --features persist --example soak -- 100000
+cargo run --offline -p xihe-ecs-agent --example scale -- 50
+cargo run --offline -p xihe-ecs-agent --features persist --example soak -- 100000
 ```
 
 ## Runtime metrics
@@ -1585,7 +1585,7 @@ checkpoint every 250 tasks. It uses a public test key with synthetic data.
 Pass 259200 seconds for a 72-hour run.
 
 ```sh
-cargo run --offline -p xihe --features persist --example soak -- 100000 86400
+cargo run --offline -p xihe-ecs-agent --features persist --example soak -- 100000 86400
 ```
 
 The [relay workload](crates/xihe-ecs-agent/examples/relay.rs) delivers a
@@ -1595,7 +1595,7 @@ ECS messaging without LLM inference. Set `XIHE_RELAY_P95_US` on a calibrated
 runner to enforce an upper limit on batch latency.
 
 ```sh
-cargo run --offline -p xihe --example relay -- 1000000 1000
+cargo run --offline -p xihe-ecs-agent --example relay -- 1000000 1000
 ```
 
 The [endurance runner](scripts/endurance.py) samples child RSS, checks
@@ -1603,7 +1603,7 @@ progress and verifies the restore count. It requires `ps` on macOS or Linux.
 Use a new output directory. Each run writes samples, metrics and a report.
 
 ```sh
-cargo build --release -p xihe --features persist --example soak
+cargo build --release -p xihe-ecs-agent --features persist --example soak
 python3 -B scripts/endurance.py target/soak-24h --seconds 86400 --max-rss-kib 262144
 ```
 
@@ -1613,7 +1613,7 @@ Build the [stdio server](crates/xihe-ecs-agent/src/bin/xihe-mcp.rs) and
 run the [Python client](sdk/python/xihe.py) test from the repository root.
 
 ```sh
-cargo build --offline -p xihe --bin xihe-mcp
+cargo build --offline -p xihe-ecs-agent --bin xihe-mcp
 python3 -B sdk/python/test_xihe.py
 ```
 
@@ -1707,7 +1707,7 @@ polls and raises on gaps.
 
 ## Features
 
-- `openai` — the HTTP provider in `xihe::agent_llm`
+- `openai` — the HTTP provider in `xihe_ecs_agent::agent_llm`
 - `wasm` — tested JSON transformations with a host-supplied Node executable
 - `hitl` — a terminal approver for tools that require a person
 - `persist` — JSONL memory snapshots and SQLite task checkpoints

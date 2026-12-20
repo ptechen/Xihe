@@ -54,7 +54,7 @@ impl Period {
 /// tokio worker 上的原因。
 ///
 /// ```
-/// use xihe::ecs_schedule::{system, Access, SystemContext, SysResult};
+/// use xihe_ecs_agent::ecs_schedule::{system, Access, SystemContext, SysResult};
 ///
 /// #[derive(Default)]
 /// struct Ticks(u64);
@@ -244,7 +244,7 @@ impl fmt::Debug for FnSystem {
 /// 闭包接收一个拥有的 [`SystemContext`]：
 ///
 /// ```
-/// use xihe::ecs_schedule::{system, SystemContext};
+/// use xihe_ecs_agent::ecs_schedule::{system, SystemContext};
 ///
 /// let greet = system("greet", |ctx: SystemContext| async move {
 ///     assert!(ctx.frame_number() < 1_000_000);

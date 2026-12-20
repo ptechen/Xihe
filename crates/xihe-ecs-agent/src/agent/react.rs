@@ -19,10 +19,10 @@
 //!
 //! ```
 //! use serde_json::json;
-//! use xihe::agent::{LlmService, React, ReactAgent, ToolRegistry, EchoTool};
-//! use xihe::ecs_core::World;
-//! use xihe::agent_llm::{MockProvider, Reply};
-//! use xihe::ecs_schedule::{System, SystemContext, WorldHandle};
+//! use xihe_ecs_agent::agent::{LlmService, React, ReactAgent, ToolRegistry, EchoTool};
+//! use xihe_ecs_agent::ecs_core::World;
+//! use xihe_ecs_agent::agent_llm::{MockProvider, Reply};
+//! use xihe_ecs_agent::ecs_schedule::{System, SystemContext, WorldHandle};
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut world = World::new();

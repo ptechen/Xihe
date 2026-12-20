@@ -8,7 +8,7 @@ use std::{
 #[test]
 fn stdio_negotiation_errors_do_not_poison_later_calls() {
     let dir = tempfile::tempdir().unwrap();
-    let mut monitor = xihe::RuntimeMonitor::new(std::time::Duration::from_secs(1), 5);
+    let mut monitor = xihe_ecs_agent::RuntimeMonitor::new(std::time::Duration::from_secs(1), 5);
     monitor
         .observe(Default::default(), std::time::Duration::from_secs(2), false)
         .publish(dir.path())
@@ -49,7 +49,7 @@ fn stdio_negotiation_errors_do_not_poison_later_calls() {
     assert_eq!(replies[3]["error"]["code"], -32602);
     assert_eq!(replies[4]["result"]["isError"], true);
     assert_eq!(replies[5]["result"]["isError"], false);
-    let health: xihe::RuntimeHealth =
+    let health: xihe_ecs_agent::RuntimeHealth =
         serde_json::from_str(replies[6]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert!(health.alert);
     assert_eq!(health.tasks, 1);

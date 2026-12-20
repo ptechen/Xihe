@@ -8,8 +8,8 @@
 //! 而 [`Driver`] 持续运行直到它们落定。
 //!
 //! ```
-//! use xihe::prelude::*;
-//! use xihe::MockProvider;
+//! use xihe_ecs_agent::prelude::*;
+//! use xihe_ecs_agent::MockProvider;
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut app = App::new();
@@ -29,8 +29,8 @@
 //! 一次 [`App::run`] 驱动它们直到世界落定。
 //!
 //! ```
-//! use xihe::prelude::*;
-//! use xihe::{Handoff, HandoffWhenFinished, MockProvider, Reply, Roster, RouteTask, Router};
+//! use xihe_ecs_agent::prelude::*;
+//! use xihe_ecs_agent::{Handoff, HandoffWhenFinished, MockProvider, Reply, Roster, RouteTask, Router};
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut app = App::new();

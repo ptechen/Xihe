@@ -1,7 +1,7 @@
 //! 任务图、路由和向量检索的端到端行为。
 use async_trait::async_trait;
 use std::sync::Arc;
-use xihe::{
+use xihe_ecs_agent::{
     agent_llm::LlmError,
     agent_memory::{
         Embedder, Embedding, MemoryQuery, MemoryRecord, MemoryResult, MemoryStore, SearchOptions,
@@ -252,7 +252,7 @@ async fn top_k_ties_are_stable_and_only_selected_records_are_reinforced() {
 async fn retried_children_do_not_reuse_a_previous_tool_result_or_response() {
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use xihe::agent_llm::ToolCall;
+    use xihe_ecs_agent::agent_llm::ToolCall;
     for different_reply in [false, true] {
         let seen = Arc::new(AtomicUsize::new(0));
         let invoked = seen.clone();
@@ -539,7 +539,7 @@ async fn a_committed_tool_batch_releases_the_graph_write_marker() {
 
 #[tokio::test]
 async fn graph_approval_keys_separate_colons_in_node_and_call_ids() {
-    use xihe::agent_llm::ToolCall;
+    use xihe_ecs_agent::agent_llm::ToolCall;
     let mut app = App::new();
     let mut graph = TaskGraph::new(2);
     let mut models = Vec::new();
@@ -671,7 +671,7 @@ async fn identical_resident_graph_runs_do_not_reuse_previous_tool_results() {
 
 async fn check_graph_tool_replay(child: bool) {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-    use xihe::agent_llm::ToolCall;
+    use xihe_ecs_agent::agent_llm::ToolCall;
     let calls = Arc::new(AtomicUsize::new(0));
     let journal = Journal::new();
     for replay in [false, true] {

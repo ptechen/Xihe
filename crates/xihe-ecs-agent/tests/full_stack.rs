@@ -1,10 +1,10 @@
 //! 跨 crate 集成：通过门面运行整个被调度的栈。
 //!
-//! 这些测试只用 `xihe::` 导入，因此它们也守护门面重导出构建一个
+//! 这些测试只用 `xihe_ecs_agent::` 导入，因此它们也守护门面重导出构建一个
 //! 完整应用所需的一切。
 
-use xihe::prelude::*;
-use xihe::{
+use xihe_ecs_agent::prelude::*;
+use xihe_ecs_agent::{
     AgentStatus, EventKind, Handoff, HandoffWhenFinished, MockProvider, Reply, Roster, RouteTask,
     Router,
 };
@@ -152,7 +152,10 @@ async fn a_custom_system_participates_in_work_driving() {
         fn name(&self) -> &str {
             "finisher"
         }
-        async fn run(&mut self, ctx: SystemContext) -> Result<(), xihe::ecs_schedule::SystemError> {
+        async fn run(
+            &mut self,
+            ctx: SystemContext,
+        ) -> Result<(), xihe_ecs_agent::ecs_schedule::SystemError> {
             if !self.done {
                 ctx.with_world_mut(|world| {
                     world.insert_resource(Pending);
@@ -181,10 +184,12 @@ async fn a_parallel_fan_out_replays_end_to_end_without_re_running_tools() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use xihe::agent_llm::{
+    use xihe_ecs_agent::agent_llm::{
         GenerationRequest, GenerationResponse, LlmError, Provider, Role, ToolCall,
     };
-    use xihe::{FanOut, FanOutResult, FanOutTask, FnTool, Journal, ReplayProvider, ToolOutcome};
+    use xihe_ecs_agent::{
+        FanOut, FanOutResult, FanOutTask, FnTool, Journal, ReplayProvider, ToolOutcome,
+    };
 
     // 每个智能体发布一次（一个工具轮）然后作答，且回答文本取决于
     // 全局调用顺序。重新运行会改变回答并再次触发副作用；

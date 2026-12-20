@@ -57,7 +57,7 @@ impl BatchAccess {
 /// 覆盖同类型的组件和资源。精确声明可以让这两个存储独立运行。
 ///
 /// ```
-/// use xihe::ecs_schedule::Access;
+/// use xihe_ecs_agent::ecs_schedule::Access;
 ///
 /// #[derive(Default)]
 /// struct Position;

@@ -22,12 +22,12 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use xihe::ecs_core::Entity;
-//! use xihe::agent_memory::components::AgentMemory;
-//! use xihe::agent_memory::record::MemoryKind;
-//! use xihe::agent_memory::store::{InMemoryStore, MemoryStore};
+//! use xihe_ecs_agent::ecs_core::Entity;
+//! use xihe_ecs_agent::agent_memory::components::AgentMemory;
+//! use xihe_ecs_agent::agent_memory::record::MemoryKind;
+//! use xihe_ecs_agent::agent_memory::store::{InMemoryStore, MemoryStore};
 //!
-//! # async fn run() -> Result<bool, xihe::agent_memory::MemoryError> {
+//! # async fn run() -> Result<bool, xihe_ecs_agent::agent_memory::MemoryError> {
 //! let store: Arc<dyn MemoryStore> = Arc::new(InMemoryStore::new());
 //! let mut memory = AgentMemory::new(store, Entity::from_raw(1, 1));
 //! memory

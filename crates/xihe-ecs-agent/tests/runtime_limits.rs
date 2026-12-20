@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
-use xihe::{
+use xihe_ecs_agent::{
     agent_llm::{
         GenerationRequest, GenerationResponse, LlmError, Provider, ToolCall, ToolDescriptor,
     },
@@ -300,7 +300,7 @@ async fn a_full_stream_channel_is_bounded_by_the_task_deadline() {
 
 #[tokio::test]
 async fn stream_timeout_counts_usage_before_waiting_for_the_receiver() {
-    use xihe::agent_llm::TokenUsage;
+    use xihe_ecs_agent::agent_llm::TokenUsage;
 
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     let response = GenerationResponse::text("done").with_usage(TokenUsage::new(21, 4));
@@ -345,7 +345,7 @@ async fn stream_timeout_counts_usage_before_waiting_for_the_receiver() {
 
 #[tokio::test]
 async fn stream_usage_is_billed_once_even_if_the_provider_fails_after_reporting_it() {
-    use xihe::agent_llm::{StreamBox, StreamChunk, TokenUsage};
+    use xihe_ecs_agent::agent_llm::{StreamBox, StreamChunk, TokenUsage};
     struct Reporter(bool);
     #[async_trait]
     impl Provider for Reporter {
@@ -514,7 +514,7 @@ async fn recovery_can_wait_for_an_external_world_reader_after_cancellation() {
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     app.add_system(SystemSpec::new(
         "reader",
-        xihe::ecs_schedule::system("reader", move |ctx| {
+        xihe_ecs_agent::ecs_schedule::system("reader", move |ctx| {
             let sender = tx.clone();
             async move {
                 let guard = ctx.world.inner().clone().read_owned().await;
@@ -538,8 +538,11 @@ async fn recovery_can_wait_for_an_external_world_reader_after_cancellation() {
 struct StalledApprover;
 
 #[async_trait]
-impl xihe::agent::hitl::Approver for StalledApprover {
-    async fn decide(&self, _: &xihe::agent::hitl::ApprovalRequest) -> xihe::agent::hitl::Decision {
+impl xihe_ecs_agent::agent::hitl::Approver for StalledApprover {
+    async fn decide(
+        &self,
+        _: &xihe_ecs_agent::agent::hitl::ApprovalRequest,
+    ) -> xihe_ecs_agent::agent::hitl::Decision {
         std::future::pending().await
     }
 }

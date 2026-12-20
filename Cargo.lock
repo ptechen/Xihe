@@ -2313,7 +2313,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "xihe"
+name = "xihe-demo"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "tracing",
+ "xihe-ecs-agent",
+]
+
+[[package]]
+name = "xihe-ecs-agent"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
@@ -2331,16 +2341,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
-]
-
-[[package]]
-name = "xihe-demo"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tokio",
- "tracing",
- "xihe",
 ]
 
 [[package]]
