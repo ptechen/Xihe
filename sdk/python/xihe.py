@@ -6,7 +6,7 @@ import subprocess
 class Xihe:
     def __init__(self, binary="xihe-mcp", *, demo=False, local=None, cluster=None, remote_cluster=None,
                  allow_submit=False, allow_manage=False, allow_monitor=False,
-                 allow_cancel=False, allow_retry=False, max_output_tokens=None):
+                 allow_cancel=False, allow_retry=False, max_output_tokens=None, session_db=None):
         """Opt in to an isolated demo or a host-selected (port, model) on loopback."""
         if (sum((bool(demo), local is not None, cluster is not None, remote_cluster is not None)) > 1
                 or (any((allow_submit, allow_manage, allow_monitor, allow_cancel, allow_retry))
@@ -34,6 +34,11 @@ class Xihe:
             args = ["--local", str(port), model]
             if max_output_tokens is not None:
                 args.extend(["--max-output-tokens", str(max_output_tokens)])
+        self.session_identity = (list(local) if local else ["demo"], max_output_tokens)
+        if session_db is not None:
+            if not demo and local is None:
+                raise ValueError("session persistence requires a runtime")
+            args.extend(["--session-db", str(session_db)])
         self._child = subprocess.Popen(
             [binary, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8"
@@ -84,6 +89,24 @@ class Xihe:
 
     def validate(self, nodes):
         return self.call("xihe_validate_graph", nodes=nodes)
+
+    def verify_order(self, nodes, proposed):
+        """Verify a proposed execution order, correcting only an unambiguous DAG."""
+        expected = self.validate(nodes)["order"]
+        dependencies = {node["id"]: set(node.get("after", ())) for node in nodes}
+        seen = set()
+        if isinstance(proposed, (list, tuple)) and len(proposed) == len(expected):
+            for step in proposed:
+                if (not isinstance(step, str) or step in seen or step not in dependencies
+                        or not dependencies[step].issubset(seen)):
+                    break
+                seen.add(step)
+            else:
+                return list(proposed)
+        # A DAG has a unique order iff every adjacent pair is joined by an edge.
+        if any(a not in dependencies[b] for a, b in zip(expected, expected[1:])):
+            return None
+        return expected
 
     def simulate(self, nodes):
         """Execute a bounded task graph with an isolated mock worker."""
@@ -140,7 +163,7 @@ class Xihe:
     def feedback(self, task, accepted):
         return self.runtime("feedback", task=task, accepted=accepted)
 
-    def solve(self, question, *, session, pipeline, verify, frames=8, learn=True, practice=False):
+    def solve(self, question, *, session, pipeline, verify, frames=8, learn=True, practice=False, study=None, strategies=None):
         """Run an independently judged text task and enqueue approved data for learning."""
         if not callable(verify) or not isinstance(session, str) or not session.strip():
             raise ValueError("session and independent verifier required")
@@ -152,12 +175,14 @@ class Xihe:
             learn, ticket = False, None
             answer, served = pipeline.probe(session, question) if pipeline is not None else (None, False)
         else:
-            answer, ticket = pipeline.predict(session, question)
+            answer, ticket = pipeline.predict(session, question) if pipeline is not None else (None, None)
             served = answer is not None or ticket is not None
         task = None
         clean = True
         if not served:
-            task = self.submit(question)
+            prompt, arm = (strategies.apply(question) if strategies is not None and not practice
+                           else (question, None))
+            task = self.submit(prompt)
             try:
                 result = self.run(frames)
                 if result["task"] != task or result["status"] != "finished":
@@ -170,18 +195,21 @@ class Xihe:
                     pass
                 raise
             answer = result["answer"]
-            clean = result.get("clean", False)
+            clean = result.get("clean") is True
         accepted = False if answer is None else verify(question, answer)
         if type(accepted) is not bool:
             raise ValueError("verification must return a boolean")
-        if practice:
-            accepted = accepted and clean
-        elif task is not None:
+        accepted = accepted and clean
+        if not practice and task is not None:
             self.feedback(task, accepted)
+            if strategies is not None and learn:
+                strategies.observe(question, arm, accepted)
         if ticket is not None:
             pipeline.review(ticket, accepted)
         captured = False
-        if learn:
+        if not practice and learn and not accepted and study is not None:
+            study.learn_from_failure(question)
+        if learn and pipeline is not None:
             captured = pipeline.capture(question, answer, accepted=accepted and clean, online=True)
             pipeline.schedule()
         return dict(answer=answer, accepted=accepted, captured=captured, task=task)

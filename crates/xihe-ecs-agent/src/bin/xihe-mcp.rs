@@ -199,11 +199,11 @@ impl Session {
                 if let Some((_, c)) = cluster {
                     list["tools"].as_array_mut().unwrap().push(c.descriptor());
                 }
-                if live.is_some() {
+                if let Some(runtime) = live.as_ref() {
                     list["tools"]
                         .as_array_mut()
                         .unwrap()
-                        .push(live::descriptor());
+                        .push(runtime.descriptor());
                 }
                 list
             }

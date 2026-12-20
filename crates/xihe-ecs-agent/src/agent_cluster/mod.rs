@@ -214,6 +214,7 @@ impl Coordinator {
             CREATE TABLE IF NOT EXISTS xihe_votes(capability TEXT NOT NULL,topic TEXT NOT NULL,worker TEXT NOT NULL,revision BIGINT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(capability,topic,worker));
             CREATE TABLE IF NOT EXISTS xihe_primary(slot INTEGER PRIMARY KEY CHECK(slot=1),term INTEGER NOT NULL,node TEXT NOT NULL,deadline INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS xihe_publications(capability TEXT PRIMARY KEY,revision INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS xihe_model_history(capability TEXT NOT NULL,revision INTEGER NOT NULL,version TEXT NOT NULL,PRIMARY KEY(capability,revision));
             CREATE TABLE IF NOT EXISTS xihe_models(capability TEXT PRIMARY KEY,revision INTEGER NOT NULL,version TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS xihe_workers(worker TEXT PRIMARY KEY,capability TEXT NOT NULL,seen INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS xihe_skills(capability TEXT PRIMARY KEY,tools TEXT NOT NULL);

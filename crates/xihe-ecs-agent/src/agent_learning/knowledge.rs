@@ -88,6 +88,17 @@ pub(super) struct Knowledge {
 }
 
 impl Knowledge {
+    pub(super) fn changed_keys(
+        &self,
+        revision: &Option<(Arc<()>, u64)>,
+    ) -> Option<&BTreeSet<String>> {
+        match (revision, &self.changes) {
+            (Some((version, _)), Some((previous, keys))) if Arc::ptr_eq(version, previous) => {
+                Some(keys)
+            }
+            _ => None,
+        }
+    }
     fn positions(&self) -> &Topics {
         self.positions.get_or_init(|| {
             let mut map = Topics::new();
@@ -570,12 +581,7 @@ impl<'a> SemanticIndex<'a> {
         {
             return Ok(lookup(index, &embedder.embed(query).await?, *budget, *t));
         }
-        let delta = match (&self.revision, &k.changes) {
-            (Some((version, _)), Some((previous, keys))) if Arc::ptr_eq(version, previous) => {
-                Some(keys)
-            }
-            _ => None,
-        };
+        let delta = k.changed_keys(&self.revision);
         let as_of = if delta.is_some() {
             self.revision.as_ref().unwrap().1
         } else {

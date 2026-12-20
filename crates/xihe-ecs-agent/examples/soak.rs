@@ -34,6 +34,10 @@ async fn main() {
         args.next()
             .map_or(0, |s| s.parse::<u64>().expect("seconds")),
     );
+    // 长时验收可限制检查点写入速率。默认仍按最大吞吐量运行。
+    let pause_ms = args
+        .next()
+        .map_or(0, |s| s.parse::<u64>().expect("pause milliseconds"));
     let start = Instant::now();
     let temp = tempfile::tempdir().unwrap();
     let checkpoint = SqliteCheckpoint::open(temp.path().join("soak.db"), "soak")
@@ -135,6 +139,9 @@ async fn main() {
                 })
                 .sum();
             assert_eq!(scores, completed);
+            if pause_ms > 0 && (completed < tasks || start.elapsed() < duration) {
+                tokio::time::sleep(Duration::from_millis(pause_ms)).await;
+            }
         }
     }
     if let (Some(dir), Some(h)) = (metrics, last_health) {

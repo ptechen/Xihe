@@ -26,7 +26,8 @@ def fetch(url):
     conn = HTTPSConnection(parsed.hostname, timeout=10)
     path = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
     try:
-        conn.request("GET", path, headers={"Accept": "application/json, text/plain"})
+        conn.request("GET", path, headers={"Accept": "application/json, text/plain",
+                                           "User-Agent": "Xihe-Study/1.0"})
         reply = conn.getresponse()
         if reply.status != 200 or reply.headers.get_content_type() not in ("application/json", "text/plain"):
             raise ValueError("source unavailable")
@@ -51,10 +52,14 @@ class StudyLoop:
     """Single-host, durable and bounded. Call tick between tasks or run on a host thread."""
 
     def __init__(self, directory, campaign, topics, extract, verify, *, budget,
-                 pipeline=None, cooldown=300):
-        if (not topics or not campaign.strip() or type(budget) is not int or budget < 1
+                 pipeline=None, cooldown=300, discover=None, max_discovered=64):
+        if (not topics or not campaign.strip()
+                or (discover is not None and not callable(discover))
+                or type(max_discovered) is not int or max_discovered < 1 or type(budget) is not int or budget < 1
                 or not callable(extract) or not callable(verify) or cooldown < 1):
             raise ValueError("invalid study policy")
+        self.discover = discover
+        self.max_discovered = max_discovered
         self.topics = {}
         for name, topic in topics.items():
             urls = tuple(topic.sources)
@@ -66,17 +71,31 @@ class StudyLoop:
             self.topics[name] = Topic(topic.question, urls, topic.train, topic.ttl)
         self.extract, self.verify, self.pipeline = extract, verify, pipeline
         self.lock, self.worker = threading.RLock(), threading.Lock()
+        self.generation = 0
         self.campaign, self.budget, self.cooldown = campaign, budget, cooldown
         root = Path(directory)
         root.mkdir(mode=0o700, exist_ok=True, parents=True)
         self.db = sqlite3.connect(root / "study.db", check_same_thread=False)
         self.db.executescript("""
+          CREATE TABLE IF NOT EXISTS gaps(id TEXT, name TEXT, question TEXT, template TEXT,
+            PRIMARY KEY(id,name));
           CREATE TABLE IF NOT EXISTS campaigns(id TEXT PRIMARY KEY, used INTEGER, paused INTEGER);
+          CREATE TABLE IF NOT EXISTS revoked(id TEXT, name TEXT, PRIMARY KEY(id,name));
           CREATE TABLE IF NOT EXISTS agenda(id TEXT, name TEXT, policy TEXT, misses INTEGER,
             due REAL, answer TEXT, evidence TEXT, expires REAL, PRIMARY KEY(id,name));
         """)
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO campaigns VALUES(?,0,0)", (campaign,))
+            self.templates = dict(self.topics)
+            for name, question, template in self.db.execute(
+                    "SELECT name,question,template FROM gaps WHERE id=?", (campaign,)):
+                if name in self.templates:
+                    raise ValueError("discovered topic conflicts with a template")
+                if template in self.templates and discover is not None:
+                    self.topics[name] = self._derive(question, template)
+            known = self.db.execute("SELECT name FROM agenda WHERE id=?", (campaign,)).fetchall()
+            self.db.executemany("DELETE FROM agenda WHERE id=? AND name=?",
+                                ((campaign, name) for name, in known if name not in self.topics))
             for name, topic in self.topics.items():
                 policy = hashlib.sha256(json.dumps(vars(topic), sort_keys=True).encode()).hexdigest()
                 self.db.execute("""INSERT INTO agenda VALUES(?,?,?,0,0,NULL,NULL,0)
@@ -84,10 +103,82 @@ class StudyLoop:
                     answer=NULL,evidence=NULL,expires=0 WHERE policy<>excluded.policy""",
                                 (campaign, name, policy))
 
+        self.sync_revocations()
+
+    def _source(self, name):
+        return hashlib.sha256(json.dumps([self.campaign, name]).encode()).hexdigest()
+
+    def sync_revocations(self):
+        """Replay idempotent revocations after an interrupted cross-store update."""
+        if self.pipeline is not None:
+            with self.lock:
+                for name, in self.db.execute("SELECT name FROM revoked WHERE id=?", (self.campaign,)):
+                    self.pipeline.revoke_source(self._source(name))
+
+    def _derive(self, question, template):
+        # A new question cannot add a destination or grant training privileges.
+        policy = self.templates[template]
+        return Topic(question, policy.sources, policy.train, policy.ttl)
+
+    def learn_from_failure(self, question):
+        """Only a public, host-sanitized question and an existing template may be retained."""
+        if self.discover is None:
+            return None
+        proposal = self.discover(question)
+        if proposal is None:
+            return None
+        template, public = proposal
+        if (template not in self.templates or not isinstance(public, str)
+                or not public.strip() or len(public) > 8192):
+            raise ValueError("invalid study proposal")
+        normalized = " ".join(public.split()).casefold()
+        name = "gap-" + hashlib.sha256(json.dumps([template, normalized]).encode()).hexdigest()
+        with self.lock:
+            if self._blocked(name) or self._blocked(template):
+                return None
+            if name in self.templates:
+                raise ValueError("reserved study name")
+            if name in self.topics:
+                self.observe(name, False)
+                return name
+            count = self.db.execute("SELECT COUNT(*) FROM gaps WHERE id=?", (self.campaign,)).fetchone()[0]
+            if count >= self.max_discovered or count >= self.budget:
+                return None
+            topic = self._derive(public, template)
+            policy = hashlib.sha256(json.dumps(vars(topic), sort_keys=True).encode()).hexdigest()
+            with self.db:
+                self.db.execute("INSERT INTO gaps VALUES(?,?,?,?)", (self.campaign, name, public, template))
+                self.db.execute("INSERT INTO agenda VALUES(?,?,?,1,0,NULL,NULL,0)",
+                                (self.campaign, name, policy))
+            self.topics[name] = topic
+            return name
+
     def pause(self, paused=True):
         """Prevents new attempts and discards a pending download before publication."""
         with self.lock, self.db:
+            self.generation += 1
             self.db.execute("UPDATE campaigns SET paused=? WHERE id=?", (bool(paused), self.campaign))
+
+    def revoke(self, name):
+        """Drop evidence and permanently disable a topic for this campaign."""
+        if name not in self.topics:
+            raise ValueError("unknown topic")
+        with self.lock:
+            names = [name] + [child for child, in self.db.execute(
+                "SELECT name FROM gaps WHERE id=? AND template=?", (self.campaign, name))]
+            with self.db:
+                for target in names:
+                    self.db.execute("INSERT OR IGNORE INTO revoked VALUES(?,?)", (self.campaign, target))
+                    self.db.execute("UPDATE agenda SET answer=NULL,evidence=NULL,expires=0 WHERE id=? AND name=?",
+                                    (self.campaign, target))
+                    self.db.execute("DELETE FROM gaps WHERE id=? AND name=?", (self.campaign, target))
+            if self.pipeline is not None:
+                for target in names:
+                    self.pipeline.revoke_source(self._source(target))
+
+    def _blocked(self, name):
+        return self._paused() or self.db.execute(
+            "SELECT 1 FROM revoked WHERE id=? AND name=?", (self.campaign, name)).fetchone() is not None
 
     def observe(self, name, accepted):
         """Promote unresolved topics. Only the host's topic name and verdict are recorded."""
@@ -115,7 +206,7 @@ class StudyLoop:
         if name not in self.topics:
             raise ValueError("unknown topic")
         with self.lock:
-            if self._paused():
+            if self._blocked(name):
                 return None
         try:
             result = client.solve(self.topics[name].question, session=session, frames=frames,
@@ -129,9 +220,11 @@ class StudyLoop:
     def _reserve(self):
         with self.lock, self.db:
             now = time.time()
-            row = next((row for row in self.db.execute("""SELECT name FROM agenda
-                WHERE id=? AND due<=? ORDER BY misses DESC,due,name""", (self.campaign, now))
-                        if row[0] in self.topics), None)
+            self.db.execute("""UPDATE agenda SET answer=NULL,evidence=NULL,expires=0
+                WHERE id=? AND answer IS NOT NULL AND expires<=?""", (self.campaign, now))
+            row = self.db.execute("""SELECT name FROM agenda a WHERE id=? AND due<=?
+                AND NOT EXISTS (SELECT 1 FROM revoked r WHERE r.id=a.id AND r.name=a.name)
+                ORDER BY misses DESC,due,name LIMIT 1""", (self.campaign, now)).fetchone()
             if not row:
                 return None
             if not self.db.execute("""UPDATE campaigns SET used=used+1
@@ -139,7 +232,7 @@ class StudyLoop:
                 return None
             self.db.execute("UPDATE agenda SET due=? WHERE id=? AND name=?",
                             (now + self.cooldown, self.campaign, row[0]))
-            return row[0]
+            return row[0], self.generation
 
     def tick(self, *, client=None, session="study", frames=8):
         """Spend one attempt. Optionally probe a dedicated client before fetching evidence."""
@@ -147,9 +240,13 @@ class StudyLoop:
                                    or type(frames) is not int or not 1 <= frames <= 32):
             raise ValueError("invalid practice settings")
         with self.worker:
-            name = self._reserve()
-            if name is None:
+            reservation = self._reserve()
+            if reservation is None:
                 return None
+            name, generation = reservation
+            def cancelled():
+                return generation != self.generation or self._blocked(name)
+
             topic = self.topics[name]
             if client is not None:
                 try:
@@ -158,7 +255,7 @@ class StudyLoop:
                 except (RuntimeError, OSError):
                     return "unavailable"
                 with self.lock, self.db:
-                    if result is None or self._paused():
+                    if result is None or cancelled():
                         return "paused"
                     if result["accepted"]:
                         self.db.execute("UPDATE agenda SET due=? WHERE id=? AND name=?",
@@ -167,7 +264,7 @@ class StudyLoop:
             votes = defaultdict(dict)
             for url in topic.sources:
                 with self.lock:
-                    if self._paused():
+                    if cancelled():
                         return "paused"
                 try:
                     data = fetch(url)
@@ -181,7 +278,7 @@ class StudyLoop:
             valid = (len(votes) == 1 and len(pair[1]) >= 2
                      and self.verify(topic.question, pair[0]) is True)
             with self.lock:
-                if self._paused():
+                if cancelled():
                     return "paused"
                 with self.db:
                     if not valid:
@@ -191,9 +288,13 @@ class StudyLoop:
                     expires = time.time() + topic.ttl
                     self.db.execute("""UPDATE agenda SET answer=?,evidence=?,expires=?,due=?,misses=0
                         WHERE id=? AND name=?""", (pair[0], json.dumps(pair[1]), expires, expires, self.campaign, name))
-                if topic.train and self.pipeline.capture(topic.question, pair[0], accepted=True, online=True):
-                    self.pipeline.schedule()
-                    return "scheduled"
+                if topic.train:
+                    if self.pipeline.capture(topic.question, pair[0], accepted=True, online=True,
+                                             source=self._source(name)):
+                        self.pipeline.schedule()
+                        return "scheduled"
+                    if self.pipeline.recover() is not None:
+                        return "scheduled"
                 return "verified"
 
     def _paused(self):
@@ -207,7 +308,10 @@ class StudyLoop:
             with self.lock:
                 used, paused = self.db.execute("SELECT used,paused FROM campaigns WHERE id=?",
                                                (self.campaign,)).fetchone()
-            if used >= self.budget or paused:
+                enabled = self.db.execute("""SELECT 1 FROM agenda a WHERE id=? AND NOT EXISTS
+                    (SELECT 1 FROM revoked r WHERE r.id=a.id AND r.name=a.name) LIMIT 1""",
+                                          (self.campaign,)).fetchone()
+            if used >= self.budget or paused or not enabled:
                 break
             self.tick(client=client, session=session, frames=frames)
             with self.lock:

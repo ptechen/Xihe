@@ -63,12 +63,22 @@ impl CognitionSystem {
             .as_ref()
             .is_some_and(|(v, _)| Arc::ptr_eq(v, &k.epoch))
         {
+            let delta = k.changed_keys(&self.revision);
             let items = k
-                .search("", l.started, usize::MAX)
+                .filtered(
+                    "",
+                    l.started,
+                    usize::MAX,
+                    delta.map(|keys| (&self.scope, keys)),
+                )
                 .into_iter()
                 .filter(|r| r.scope == self.scope && r.support >= self.minimum)
                 .collect();
-            store.reconcile(items, &*self.encoder).await?;
+            // 如果等待期间被取消，后台写入仍可能完成。下次必须从完整快照校准。
+            self.revision = None;
+            store
+                .reconcile(items, delta.cloned(), &*self.encoder)
+                .await?;
             self.revision = Some((k.epoch.clone(), l.started));
         }
         let q = self

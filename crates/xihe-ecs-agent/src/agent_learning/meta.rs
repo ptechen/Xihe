@@ -31,6 +31,9 @@ struct Stats {
 #[derive(Default, Serialize, Deserialize)]
 pub struct MetaRouter {
     stats: BTreeMap<String, BTreeMap<String, Stats>>,
+    // 只保存已完成会话的样本、失败水位。协商授权和建议都由宿主重新提供。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) councils: BTreeMap<String, (u64, u64)>,
     #[serde(skip)]
     local: BTreeMap<String, BTreeMap<String, Strategy>>,
     #[serde(skip)]
@@ -64,10 +67,16 @@ impl MetaTrial {
 }
 
 impl MetaRouter {
+    #[cfg(feature = "cluster")]
+    pub(crate) fn authorization(&self) -> Arc<()> {
+        self.identity.clone()
+    }
+
     #[cfg(feature = "persist")]
     pub(crate) fn saved_scores(&self) -> Self {
         Self {
             stats: self.stats.clone(),
+            councils: self.councils.clone(),
             ..Default::default()
         }
     }
@@ -91,6 +100,16 @@ impl MetaRouter {
             .into_iter()
             .flat_map(|m| m.values())
             .fold(0u64, |n, s| n.saturating_add(s.lifetime))
+    }
+    /// 已计分的执行失败和未获通过的验收次数。
+    pub fn failures(&self, domain: &str) -> u64 {
+        self.stats
+            .get(domain)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .fold(0u64, |n, s| {
+                n.saturating_add(s.lifetime.saturating_sub(s.accepted))
+            })
     }
     /// 声明当前域能使用的策略，拒绝重复标识。
     pub fn allow(&mut self, domain: &str, strategy: Strategy) -> bool {
@@ -335,6 +354,7 @@ pub(crate) struct Routing {
     shards: [Vec<usize>; Shard::COUNT],
     cursors: [[crate::ecs_core::storage::Cursor; Shard::COUNT]; 2],
     tasks: BTreeMap<Entity, u64>,
+    changed: Vec<usize>,
 }
 impl Routing {
     pub(crate) fn new(router: &MetaRouter, trials: Vec<MetaTrial>) -> SysResult<Self> {
@@ -372,6 +392,7 @@ impl Routing {
             cursors: Default::default(),
             access,
             tasks: Default::default(),
+            changed: Vec::new(),
         })
     }
 }
@@ -401,7 +422,8 @@ impl System for Routing {
                     return Err(invalid());
                 }
                 // 以注册顺序处理去重后的变化。结构变化或日志溢出只重扫对应分片。
-                let mut changed = BTreeSet::new();
+                let changed = &mut self.changed;
+                changed.clear();
                 for shard in Shard::all() {
                     let i = shard.index();
                     if self.shards[i].is_empty() {
@@ -422,10 +444,12 @@ impl System for Routing {
                 if changed.is_empty() {
                     return Ok(());
                 }
+                changed.sort_unstable();
+                changed.dedup();
                 let mut router =
                     std::mem::take(w.resource_mut::<MetaRouter>().ok_or_else(invalid)?);
                 let result = (|| {
-                    for idx in changed {
+                    for &idx in changed.iter() {
                         let trial = &mut self.trials[idx];
                         let id = trial.entity;
                         let Some(l) = w.get::<Learning>(id) else {

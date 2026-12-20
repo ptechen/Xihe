@@ -1581,7 +1581,7 @@ async fn semantic_deltas_preserve_age_conflicts_and_expiration() {
 async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
     use xihe_ecs_agent::agent_learning::{Claim, Scope};
     let dir = tempfile::tempdir().unwrap();
-    let model = MockProvider::with_script((0..4).map(|_| Reply::text("42")));
+    let model = MockProvider::with_script((0..6).map(|_| Reply::text("42")));
     let mut app = App::new();
     app.insert_resource(ToolRegistry::new())
         .insert_resource(LlmService::from_provider(model.clone()));
@@ -1617,7 +1617,9 @@ async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
         ));
     }
     let db = rusqlite::Connection::open(path).unwrap();
-    for expected in [1, 0] {
+    // Incremental updates must leave unrelated rows untouched, even when a
+    // changed key lacks a majority and therefore has no replacement row.
+    for (step, expected) in [1, 1, 2, 1].into_iter().enumerate() {
         app.world_mut()
             .get_mut::<ReactAgent>(id)
             .unwrap()
@@ -1631,8 +1633,23 @@ async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
         );
         assert_eq!(
             format!("{:?}", model.last_request()).contains("Paris"),
-            expected == 1
+            step != 3
         );
-        learner(&mut app, id).forget_fact(&Scope::Personal, "capital");
+        let l = learner(&mut app, id);
+        if step < 2 {
+            let key = l.experiences().back().unwrap().key();
+            assert!(l.learn_fact(
+                key,
+                Claim {
+                    scope: Scope::Personal,
+                    key: "river".into(),
+                    value: "Seine".into(),
+                    source: step.to_string(),
+                    importance: 10,
+                }
+            ));
+        } else if step == 2 {
+            l.forget_fact(&Scope::Personal, "capital");
+        }
     }
 }

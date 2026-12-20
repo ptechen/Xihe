@@ -87,18 +87,74 @@ impl Coordinator {
             .checked_add(1)
             .ok_or_else(|| error("model revision overflow"))?;
         let next = ModelVersion { revision, version };
+        self.change_model(&plan.target, plan.parent.as_ref(), next, None)
+            .await
+    }
+
+    /// 回退到同一能力历史中经宿主重新批准的制品。回退也产生新修订号，旧训练计划不能覆盖它。
+    pub async fn rollback_training(
+        &self,
+        capability: &str,
+        current: &ModelVersion,
+        previous: &ModelVersion,
+        approved: impl FnOnce(&str) -> bool,
+    ) -> SysResult<Option<ModelVersion>> {
+        if !valid_key(capability)
+            || !artifact(&previous.version)
+            || !artifact(&current.version)
+            || previous.revision <= 0
+            || previous.revision >= current.revision
+            || previous.version == current.version
+            || !approved(&previous.version)
+        {
+            return Ok(None);
+        }
+        let next = ModelVersion {
+            revision: current
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| error("model revision overflow"))?,
+            version: previous.version.clone(),
+        };
+        self.change_model(capability, Some(current), next, Some(previous.revision))
+            .await
+    }
+
+    async fn change_model(
+        &self,
+        target: &str,
+        parent: Option<&ModelVersion>,
+        next: ModelVersion,
+        restore: Option<i64>,
+    ) -> SysResult<Option<ModelVersion>> {
         #[cfg(feature = "postgres")]
         if let Some(pg) = self.pg() {
-            return Ok(pg.release_training(plan, &next).await?.then_some(next));
+            return Ok(pg
+                .change_model(target, parent, &next, restore)
+                .await?
+                .then_some(next));
         }
-        let plan = plan.clone();
+        let target = target.to_owned();
+        let parent = parent.cloned();
         self.transaction(move |tx, _| {
-            let n = if let Some(prev) = plan.parent {
+            if let Some(revision) = restore
+                && !tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM xihe_model_history
+                        WHERE capability=?1 AND revision=?2 AND version=?3)",
+                        params![target, revision, next.version],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(error)?
+            {
+                return Ok(None);
+            }
+            let n = if let Some(prev) = &parent {
                 tx.execute(
                     "UPDATE xihe_models SET revision=?2,version=?3
                             WHERE capability=?1 AND revision=?4 AND version=?5",
                     params![
-                        plan.target,
+                        target,
                         next.revision,
                         next.version,
                         prev.revision,
@@ -108,10 +164,19 @@ impl Coordinator {
             } else {
                 tx.execute(
                     "INSERT INTO xihe_models VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
-                    params![plan.target, next.revision, next.version],
+                    params![target, next.revision, next.version],
                 )
             }
             .map_err(error)?;
+            if n == 1
+                && let Some(prev) = parent
+            {
+                tx.execute(
+                    "INSERT INTO xihe_model_history VALUES(?1,?2,?3)",
+                    params![target, prev.revision, prev.version],
+                )
+                .map_err(error)?;
+            }
             Ok((n == 1).then_some(next))
         })
         .await

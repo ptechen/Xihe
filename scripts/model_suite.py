@@ -3,6 +3,7 @@ import argparse
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import random
 import statistics
 import sys
 import time
@@ -37,6 +38,43 @@ PREREQUISITES = ("Resolve prerequisites first. If one activity follows or needs 
                  "Return only the requested letters with no punctuation.\n")
 
 
+def chain_cases():
+    """Fresh dependency chains with a single solution, independent of model output."""
+    rng = random.Random(70478)
+    cases = []
+    for i in range(20):
+        order = rng.sample("ABCDEFGHIJKLMNOPQRSTUVW", 4)
+        edges = [f"{b} requires {a}" if rng.randrange(2) else f"{a} precedes {b}"
+                 for a, b in zip(order, order[1:])]
+        rng.shuffle(edges)
+        target = i % 5
+        request = ("Return the four letters in execution order without separators."
+                   if target == 4 else "Return only the letter of the "
+                   + ("first", "second", "third", "last")[target] + " step.")
+        cases.append((". ".join(edges) + ". " + request,
+                      "".join(order) if target == 4 else order[target]))
+    return cases
+
+
+def read_cases(path):
+    """Read a host-reviewed JSONL set without copying prompts or answers into the report."""
+    groups, seen = {}, set()
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            group, question, expected = row["domain"], row["question"], row["expected"]
+            if not all(isinstance(s, str) and s.strip() for s in (group, question, expected)):
+                raise ValueError("empty evaluation field")
+            key = " ".join(question.split()).casefold()
+            if key in seen:
+                raise ValueError("duplicate evaluation question")
+            seen.add(key)
+            groups.setdefault(group, []).append((question, expected))
+    if not groups:
+        raise ValueError("empty evaluation set")
+    return groups
+
+
 def attempt(client, group, question, expected):
     client.reset()
     started = time.monotonic()
@@ -52,7 +90,7 @@ def attempt(client, group, question, expected):
     return correct, elapsed, False
 
 
-def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None, candidate_tokens=None, planning=False):
+def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None, candidate_tokens=None, planning=False, *, chains=False, cases_by_domain=None):
     # Fixed host guidance, independent of the expected answer and domain.
     guidance = ("Solve the user request without calling tools. Check any prerequisites "
                 "before deciding the order. Output only the requested raw value, "
@@ -62,10 +100,15 @@ def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None
             return stack.enter_context(Xihe(binary, local=(port, model), max_output_tokens=tokens))
         client = session(baseline_tokens)
         candidate_client = session(candidate_tokens) if candidate_tokens else client
-        compare = compare or candidate_tokens is not None or planning
-        groups = {"planning": PLANNING_CHECK} if planning else CASES
+        compare = compare or candidate_tokens is not None or planning or chains
+        groups = {"planning": PLANNING_CHECK} if planning else cases_by_domain or CASES
         if planning:
             guidance = PREREQUISITES
+        if chains:
+            groups = {"chains": chain_cases()}
+            guidance = (PREREQUISITES + "For example: X requires Y. Z precedes Y. "
+                        "Execution order ZYX. The second step is Y. "
+                        "For the next task return only its requested answer.\n")
         result = {}
         for group, cases in groups.items():
             hits = gains = losses = failed = candidate_failures = 0
@@ -75,7 +118,8 @@ def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None
                 if compare:
                     variants.append((candidate_client, question if candidate_tokens else guidance + question))
                 # Counterbalance the order, including across repeated cases.
-                reverse = (i + i // len(cases)) % 2 == 1
+                repeat, index = divmod(i, len(cases))
+                reverse = (index + repeat) % 2 == 1
                 if reverse:
                     variants.reverse()
                 runs = [attempt(c, group, q, expected) for c, q in variants]
@@ -91,7 +135,7 @@ def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None
                     guided.append(elapsed)
                     gains += int(candidate and not correct)
                     losses += int(correct and not candidate)
-            outcome = dict(total=len(timings), passed=hits, failed=failed,
+            outcome = dict(questions=len(cases), total=len(timings), passed=hits, failed=failed,
                            median_ms=round(1000 * statistics.median(timings)))
             if compare:
                 outcome.update(guided_passed=hits + gains - losses, gains=gains, guided_failed=candidate_failures,
@@ -102,7 +146,7 @@ def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None
 
 def meets_policy(domains, floor, compare):
     field = "guided_passed" if compare else "passed"
-    qualified = all(d[field] >= floor * d["total"] for d in domains.values())
+    qualified = bool(domains) and all(d["total"] > 0 and d[field] >= floor * d["total"] for d in domains.values())
     qualified &= not any(d.get("guided_failed" if compare else "failed", 0) for d in domains.values())
     if compare:
         qualified &= (not any(d["regressions"] for d in domains.values())
@@ -121,9 +165,13 @@ if __name__ == "__main__":
                      help="require guided gains with no individual regressions")
     cli.add_argument("--baseline-tokens", type=int, help="baseline output budget per request")
     cli.add_argument("--candidate-tokens", type=int, help="compare the same prompts with another output budget")
-    cli.add_argument("--planning-check", action="store_true", help="paired test on separate dependency questions")
+    sets = cli.add_mutually_exclusive_group()
+    sets.add_argument("--cases", type=Path, help="independent JSONL with domain, question and expected")
+    sets.add_argument("--chain-check", action="store_true", help="20 four-step dependency questions")
+    sets.add_argument("--planning-check", action="store_true", help="paired test on separate dependency questions")
     args = cli.parse_args()
-    if args.planning_check:
+    cases = read_cases(args.cases) if args.cases else None
+    if args.planning_check or args.chain_check:
         args.compare = True
     if args.candidate_tokens is not None:
         if args.compare or args.baseline_tokens == args.candidate_tokens:
@@ -135,7 +183,8 @@ if __name__ == "__main__":
         cli.error("insufficient distinct models")
     passed = True
     for port, model in args.local:
-        domains = evaluate(args.binary, int(port), model, args.repeat, args.compare, args.baseline_tokens, args.candidate_tokens, args.planning_check)
+        domains = evaluate(args.binary, int(port), model, args.repeat, args.compare, args.baseline_tokens, args.candidate_tokens, args.planning_check,
+                           chains=args.chain_check, cases_by_domain=cases)
         valid = meets_policy(domains, args.domain_floor, args.compare)
         print(json.dumps(dict(model=model, domains=domains, baseline_tokens=args.baseline_tokens, candidate_tokens=args.candidate_tokens, floor=args.domain_floor, qualified=valid)))
         passed &= valid

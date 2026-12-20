@@ -20,6 +20,8 @@ def inspect(pods, usage, workers, label, minimum, *, identities=None):
         if not (cpu.endswith("m") and cpu[:-1].isdigit()
                 and memory.endswith("Mi") and memory[:-2].isdigit()):
             raise ValueError("expected millicores and MiB for every sampled pod")
+        if name in measured:
+            raise ValueError("duplicate metrics for pod")
         measured.add(name)
     live = {w["name"] for w in workers}
     matches, nodes = set(), set()
@@ -49,18 +51,26 @@ def inspect(pods, usage, workers, label, minimum, *, identities=None):
     return dict(workers=len(matches), nodes=len(nodes), minimum=minimum)
 
 
-def observe(sample, label, minimum, samples, interval, replacement):
+def observe(sample, label, minimum, samples, interval, replacement, *, scale_by=0):
     """Check every snapshot. A stable worker name must reappear with a fresh pod UID."""
-    if samples < 1 or interval < 1 or (replacement and samples < 2):
+    if (samples < 1 or interval < 1 or (replacement and samples < 2)
+            or scale_by < 0 or (scale_by and samples < 3)):
         raise ValueError("invalid observation window")
     start = time.monotonic()
     seen, changed = {}, set()
     low_nodes = low_workers = None
+    initial = peak = 0
+    returned = False
     for i in range(samples):
         if i:
             time.sleep(interval)
         identities = {}
         result = inspect(*sample(), label, minimum, identities=identities)
+        if i == 0:
+            initial = result["workers"]
+        peak = max(peak, result["workers"])
+        if scale_by and peak >= initial + scale_by and result["workers"] <= initial:
+            returned = True
         for worker, uid in identities.items():
             if seen.setdefault(worker, uid) != uid:
                 changed.add(worker)
@@ -68,7 +78,10 @@ def observe(sample, label, minimum, samples, interval, replacement):
         low_workers = min(low_workers or result["workers"], result["workers"])
     if replacement and not changed:
         raise ValueError("no Ready worker pod replacement observed")
+    if scale_by and not returned:
+        raise ValueError("no complete scale-out and scale-in observed")
     return dict(result, samples=samples, replacements=len(changed),
+                initial_workers=initial, peak_workers=peak, scale_cycle=returned,
                 min_nodes_seen=low_nodes, min_workers_seen=low_workers,
                 elapsed_s=round(time.monotonic() - start, 2))
 
@@ -86,6 +99,8 @@ def main():
     cli.add_argument("--minimum-nodes", type=int, default=2)
     cli.add_argument("--samples", type=int, default=1)
     cli.add_argument("--interval", type=int, default=30, help="seconds between snapshots")
+    cli.add_argument("--scale-by", type=int, default=0,
+                     help="require a rise by this many Ready workers then a return to baseline")
     cli.add_argument("--require-replacement", action="store_true",
                      help="observe a replacement initiated by the operator, without mutating the cluster")
     args = cli.parse_args()
@@ -102,9 +117,12 @@ def main():
         def sample():
             pods = json.loads(read("get", "pods", "-o", "json"))["items"]
             usage = read("top", "pod", "--no-headers")
-            return pods, usage, c.monitor()["workers"]
+            view = c.monitor()
+            if view["workers_more"]:
+                raise ValueError("incomplete worker snapshot")
+            return pods, usage, view["workers"]
         print(json.dumps(observe(sample, args.worker_label, args.minimum_nodes,
-                                 args.samples, args.interval, args.require_replacement)))
+                                 args.samples, args.interval, args.require_replacement, scale_by=args.scale_by)))
 
 
 if __name__ == "__main__":

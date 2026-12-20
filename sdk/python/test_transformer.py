@@ -55,6 +55,167 @@ class Transformer(unittest.TestCase):
             self.assertEqual(run.advance.call_count, 2)
             run.close()
 
+    def test_withdrawal_blocks_replay_and_stale_training(self):
+        from unittest.mock import patch
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            def pipeline():
+                return EvolutionPipeline(tmp, "", "", lambda q,a: (q,a), batch=1, minimum=1)
+            run = pipeline()
+            prompts = ["text " + str(i) for i in range(100)]
+            def held(q):
+                return hashlib.sha256(q.encode()).digest()[0] < 51
+            train_q = next(q for q in prompts if not held(q))
+            test_q = next(q for q in prompts if held(q))
+            for q in (test_q, train_q):
+                self.assertTrue(run.capture(q, "a", accepted=True))
+            def fit(*args, **opts):
+                self.assertTrue(run.withdraw(train_q.upper()))
+                return dict(student=dict(base=0, passed=1, regressions=0), holdout=1)
+            with patch("xihe_pipeline.train", fit), patch.object(run, "_open"):
+                self.assertEqual(run.advance(), "stale")
+            self.assertEqual(run.versions()[0][-1], "stale")
+            run.close()
+            run = pipeline()
+            self.assertEqual(run.route["state"], "base")
+            self.assertFalse(run.capture(train_q, "a", accepted=True))
+            self.assertTrue(run.withdraw(test_q))
+            self.assertEqual(run.advance(), "waiting")
+            self.assertEqual(run.db.execute("SELECT count(*) FROM samples").fetchone()[0], 0)
+            run.close()
+
+    def test_failed_queue_survives_restart_and_repeated_evidence(self):
+        from unittest.mock import Mock, patch
+        from xihe_autonomy import StudyLoop, Topic
+        with tempfile.TemporaryDirectory() as root:
+            def open_pair():
+                pipeline = EvolutionPipeline(root, "", "", lambda q,a: (q,a))
+                topic = Topic("sample 2 color red", ("https://a.example", "https://b.example"),
+                              train=True, ttl=2)
+                study = StudyLoop(root,"campaign",{"topic":topic},lambda n,t:t,
+                                  lambda q,a:True, budget=2, pipeline=pipeline)
+                return pipeline, study
+            with patch("xihe_autonomy.fetch",return_value="R"), patch("xihe_autonomy.time.time") as now:
+                now.return_value = 10
+                pipeline, study = open_pair()
+                pipeline.advance = Mock(side_effect=OSError("transient"))
+                self.assertEqual(study.tick(),"scheduled")
+                with self.assertRaises(OSError):
+                    pipeline.future.result(timeout=5)
+                self.assertEqual(pipeline.training_status(),dict(state="failed",failures=1))
+                study.close()
+                with self.assertRaises(OSError):
+                    pipeline.close()
+                now.return_value = 20
+                pipeline, study = open_pair()
+                self.assertEqual(study.tick(),"scheduled")
+                self.assertEqual(pipeline.future.result(timeout=5),"waiting")
+                self.assertIsNone(pipeline.recover())
+                with patch.object(pipeline,"revoke_source",side_effect=OSError("busy")), self.assertRaises(OSError):
+                    study.revoke("topic")
+                study.close()
+                pipeline.close()
+                pipeline, study = open_pair()
+                self.assertEqual(pipeline.db.execute("SELECT count(*) FROM samples").fetchone()[0],0)
+                study.close()
+                pipeline.close()
+
+    def test_epoch_resume_matches_uninterrupted_weights(self):
+        from unittest.mock import patch
+        from xihe_transformer import attach, fit, load_local, weights, _save_epoch
+        torch.set_num_threads(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            fixture(path, 16, warmup=0)
+            def run(resume):
+                torch.manual_seed(91)
+                model, tok = load_local(path, "cpu")
+                modules = attach(model, 2)
+                fit(model, modules, tok, [("color red","R"),("color blue","B")],
+                    3, 0.01, 64, resume=resume)
+                return weights(modules)
+            reference = run(None)
+            def abort(*args):
+                _save_epoch(*args)
+                raise OSError("power loss")
+            state = (path / "state.safetensors","snapshot")
+            with patch("xihe_transformer._save_epoch", abort), self.assertRaises(OSError):
+                run(state)
+            with patch("xihe_transformer._save_epoch", wraps=_save_epoch) as save:
+                resumed = run(state)
+                self.assertEqual(save.call_count,2)
+            for name in reference:
+                self.assertTrue(torch.equal(reference[name], resumed[name]))
+
+    @unittest.skipUnless(os.environ.get("XIHE_TEST_RECOVERY"),"requires persist feature")
+    def test_coordinated_recovery(self):
+        from contextlib import contextmanager
+        from threading import Event
+        from unittest.mock import patch
+        from xihe import Xihe
+        from xihe_autonomy import StudyLoop, Topic
+        import xihe_recovery
+        with tempfile.TemporaryDirectory() as tmp:
+            def open_pair():
+                pipeline = EvolutionPipeline(tmp, "", "", lambda q,a: (q,a))
+                topic = Topic("practice", ("https://one.example", "https://two.example"))
+                study = StudyLoop(tmp,"campaign",{"item":topic},lambda n,t:t,lambda q,a:True,
+                                  budget=5,pipeline=pipeline)
+                return pipeline, study
+            def session():
+                return Xihe(os.environ.get("XIHE_MCP","target/debug/xihe-mcp"), demo=True,
+                            session_db=Path(tmp)/"world.db")
+            pipeline, study = open_pair()
+            with session() as client:
+                with self.assertRaisesRegex(ValueError, "no committed recovery point"):
+                    xihe_recovery.restore(client, study, pipeline)
+                task = client.submit("question")
+                with self.assertRaises(ValueError):
+                    xihe_recovery.save(client,study,pipeline)
+                client.run()
+                client.feedback(task,True)
+                study.pause()
+                reading, saving = Event(), Event()
+                fit_lock = pipeline.fit_lock
+
+                def validation_source():
+                    reading.set()
+                    self.assertTrue(saving.wait(5))
+                    self.assertTrue(study.lock.acquire(timeout=2), "checkpoint blocked the validation source")
+                    try:
+                        self.assertTrue(study._paused())
+                    finally:
+                        study.lock.release()
+                    return []
+
+                @contextmanager
+                def checkpoint_lock():
+                    saving.set()
+                    with fit_lock:
+                        yield
+
+                pipeline.validation_source = validation_source
+                pending = pipeline.schedule()
+                self.assertTrue(reading.wait(5))
+                with patch.object(pipeline, "fit_lock", checkpoint_lock()):
+                    xihe_recovery.save(client,study,pipeline)
+                self.assertEqual(pending.result(timeout=5), "waiting")
+            study.close()
+            pipeline.close()
+            pipeline, study = open_pair()
+            with session() as client:
+                status = xihe_recovery.restore(client,study,pipeline)
+                self.assertEqual(status["learning"]["accepted"],1)
+                self.assertTrue(study._paused())
+                self.assertEqual(client.submit("second"),task+1)
+                self.assertEqual(client.run()["answer"],"ok")
+            pipeline.capture("remove","answer",accepted=True)
+            pipeline.withdraw("remove")
+            with session() as client, self.assertRaisesRegex(ValueError,"stale"):
+                xihe_recovery.restore(client,study,pipeline)
+            study.close()
+            pipeline.close()
+
     def test_coalesce_and_retry(self):
         import threading
         from unittest.mock import Mock
@@ -125,14 +286,33 @@ class Transformer(unittest.TestCase):
                     self.assertEqual(pipeline.current.pending, tickets)
                     self.assertEqual(pipeline.route["reviewed"], 0)
                     self.assertEqual(pipeline.route["state"], "canary")
-                    pipeline.rollback()
+                    from sqlite3 import OperationalError
+                    ticket = pipeline.predict("trial", question)[1]
+                    with patch.object(pipeline, "_save", side_effect=OperationalError("busy")):
+                        with self.assertRaises(OperationalError):
+                            pipeline.review(ticket, True)
+                    self.assertEqual(pipeline.current.reviewed, 0)
+                    self.assertEqual(pipeline.review(ticket, True), "canary")
+                    ticket = pipeline.predict("trial", question)[1]
+                    with patch.object(pipeline, "_save", side_effect=OperationalError("busy")):
+                        with self.assertRaises(OperationalError):
+                            pipeline.review(ticket, True)
+                    self.assertEqual(pipeline.current.state, "canary")
+                    self.assertEqual(pipeline.review(ticket, True), "active")
+                    study.revoke("color")
+                    self.assertIsNone(study.recall("color"))
+                    self.assertFalse(pipeline.capture(question, answer, accepted=True))
+                    self.assertEqual(pipeline.versions()[0][-1], "withdrawn")
                     self.assertEqual(pipeline.predict("trial", question), (None, None))
             finally:
                 study.close()
                 pipeline.close()
 
     def test_cold_student(self):
-        torch.manual_seed(10)
+        self.check_cold_student(10)
+
+    def check_cold_student(self, seed):
+        torch.manual_seed(seed)
         torch.set_num_threads(1)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -142,10 +322,23 @@ class Transformer(unittest.TestCase):
             teacher, student = root / "teacher", root / "student"
             fixture(teacher, 32, distinct_ids=True)
             fixture(student, 16, warmup=0, distinct_ids=True)
-            report = train(data, root / "new", teacher, student, rank=4, max_tokens=4, lr=0.01, epochs=3)
+            report = train(data, root / "new", teacher, student, rank=4, max_tokens=4, lr=0.01, epochs=3, adapt_head=True)
             score = report["student"]
             print("cold student", score["base"], score["passed"], report["holdout"])
+            self.assertTrue(score["adapt_head"])
+            self.assertFalse(report["teacher"]["adapt_head"])
             self.assertGreater(score["passed"], score["base"])
+            policy = Canary(root / "new", percent=99)
+            # Fresh IDs with both labels for every ID. No reliance on ID parity.
+            hits = 0
+            for i in range(161, 201):
+                for color, expected in (("red", "R"), ("blue", "B")):
+                    output, _ = policy.predict("trial", f"sample {i} color {color}", reviewable=False)
+                    hits += output == expected
+            print("fresh color checks", hits, 80)
+            self.assertGreaterEqual(hits, 72)
+            with self.assertRaisesRegex(ValueError, "incompatible parent output"):
+                train(data, root / "bad", teacher, student, parent=root / "new", rank=4)
             self.assertEqual(score["regressions"], 0)
 
     def test_small_decoder_distillation(self):

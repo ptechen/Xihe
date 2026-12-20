@@ -33,6 +33,19 @@ class TestXihe(unittest.TestCase):
             pipeline.review.assert_called_once_with("opaque", False)
             pipeline.capture.assert_called_with("test", "candidate", accepted=False, online=True)
 
+    def test_unclean_result_cannot_earn_positive_feedback(self):
+        from unittest.mock import Mock
+        client = Xihe.__new__(Xihe)
+        client.submit, client.feedback = Mock(return_value=1), Mock()
+        client.run = Mock(return_value=dict(status="finished", task=1, answer="ok", clean=False))
+        pipeline = Mock()
+        pipeline.predict.return_value = None, None
+        pipeline.capture.return_value = False
+        outcome = client.solve("test", session="s", pipeline=pipeline, verify=lambda q,a: True)
+        self.assertFalse(outcome["accepted"])
+        client.feedback.assert_called_once_with(1, False)
+        pipeline.capture.assert_called_once_with("test", "ok", accepted=False, online=True)
+
     def test_live_runtime(self):
         with Xihe(os.environ.get("XIHE_MCP", "target/debug/xihe-mcp"), demo=True) as client:
             self.assertEqual(len(client.tools()), 5)
@@ -97,6 +110,11 @@ class TestXihe(unittest.TestCase):
     def test_local_runtime(self):
         with Xihe(os.environ.get("XIHE_MCP", "target/debug/xihe-mcp")) as client:
             self.assertEqual(len(client.tools()), 4)
+            nodes = [dict(id="a",after=[]),dict(id="b",after=["a"])]
+            self.assertEqual(client.verify_order(nodes, ["b","a"]),["a","b"])
+            nodes.append(dict(id="c",after=["a"]))
+            self.assertEqual(client.verify_order(nodes, ["a","c","b"]),["a","c","b"])
+            self.assertIsNone(client.verify_order(nodes, ["c","a","b"]))
             result = client.simulate([dict(id="end", after=["start"]), dict(id="start")])
             self.assertEqual(result, dict(order=["start", "end"], completed=2, mock_calls=2))
             with self.assertRaises(ValueError):

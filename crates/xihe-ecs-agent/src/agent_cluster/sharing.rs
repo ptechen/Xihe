@@ -266,6 +266,10 @@ pub struct StrategyCouncil {
     finished: bool,
     future_sessions: std::collections::VecDeque<(u64, Negotiation)>,
     launched_at: u64,
+    failures_at: u64,
+    required_failures: u64,
+    failure_floor: u64,
+    authorization: Option<std::sync::Arc<()>>,
 }
 impl StrategyCouncil {
     /// 用宿主检查器同时限制可发布、可采用的策略标识。不会发送问题、参数或答案。
@@ -286,6 +290,37 @@ impl StrategyCouncil {
             finished: false,
             future_sessions: Default::default(),
             launched_at: 0,
+            failures_at: 0,
+            required_failures: 0,
+            failure_floor: 0,
+            authorization: None,
+        }
+    }
+    /// 达到新增失败门槛才主动发起协商。调用 then 预授权的后续会话也遵守该门槛。
+    pub fn on_failures(mut self, failures: std::num::NonZeroU64) -> Self {
+        self.required_failures = failures.get();
+        self
+    }
+
+    fn key(&self) -> String {
+        serde_json::json!([
+            self.domain,
+            self.session.topics,
+            self.session.quorum,
+            self.session.window.as_millis()
+        ])
+        .to_string()
+    }
+
+    fn advance(&mut self, observations: u64, failures: u64) {
+        self.finished = true;
+        if let Some((reviews, session)) = self.future_sessions.pop_front()
+            && let Some(minimum) = observations.checked_add(reviews)
+        {
+            self.minimum = minimum;
+            self.failure_floor = failures;
+            self.session = session;
+            self.finished = false;
         }
     }
     /// 在新增指定数量的本地样本后再次协商。每个会话使用独立主题，宿主决定预算。
@@ -336,45 +371,63 @@ impl System for StrategyCouncil {
             if !task.is_finished() {
                 return Ok(());
             }
-            self.finished = true;
+            let authorization = self.authorization.take().unwrap();
             let proposal = self.pending.take().unwrap().await.map_err(error)??;
-            if let Some(proposal) = proposal
-                && (self.allow)(&proposal)
-            {
-                ctx.world
-                    .with_existing(&self.access(), |w| {
-                        if let Some(router) = w.resource_mut::<MetaRouter>() {
+            let proposal = proposal.filter(|id| (self.allow)(id));
+            let key = self.key();
+            ctx.world
+                .with_existing(&self.access(), |w| {
+                    if let Some(router) = w.resource_mut::<MetaRouter>()
+                        && std::sync::Arc::ptr_eq(&authorization, &router.authorization())
+                        && !router.councils.contains_key(&key)
+                    {
+                        router
+                            .councils
+                            .insert(key, (self.launched_at, self.failures_at));
+                        if let Some(proposal) = proposal {
                             router.advise(&self.domain, &proposal);
                         }
-                    })
-                    .await;
-            }
-            if let Some((reviews, session)) = self.future_sessions.pop_front()
-                && let Some(minimum) = self.launched_at.checked_add(reviews)
-            {
-                self.minimum = minimum;
-                self.session = session;
-                self.finished = false;
-            }
+                    }
+                })
+                .await;
+            self.advance(self.launched_at, self.failures_at);
             return Ok(());
+        }
+        // 恢复时跳过已完成轮次。进行中的轮次沿用协调器保存的截止时间和唯一票。
+        while let Some((observations, failures)) = ctx
+            .world
+            .with_resource::<MetaRouter, _>(|r| r?.councils.get(&self.key()).copied())
+            .await
+        {
+            self.advance(observations, failures);
+            if self.finished {
+                return Ok(());
+            }
         }
         let candidate = ctx
             .world
             .with_resource::<MetaRouter, _>(|r| {
                 let r = r?;
-                if r.observations(&self.domain) < self.minimum {
+                if r.observations(&self.domain) < self.minimum
+                    || r.failures(&self.domain).saturating_sub(self.failure_floor)
+                        < self.required_failures
+                {
                     return None;
                 }
                 Some((
                     r.select(&self.domain)?.id.clone(),
                     r.observations(&self.domain),
+                    r.authorization(),
+                    r.failures(&self.domain),
                 ))
             })
             .await;
-        if let Some((candidate, observed)) = candidate
+        if let Some((candidate, observed, authorization, failures)) = candidate
             && (self.allow)(&candidate)
         {
             self.launched_at = observed;
+            self.failures_at = failures;
+            self.authorization = Some(authorization);
             let (worker, session, allow) = (
                 self.worker.clone(),
                 self.session.clone(),

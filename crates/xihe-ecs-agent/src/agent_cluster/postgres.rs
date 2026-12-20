@@ -161,18 +161,33 @@ impl Session<'_> {
         }
         Ok((tx, now))
     }
-    pub(super) async fn release_training(
+    pub(super) async fn change_model(
         &self,
-        plan: &TrainingJob,
+        target: &str,
+        parent: Option<&ModelVersion>,
         next: &ModelVersion,
+        restore: Option<i64>,
     ) -> SysResult<bool> {
         let (mut tx, _) = self.checked(false).await?;
-        let result = if let Some(prev) = &plan.parent {
+        if let Some(revision) = restore
+            && !query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM xihe_model_history
+                 WHERE capability=$1 AND revision=$2 AND version=$3)",
+            )
+            .bind(target)
+            .bind(revision)
+            .bind(&next.version)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Ok(false);
+        }
+        let result = if let Some(prev) = parent {
             query(
                 "UPDATE xihe_models SET revision=$2,version=$3
                    WHERE capability=$1 AND revision=$4 AND version=$5",
             )
-            .bind(&plan.target)
+            .bind(target)
             .bind(next.revision)
             .bind(&next.version)
             .bind(prev.revision)
@@ -181,12 +196,22 @@ impl Session<'_> {
             .await?
         } else {
             query("INSERT INTO xihe_models VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
-                .bind(&plan.target)
+                .bind(target)
                 .bind(next.revision)
                 .bind(&next.version)
                 .execute(&mut *tx)
                 .await?
         };
+        if result.rows_affected() == 1
+            && let Some(prev) = parent
+        {
+            query("INSERT INTO xihe_model_history VALUES($1,$2,$3)")
+                .bind(target)
+                .bind(prev.revision)
+                .bind(&prev.version)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         Ok(result.rows_affected() == 1)
     }
@@ -780,6 +805,35 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+        let old = ModelVersion {
+            revision: 1,
+            version: "v1".into(),
+        };
+        let second = TrainingJob {
+            id: "fit-2".into(),
+            parent: Some(old.clone()),
+            ..plan.clone()
+        };
+        first.submit(second.job().unwrap()).await.unwrap();
+        assert!(matches!(
+            train(Request::Claim).await.unwrap(),
+            Response::Claimed(Some(_))
+        ));
+        assert!(matches!(
+            train(Request::Complete {
+                id: "fit-2".into(),
+                attempt: 1,
+                result: Ok("v2".into())
+            })
+            .await
+            .unwrap(),
+            Response::Ack(true)
+        ));
+        let current = first
+            .release_training(&second, |v| v == "v2")
+            .await
+            .unwrap()
+            .unwrap();
         let mut world = crate::World::new();
         let reader = world.spawn_with((
             crate::ReactAgent::new("reader", "").ask("open"),
@@ -863,10 +917,28 @@ mod tests {
         );
         assert!(
             matches!(next.handle("one".into(),"read".into(),Request::Model).await.unwrap(),
-            Response::Model(Some(v)) if v.version=="v1")
+            Response::Model(Some(v)) if v==current)
         );
         assert!(
             next.release_training(&plan, |_| true)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let previous = next
+            .rollback_training("read", &current, &old, |v| v == "v1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            previous,
+            ModelVersion {
+                revision: 3,
+                version: "v1".into()
+            }
+        );
+        assert!(
+            next.release_training(&second, |_| true)
                 .await
                 .unwrap()
                 .is_none()

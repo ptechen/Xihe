@@ -12,22 +12,57 @@ pub(super) struct Live {
     service: LlmService,
     id: Entity,
     sequence: u64,
+    #[cfg(feature = "persist")]
+    session_db: Option<String>,
     limit: Option<std::num::NonZeroU32>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
-    Submit { question: String },
-    Run { frames: u64 },
+    Submit {
+        question: String,
+    },
+    Run {
+        frames: u64,
+    },
     Status,
-    Cancel { task: u64 },
-    Feedback { task: u64, accepted: bool },
+    #[cfg(feature = "persist")]
+    Save {
+        slot: String,
+    },
+    #[cfg(feature = "persist")]
+    Restore {
+        slot: String,
+        sequence: u64,
+    },
+    Cancel {
+        task: u64,
+    },
+    Feedback {
+        task: u64,
+        accepted: bool,
+    },
     Rollback,
     Reset,
 }
-pub(super) fn descriptor() -> Value {
-    json!({"name":"xihe_runtime","description":"Control the isolated agent of this stdio session. Submit a question, run 1-32 frames, query status, cancel or review by task number, roll back a strategy or reset the session. Only the host-selected model and echo tool are available.",
-        "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","run","status","cancel","feedback","rollback","reset"]},"question":{"type":"string","minLength":1,"maxLength":8192},"frames":{"type":"integer","minimum":1,"maximum":32},"task":{"type":"integer","minimum":1},"accepted":{"type":"boolean"}},"required":["action"],"additionalProperties":false}})
+impl Live {
+    pub(super) fn descriptor(&self) -> Value {
+        let descriptor = json!({"name":"xihe_runtime","description":"Control the isolated agent of this stdio session. Submit a question, run 1-32 frames, query status, cancel or review by task number, roll back a strategy or reset the session. Only the host-selected model and echo tool are available.",
+        "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","run","status","cancel","feedback","rollback","reset"]},"question":{"type":"string","minLength":1,"maxLength":8192},"frames":{"type":"integer","minimum":1,"maximum":32},"task":{"type":"integer","minimum":1},"accepted":{"type":"boolean"}},"required":["action"],"additionalProperties":false}});
+        #[cfg(feature = "persist")]
+        if self.session_db.is_some() {
+            let mut descriptor = descriptor;
+            let props = &mut descriptor["inputSchema"]["properties"];
+            props["action"]["enum"]
+                .as_array_mut()
+                .unwrap()
+                .extend([json!("save"), json!("restore")]);
+            props["slot"] = json!({"type":"string","pattern":"^[a-f0-9]{32}$"});
+            props["sequence"] = json!({"type":"integer","minimum":0});
+            return descriptor;
+        }
+        descriptor
+    }
 }
 async fn create(
     service: LlmService,
@@ -54,6 +89,15 @@ async fn create(
 impl Live {
     pub(super) fn from_args() -> Result<Option<Self>, String> {
         let args = std::env::args().skip(1).collect::<Vec<_>>();
+        #[cfg(feature = "persist")]
+        let (args, session_db) = match args.as_slice() {
+            [rest @ .., flag, path]
+                if !rest.is_empty() && flag == "--session-db" && !path.is_empty() =>
+            {
+                (rest.to_vec(), Some(path.clone()))
+            }
+            _ => (args, None),
+        };
         let (args, limit) = match args.as_slice() {
             [local, _, _, flag, n] if local == "--local" && flag == "--max-output-tokens" => {
                 let n = n
@@ -99,6 +143,8 @@ impl Live {
             service,
             id,
             sequence: 0,
+            #[cfg(feature = "persist")]
+            session_db,
             limit,
         }))
     }
@@ -152,6 +198,39 @@ impl Live {
                 (self.runtime, self.id) =
                     self.rt.block_on(create(self.service.clone(), self.limit))?;
             }
+            #[cfg(feature = "persist")]
+            Action::Save { slot }
+                if !self.status().is_open() || self.status() == AgentStatus::Idle =>
+            {
+                let checkpoint = self.checkpoint(&slot, self.sequence)?;
+                self.rt
+                    .block_on(checkpoint.save(self.runtime.app().world()))
+                    .map_err(|_| "save failed")?;
+                return Ok(json!({"sequence":self.sequence}));
+            }
+            #[cfg(feature = "persist")]
+            Action::Restore { slot, sequence }
+                if self.sequence == 0 && self.status() == AgentStatus::Idle =>
+            {
+                let checkpoint = self.checkpoint(&slot, sequence)?;
+                let mut tools = ToolRegistry::new();
+                tools.register(EchoTool);
+                let mut runtime = self
+                    .rt
+                    .block_on(AgentRuntime::configure(self.service.clone(), tools).build())
+                    .map_err(|_| "build failed")?;
+                let ids = self
+                    .rt
+                    .block_on(checkpoint.restore(runtime.app_mut().world_mut()))
+                    .map_err(|_| "restore failed")?;
+                let restored = *ids.get("session").ok_or("invalid snapshot")?;
+                if ids.len() != 1 || runtime.app().world().get::<Learning>(restored).is_none() {
+                    return Err("invalid session".into());
+                }
+                self.runtime = runtime;
+                self.id = restored;
+                self.sequence = sequence;
+            }
             Action::Status => {}
             _ => return Err("invalid task, state or limits".into()),
         }
@@ -169,6 +248,29 @@ impl Live {
         Ok(
             json!({"clean":clean,"task":(a.status()!=AgentStatus::Idle).then_some(self.sequence),"status":a.status().as_str(),"answer":a.answer(),"learning":l.stats(),"revision":l.evolution().revision(),"candidate":l.evolution().candidate().map(|c|c.skill.tools()),"strategy":l.evolution().active().map(|s|s.skill.tools())}),
         )
+    }
+    #[cfg(feature = "persist")]
+    fn checkpoint(
+        &self,
+        slot: &str,
+        sequence: u64,
+    ) -> Result<xihe_ecs_agent::SqliteCheckpoint, String> {
+        let path = self
+            .session_db
+            .as_ref()
+            .ok_or("session persistence disabled")?;
+        if slot.len() != 32
+            || !slot
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err("invalid session slot".into());
+        }
+        xihe_ecs_agent::SqliteCheckpoint::open(
+            path,
+            format!("mcp-{slot}-{sequence}-{:?}", self.limit),
+        )
+        .map_err(|_| "session storage unavailable".into())
     }
     fn status(&self) -> AgentStatus {
         self.runtime

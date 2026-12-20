@@ -478,6 +478,12 @@ fits teacher LoRA matrices, then fits the student against a mixture of
 reviewed answers and teacher distributions. Only answer tokens contribute
 to the loss. Both models must fit the chosen device at once.
 
+For a cold student with a linear `lm_head`, pass `--adapt-head` or
+`adapt_head=True` to also train a low-rank output projection. Its memory
+cost grows with vocabulary size. The teacher retains the attention-only
+configuration. The report records the setting for serving and subsequent
+fits must use the same configuration as their parent.
+
 ```sh
 python3 -B sdk/python/xihe_transformer.py target/samples target/v2 /models/teacher /models/student --rank 8 --epochs 1
 HF_HUB_OFFLINE=1 python3 -B sdk/python/test_transformer.py
@@ -493,6 +499,26 @@ independent result. Each completed review window can promote or revert
 the adapter. `rollback()` returns to the frozen model. Traffic state is
 process-local and resets to canary on restart. Tickets are opaque and
 single-use. They expire on restart and on rollout transitions.
+
+For CPU data parallelism, start the trainer with `torchrun` on an isolated
+host-provisioned Gloo network. All ranks require identical immutable models,
+tokenizers and training files. Each rank computes gradients for disjoint
+examples. The final batch uses only the remaining examples, without padding
+or duplicating samples. Ranks compare fingerprints before training and
+after synchronization. Rank zero alone evaluates and publishes the adapter.
+
+```sh
+torchrun --standalone --nproc-per-node 2 sdk/python/xihe_transformer.py target/samples target/dist-v1 /models/teacher /models/student --distributed --rank 4 --epochs 2
+```
+
+For multiple hosts, configure the rendezvous and network interfaces through
+your private launcher. The runtime's worker certificates do not protect the
+Gloo data plane. Keep it within a trusted network. Review the artifact ID
+reported by rank zero separately. Pass the host-mounted release directory,
+a local cache directory and that trusted ID to
+`xihe_distributed.import_artifact` before loading. Use identical local base
+model paths on serving nodes. Distributed training restarts from the last
+accepted parent. Epoch-level resume applies to single-host pipeline fits.
 
 For a durable single-writer workflow, use
 [`EvolutionPipeline`](sdk/python/xihe_pipeline.py). Supply a private
@@ -536,6 +562,13 @@ inspect the future returned by `schedule()`. A single worker coalesces
 requests. It copies a training snapshot under the lock and trains outside
 the serving lock. A failed job can be retried. `close()` waits for this
 worker. Size the host for concurrent serving, training and candidate loading.
+The SQLite training queue stores the last coalesced request and failure
+count. Call `pipeline.recover()` after rebinding host policy to resume a
+queued, interrupted or failed request. During an identical single-host fit,
+the most recent completed teacher and student epochs are restored from
+private safetensors files, including AdamW moments and permutation state.
+A changed training partition, model path, parent, generation or training
+configuration prevents reuse. Keep base model paths immutable.
 Subsequent fits start from the active adapters, use new samples and replay
 a bounded subset of earlier data. `versions()` lists model IDs, parent IDs,
 sample counts and rollout decisions.
@@ -548,6 +581,14 @@ and review counts. On restart use the same policy and immutable model
 directories. Pending tickets expire. A failed review window restores the
 previous adapter when available, otherwise it disables the adapter.
 Keep a separate final test set for independent release decisions.
+
+If a reviewed label is withdrawn, call `pipeline.withdraw(sanitized_question)`
+with the exact prompt returned by the approval function. This blocks future
+capture of the normalized prompt and removes the sample if present. Removing
+a stored sample retires the pipeline's routes, makes in-flight fits stale
+and resets the next fit to the frozen models. The host remains responsible
+for retiring any exported artifacts and managing older files or backups.
+A failed SQLite commit during review leaves the ticket available for retry.
 
 ### Autonomous study
 
@@ -579,6 +620,16 @@ of a known topic. `pause()` and `pause(False)` persist across restarts as
 does budget usage. Stop and join the runner before closing its database.
 A pause prevents new study attempts. It does not cancel a training job
 already submitted. Call `pipeline.rollback()` to revert a release.
+`study.revoke(name)` clears the topic's evidence, cancels publication of
+pending downloads and disables the topic across restarts of that campaign.
+On new captures, the pipeline records an opaque campaign/topic identifier
+alongside the sanitized key. Revocation also retires derived topics,
+withdraws linked samples, disables dependent local routes and fences
+in-flight fits. Reopening the study loop replays pending revocations. Use
+a unique campaign name per pipeline. Older unlinked samples still need
+`pipeline.withdraw(sanitized_question)`. Exported copies on other hosts
+require separate retirement. A pause followed by a resume invalidates
+pending downloads.
 
 The host chooses independently operated HTTPS endpoints and enforces its
 own egress policy. Use public URLs without secrets. Xihe sends fixed GETs,
@@ -592,6 +643,32 @@ Exercise care when changing the verification policy or dataset. Expiry
 and conflicting refreshes clear study access but cannot untrain a model.
 Training is opt-in per topic and still requires the pipeline's approval,
 partition and evaluation checks. Network access alone never updates weights.
+
+Run `python3 -B scripts/public_study.py` to test two fixed public HTTPS
+requests against PyPI and GitHub. It verifies release metadata for a known tag
+in a temporary campaign without training. The endpoints share the upstream
+project, so this checks transport and parsing only.
+
+### Discovering topics and testing strategies
+
+Pass `study=study` to `Xihe.solve` and provide a `discover(question)`
+function to `StudyLoop`. This local approval function may return `None`
+or a pair of an existing template name and a sanitized public question.
+Only independently rejected non-practice tasks trigger discovery. The loop
+deduplicates the public question, prioritizes it, persists the new topic
+and inherits the template's fixed URLs, expiry and training permission.
+Use `max_discovered` to bound additions. Never derive a URL from task text.
+
+Pass a `xihe_strategy.StrategySearch` instance as `strategies` to `solve`
+for the MCP baseline. Supply a private directory and approved prompt hints.
+After a rejected answer the search can combine hints, compare candidates
+with the serving prompt on fresh cases, reject regressions, promote gains
+and roll back after poor live reviews. Automatic experiments require both
+`validation_source()` and `infer(prompt)`. The former yields fresh reviewed
+question/answer pairs. The latter must use an isolated, reset client without
+access to labels or feedback. Calls are synchronous. Without these callbacks
+use `optimize(source, infer)` on a maintenance turn. The persistent budget
+limits the number of variants. Retain a separate final test set.
 
 ### Local model checks
 
@@ -609,7 +686,20 @@ Use `--baseline-tokens 64 --candidate-tokens 1024` for a paired comparison
 of identical prompts with two budgets. Separately, `--planning-check
 --baseline-tokens 1024 --repeat 2 --domain-floor 0.9` tests a prerequisite
 hint on six separate questions. Repetitions measure consistency and do
-not increase the number of distinct questions.
+not increase the number of distinct questions. `--chain-check` compares
+a worked example against the same unassisted prompts on 20 reproducible
+four-step chains. `--cases reviewed.jsonl` replaces the synthetic set with
+host-provided data. Each line has three string fields, `domain`, `question`
+and `expected`. Repeated normalized questions are rejected. Use domain
+labels suitable for the report and questions approved for local inference.
+
+For structured task graphs, `client.verify_order(nodes, proposed_ids)`
+keeps valid proposals and only corrects invalid proposals when the Rust
+planner establishes a unique execution order. Ambiguous repairs return
+`None`. Run `python3 -B scripts/check_planning.py --local PORT MODEL` to
+measure raw and tool-assisted answers separately. `--retry` allows one
+fresh request for incomplete synthetic tasks. Corrected answers never
+earn positive model feedback.
 
 ### Layered memory
 
@@ -1345,7 +1435,8 @@ session)` with distinct topics to require additional local evidence for
 each subsequent negotiation. Only authorized
 strategy IDs are eligible. An accepted recommendation contributes at most
 one prior vote and expires after eight local reviews. The router does not
-persist recommendations or count them as observations.
+persist recommendations or count them as observations. If the router is
+replaced while a negotiation is running, its successor discards the response.
 
 A coordinator can enqueue `TrainingJob::job()` for a separate training
 capability. The trainer uses `TrainingJob::parse`, authorizes the dataset
@@ -1355,6 +1446,20 @@ host approval and an unchanged parent revision. Inference workers read
 `RemoteWorker::model_version()` for their certified capability and verify
 the corresponding artifact locally. The queue distributes jobs and IDs.
 The host provides artifact storage, model loading and any tensor distribution.
+
+`Coordinator::rollback_training(capability, &current, &previous, approved)`
+checks a prior revision and artifact ID against that capability's history.
+The host must approve the artifact again. The operation atomically advances
+the revision while restoring the previous ID. A concurrent release or stale
+rollback returns `None`. SQLite and PostgreSQL record displaced revisions
+from the first change made with this schema.
+
+Use `StrategyCouncil::on_failures` to trigger negotiations on new failed
+reviews or execution errors. Configured follow-up sessions each need fresh
+evidence. The router checkpoint stores completed session watermarks.
+Reinstall the same sessions, thresholds and authorization after restart.
+Unfinished sessions use the coordinator's existing deadline and votes.
+Pair this with `TeamFormation::flexible()` for load-sensitive role changes.
 
 `KubernetesDeployment::new(absolute_kubectl_path, namespace, deployment,
 capability)` binds one existing deployment to a replica policy. Use
@@ -1396,6 +1501,10 @@ operator-initiated rollout. Every sample must satisfy the node and metrics
 checks. A Ready worker identity must appear under a different pod UID
 during the window. The command makes no cluster changes and cannot verify
 what happened between samples or whether jobs were replayed.
+Add `--scale-by 2` to require at least two more Ready workers than the
+initial count, followed by a return to that count or lower. Use at least
+three samples. A truncated monitor snapshot fails the check. Replica counts
+alone cannot identify what triggered a change.
 
 ### Process failover
 
@@ -1601,11 +1710,72 @@ cargo run --offline -p xihe-ecs-agent --example relay -- 1000000 1000
 The [endurance runner](scripts/endurance.py) samples child RSS, checks
 progress and verifies the restore count. It requires `ps` on macOS or Linux.
 Use a new output directory. Each run writes samples, metrics and a report.
+Pass `--pause-ms 1000` to wait a second after each 250-task restore for a
+lower write rate. The runner rejects gaps longer than the stall budget,
+regressing counters, incorrect call counts and missing recovery evidence.
+When an RSS limit is set, allow time for at least one sample.
 
 ```sh
 cargo build --release -p xihe-ecs-agent --features persist --example soak
 python3 -B scripts/endurance.py target/soak-24h --seconds 86400 --max-rss-kib 262144
 ```
+
+### Repeating local validation
+
+Run `python3 -B scripts/validation_cycles.py target/cycles --rounds 20`
+from the repository root with the transformer test dependencies and cached
+Cargo dependencies. The runner builds the test binaries offline and uses
+loopback sockets and disposable databases. Each pass changes the cold
+student initialization and active worker count. It tests learning, durable
+review, memory updates, autonomous study, negotiation, remote recovery,
+routing and a short mock workload. It records each stage in a fresh JSONL
+file and exits unsuccessfully if any stage fails. Repeating these local
+checks does not establish long-duration stability or multi-host availability.
+
+For stages 79–88 run `python3 -B scripts/validation_cycles.py target/cycles-79 --stages 79-88 --rounds 20`.
+Each pass uses new synthetic dependency chains, checks both valid and reversed
+orders against the MCP validator, resumes an interrupted fit, and runs two
+Gloo processes on loopback. It also exercises topic discovery, withdrawal,
+strategy selection, council recovery, session restore, console controls and
+the deployment checks with fixture data. Run the local model and live
+deployment checks separately.
+
+### Coordinated session recovery and operator console
+
+With `persist` enabled, start the Python client with `session_db` pointing
+to a private SQLite file. The file holds conversation data. Use a separate
+file per trust domain. Keep the same runtime settings, campaign and pipeline
+when restarting. Call `xihe_recovery.save(client, study, pipeline)` between
+tasks. It writes a new ECS slot before committing its pointer in the pipeline
+database. Call `xihe_recovery.restore(client, study, pipeline)` on a fresh
+MCP session. It checks the study store, budget counter, runtime settings,
+model and withdrawal generation first. Current pause and revocation decisions
+take precedence over older checkpoints. If the model changed, create a fresh
+recovery point. Old slots remain in the private file for host-managed retention.
+The host must serialize MCP commands and checkpoint operations.
+
+`xihe_console.server` accepts optional study, pipeline, strategies, cluster
+and metrics inputs. Pass a dedicated monitor client for cluster visibility.
+The generated loopback URL grants access to this view and to study pause and
+resume controls. Keep the URL private. The host controls the lifetime of the
+study worker. When using the blocking `run` helper, a pause ends its current
+run. A host that polls `tick` can resume directly.
+
+```python
+from xihe_console import server
+
+httpd, url = server(study=study, pipeline=pipeline, metrics=metrics_directory)
+try:
+    print(url)
+    httpd.serve_forever()
+finally:
+    httpd.server_close()
+```
+
+The view refreshes every five seconds. It shows topic labels, parent links,
+source counts, model lineage, experiments and worker activity. Raw questions,
+answers and source URLs are omitted. Use `render(snapshot(...))` for a static
+HTML export without controls.
 
 ## Local MCP and Python SDK
 

@@ -66,12 +66,25 @@ impl RecallStore {
     pub(super) async fn reconcile(
         &self,
         items: Vec<Recall>,
+        changed: Option<BTreeSet<String>>,
         encoder: &dyn crate::agent_memory::Embedder,
     ) -> SysResult<()> {
         let ns = self.namespace.clone();
         let mut existing = self
             .db
             .submit(move |db| {
+                if let Some(keys) = changed {
+                    let mut query = db
+                        .prepare_cached("SELECT 1 FROM recall_items WHERE ns=?1 AND k=?2")
+                        .map_err(err)?;
+                    let mut existing = BTreeSet::new();
+                    for key in keys {
+                        if query.exists(params![ns, key]).map_err(err)? {
+                            existing.insert(key);
+                        }
+                    }
+                    return Ok(existing);
+                }
                 let mut query = db
                     .prepare_cached("SELECT k FROM recall_items WHERE ns=?1")
                     .map_err(err)?;

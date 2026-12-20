@@ -3,6 +3,9 @@ import unittest
 from unittest.mock import patch
 
 import check_deployment
+import check_planning
+import endurance
+import public_study
 import model_suite
 
 
@@ -45,6 +48,83 @@ class Acceptance(unittest.TestCase):
         usage = "a 5m 5Mi"
         with self.assertRaises(ValueError):
             verify()
+
+    def test_scaling_requires_both_directions_in_order(self):
+        def observe(counts):
+            levels = iter(counts)
+            def sample():
+                names = [str(i) for i in range(next(levels))]
+                pods = [dict(metadata=dict(name=n, uid=n, labels={"id": n}),
+                             spec=dict(nodeName=n), status=dict(phase="Running",
+                             conditions=[dict(type="Ready", status="True")])) for n in names]
+                return pods, "\n".join(n+" 15m 40Mi" for n in names), [dict(name=n) for n in names]
+            with patch.object(check_deployment.time, "sleep"):
+                return check_deployment.observe(sample,"id",2,len(counts),1,False,scale_by=2)
+        result = observe([2,3,4,2])
+        self.assertTrue(result["scale_cycle"])
+        self.assertEqual(result["peak_workers"],4)
+        for counts in ([2,2,4], [2,3,2], [4,2,4], [2,4,3]):
+            with self.assertRaises(ValueError):
+                observe(counts)
+
+    def test_independent_cases_and_alternating_pair_order(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import json
+        rows = [dict(domain="test",question=q,expected="1") for q in ("A","B","C")]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cases"
+            path.write_text("\n".join(map(json.dumps,rows)))
+            cases = model_suite.read_cases(path)
+            path.write_text("\n".join(map(json.dumps,rows + [dict(rows[0], question=" a ")])))
+            with self.assertRaisesRegex(ValueError,"duplicate"):
+                model_suite.read_cases(path)
+        self.assertFalse(model_suite.meets_policy({},0,False))
+        self.assertEqual(len(set(model_suite.chain_cases())), 20)
+        with patch.object(model_suite,"Xihe") as client:
+            api = client.return_value.__enter__.return_value
+            api.run.return_value = dict(status="finished",clean=True,answer="1")
+            model_suite.evaluate("mock",1,"test",repeats=2,compare=True,cases_by_domain=cases)
+            order = [len(call.args[0]) == 1 for call in api.submit.call_args_list]
+            self.assertEqual(order, [True,False,False,True]*3)
+
+    def test_endurance_rejects_missing_work_and_regressing_counters(self):
+        summary = dict(tasks="1000", restores="4", rollbacks="9")
+        counters = dict(model_calls=2000, tool_calls=1000, model_failures=0,
+                        system_failures=0, tool_failures=0)
+        def check(data, counts, previous=750):
+            endurance.verify(dict(tasks=1000, counters=counts), data, tasks=250, previous=previous,
+                             seconds=1, elapsed=2)
+        check(summary, counters)
+        for field in summary:
+            with self.assertRaises(RuntimeError):
+                check(dict(summary, **{field: "0"}), counters)
+        for field in counters:
+            with self.assertRaises(RuntimeError):
+                check(summary, dict(counters, **{field: 1}))
+        with self.assertRaises(RuntimeError):
+            check(summary, counters, previous=1250)
+
+    def test_public_metadata_is_bound_to_the_expected_project(self):
+        self.assertEqual(public_study.extract("release",
+            '{"info":{"name":"requests","version":"2.32.3"}}'),"2.32.3")
+        for raw in ('[]', '{}', '{"tag_name":"v2.32.3"}',
+                    '{"info":{"name":"other","version":"2.32.3"}}'):
+            with self.assertRaises(ValueError):
+                public_study.extract("release",raw)
+
+    def test_planner_scores_proposal_before_correction_and_retries_once(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.run.side_effect = [dict(status="failed"),
+                                  dict(status="finished",clean=True,answer="X"),
+                                  dict(status="failed"),dict(status="failed")]
+        client.verify_order.return_value = next(check_planning.plans(10,1))[1]
+        result = check_planning.evaluate(client,10,2,retry=True)
+        self.assertEqual((result["raw"],result["verified"],result["failed"]),(0,1,1))
+        self.assertFalse(result["qualified"])
+        client.feedback.assert_called_once_with(client.submit.return_value,False)
+        self.assertEqual(client.reset.call_count,4)
 
     def test_incomplete_attempt_is_not_success_or_feedback(self):
         with patch.object(model_suite, "Xihe") as client:

@@ -29,7 +29,7 @@ class Study(unittest.TestCase):
             run.practice(client, "b", session="s")
             run.observe("b", False)
             self.assertEqual(run.tick(), "scheduled")
-            pipeline.capture.assert_called_once_with("B", "ok", accepted=True, online=True)
+            pipeline.capture.assert_called_once_with("B", "ok", accepted=True, online=True, source=run._source("b"))
             pipeline.schedule.assert_called_once()
             run.pause()
             run.close()
@@ -83,6 +83,97 @@ class Study(unittest.TestCase):
             self.assertEqual(run.tick(), "unverified")
             self.assertIsNone(run.recall("b"))
             run.close()
+
+    @patch("xihe_autonomy.fetch")
+    def test_inflight_cancellation_and_durable_revocation(self, get):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self.new(tmp, budget=6)
+            def pause(url):
+                run.pause()
+                run.pause(False)
+                return '{"answer":"ok"}'
+            get.side_effect = pause
+            self.assertEqual(run.tick(), "paused")
+            self.assertEqual(get.call_count, 1)
+            get.side_effect = None
+            get.return_value = '{"answer":"ok"}'
+            self.assertEqual(run.tick(), "verified")
+            self.assertIsNotNone(run.recall("b"))
+            run.revoke("b")
+            run.close()
+            run = self.new(tmp, budget=6)
+            self.assertIsNone(run.recall("b"))
+            self.assertIsNone(run.practice(Mock(), "b", session="trial"))
+            with patch("xihe_autonomy.time.time", return_value=10**11):
+                def revoke(url):
+                    run.revoke("a")
+                    return '{"answer":"ok"}'
+                get.side_effect = revoke
+                self.assertEqual(run.tick(), "paused")
+                self.assertIsNone(run.tick())
+            run.run(threading.Event())
+            self.assertEqual(get.call_count, 4)
+            run.close()
+
+    def test_failed_task_discovers_bounded_sanitized_questions_across_restart(self):
+        from xihe import Xihe
+        with tempfile.TemporaryDirectory() as tmp:
+            def start():
+                return StudyLoop(tmp, "demo", {"base": Topic("Basics", self.sources)},
+                                 lambda name, raw: raw, lambda q,a: True, budget=4,
+                                 discover=lambda q: ("base", q.split("|")[0]), max_discovered=1)
+            study = start()
+            client = Xihe.__new__(Xihe)
+            client.submit = Mock(return_value=1)
+            client.feedback = Mock()
+            client.run = Mock(return_value=dict(task=1,status="finished",answer="x",clean=True))
+            client.solve("Units|private", session="s", pipeline=None, verify=lambda q,a: False, study=study)
+            name = study.learn_from_failure(" units |again")
+            self.assertEqual(study.topics[name].question,"Units")
+            self.assertIsNone(study.learn_from_failure("Capacity"))
+            self.assertNotIn("private",str(list(study.db.iterdump())))
+            study.close()
+            study = start()
+            with patch("xihe_autonomy.fetch", return_value="ok"):
+                self.assertEqual(study.tick(), "verified")
+            self.assertEqual(study.recall(name)["answer"], "ok")
+            study.close()
+
+    def test_failed_review_automatically_runs_a_fresh_experiment(self):
+        from xihe_strategy import StrategySearch
+        with tempfile.TemporaryDirectory() as tmp:
+            search = StrategySearch(tmp, ["verify"], minimum=1,
+                                    validation_source=lambda:[("held", "answer")],
+                                    infer=lambda q:"answer" if q.startswith("verify") else "bad")
+            self.assertEqual(search.observe("live","[]",False),["promoted"])
+            self.assertEqual(search.apply("next")[0],"verify\nnext")
+            search.close()
+
+    def test_independent_strategy_search_rollback_and_recovery(self):
+        from xihe_strategy import StrategySearch
+        with tempfile.TemporaryDirectory() as tmp:
+            def reopen():
+                return StrategySearch(tmp, ["bad","check"], minimum=2, budget=3)
+            search = reopen()
+            search.observe("live", "[]", False)
+            with self.assertRaises(ValueError):
+                search.experiment([("LIVE","x"),("other","x")], lambda q:"x")
+            cases = iter([("a","1"), ("b","2"), ("c","1"), ("d","2")])
+            def infer(prompt):
+                if prompt.startswith("bad"):
+                    return "2" if prompt.endswith("b") else "x"
+                return "1" if prompt.endswith(("a","c")) else ("2" if prompt.startswith("check") else "x")
+            self.assertEqual(search.optimize(lambda:cases, infer), ["rejected","promoted"])
+            search.close()
+            search = reopen()
+            prompt, arm = search.apply("new")
+            self.assertEqual(prompt, "check\nnew")
+            for i in range(2):
+                search.observe(str(i), arm, False)
+            self.assertEqual(search.apply("new")[0], "new")
+            self.assertEqual(search.db.execute("SELECT outcome FROM trials ORDER BY id").fetchall(),
+                             [("rejected",), ("rollback",)])
+            search.close()
 
     @patch("xihe_autonomy.HTTPSConnection")
     def test_transport_boundaries(self, conn):

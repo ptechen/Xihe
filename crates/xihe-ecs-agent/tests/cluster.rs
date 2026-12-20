@@ -199,6 +199,22 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
                 .as_deref(),
             Some("a")
         );
+        ctx.with_world_mut(|w| {
+            let mut replacement = MetaRouter::default();
+            for id in ["0", "a"] {
+                replacement.allow(
+                    "qa",
+                    Strategy {
+                        id: id.into(),
+                        model: "local".into(),
+                        planning: String::new(),
+                        tools: vec![],
+                    },
+                );
+            }
+            w.insert_resource(replacement);
+        })
+        .await;
         tokio::time::timeout(Duration::from_secs(3), async {
             while system.wake_when_idle() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -209,6 +225,13 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
         .unwrap();
         system.run(ctx.clone()).await.unwrap();
         assert!(!system.wake_when_idle());
+        ctx.with_world_mut(|w| {
+            assert_eq!(
+                w.resource::<MetaRouter>().unwrap().select("qa").unwrap().id,
+                "0"
+            );
+        })
+        .await;
         ctx.with_world_mut(|w|{
             let mut after:MetaRouter=serde_json::from_value(serde_json::json!({"stats":{"qa":{"a":{"trials":1.0,"reward":1.0,"lifetime":1,"accepted":1}}}})).unwrap();
             after.allow("qa",Strategy{id:"a".into(),model:"local".into(),planning:String::new(),tools:vec![]});
@@ -232,8 +255,48 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
         })
         .await
         .unwrap();
-        system.run(ctx).await.unwrap();
+        system.run(ctx.clone()).await.unwrap();
         assert!(!system.wake_when_idle());
+        ctx.with_world_mut(|w| {
+            let data = serde_json::to_vec(w.resource::<MetaRouter>().unwrap()).unwrap();
+            let mut restored: MetaRouter = serde_json::from_slice(&data).unwrap();
+            restored.allow(
+                "qa",
+                Strategy {
+                    id: "a".into(),
+                    model: "local".into(),
+                    planning: String::new(),
+                    tools: vec![],
+                },
+            );
+            w.insert_resource(restored);
+        })
+        .await;
+        let mut restored = StrategyCouncil::new(a.clone(), "qa", followup.clone(), 0, |_| true);
+        restored.run(ctx.clone()).await.unwrap();
+        assert!(!restored.wake_when_idle());
+        let mut triggered = StrategyCouncil::new(a.clone(), "qa", council.clone(), 0, |_| true)
+            .on_failures(1.try_into().unwrap());
+        triggered.run(ctx.clone()).await.unwrap();
+        assert!(!triggered.wake_when_idle());
+        ctx.with_world_mut(|w| {
+            let mut failed: MetaRouter = serde_json::from_value(serde_json::json!({"stats":{"qa":{
+                "a":{"trials":2.0,"reward":1.0,"lifetime":2,"accepted":1}}}}))
+            .unwrap();
+            failed.allow(
+                "qa",
+                Strategy {
+                    id: "a".into(),
+                    model: "local".into(),
+                    planning: String::new(),
+                    tools: vec![],
+                },
+            );
+            w.insert_resource(failed);
+        })
+        .await;
+        triggered.run(ctx).await.unwrap();
+        assert!(triggered.wake_when_idle());
     }
     let (app, author) = verified_team().await;
     let team = xihe_ecs_agent::agent_learning::Scope::Team("writers".into());
@@ -404,6 +467,43 @@ async fn encrypted_workers_are_scoped_and_renew_while_running() {
         plan.parent = Some(released);
         plan.id = "train-v2".into();
     }
+    let current = plan.parent.unwrap();
+    let previous = ModelVersion {
+        revision: 1,
+        version: "model-1".into(),
+    };
+    let forged = ModelVersion {
+        revision: 1,
+        version: "unpublished".into(),
+    };
+    assert!(
+        broker
+            .rollback_training("text", &current, &forged, |_| true)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        broker
+            .rollback_training("text", &current, &previous, |_| false)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (a1, a2) = tokio::join!(
+        broker.rollback_training("text", &current, &previous, |_| true),
+        broker.rollback_training("text", &current, &previous, |_| true)
+    );
+    let restored: Vec<_> = [a1.unwrap(), a2.unwrap()].into_iter().flatten().collect();
+    assert_eq!(
+        restored,
+        [ModelVersion {
+            revision: 3,
+            version: "model-1".into()
+        }]
+    );
+    assert_eq!(a.model_version().await.unwrap().as_ref(), restored.first());
+    assert!(b.model_version().await.unwrap().is_none());
     stop.stop("finished");
     task.await.unwrap().unwrap();
 }

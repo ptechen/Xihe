@@ -39,12 +39,20 @@ class EvolutionPipeline:
         self.closed = False
         self.db = sqlite3.connect(self.root / "pipeline.db", check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS samples (key TEXT PRIMARY KEY, q TEXT, a TEXT, test INTEGER)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS origins (source TEXT, key TEXT, PRIMARY KEY(source,key))")
+        self.db.execute("CREATE TABLE IF NOT EXISTS revoked_sources (source TEXT PRIMARY KEY)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS withdrawn (digest BLOB PRIMARY KEY)")
         self.db.execute("CREATE TABLE IF NOT EXISTS versions (name TEXT PRIMARY KEY, parent TEXT, seen INTEGER, result TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS route (id INTEGER PRIMARY KEY, state TEXT)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS recovery(campaign TEXT PRIMARY KEY, point TEXT)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS training_queue (id INTEGER PRIMARY KEY, state TEXT, failures INTEGER)")
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO training_queue VALUES(1,'idle',0)")
         row = self.db.execute("SELECT state FROM route WHERE id=1").fetchone()
         self.route = json.loads(row[0]) if row else dict(processed=0, current=None,
             previous=None, state="base", accepted=0, reviewed=0)
-        self.current = self._open(self.route["current"])
+        self.route.setdefault("generation", 0)
+        self.current = self._open(self.route["current"]) if self.route["state"] != "rollback" else None
         if self.current:
             self.current.state = self.route["state"]
             self.current.accepted = self.route["accepted"]
@@ -53,11 +61,31 @@ class EvolutionPipeline:
         if self.previous:
             self.previous.state = "active"
 
+    def training_status(self):
+        with self.lock:
+            state, failures = self.db.execute("SELECT state,failures FROM training_queue WHERE id=1").fetchone()
+            return dict(state=state, failures=failures)
+
+    def recover(self):
+        """Resume one interrupted or failed request after restoring host policy."""
+        with self.lock:
+            if self.running:
+                return self.future
+            if self.training_status()["state"] in ("queued", "running", "failed"):
+                return self.schedule()
+            return None
+
+    def _queue(self, state):
+        self.db.execute("UPDATE training_queue SET state=?,failures=failures+? WHERE id=1",
+                        (state, int(state == "failed")))
+
     def schedule(self):
         """Coalesce ticks without losing feedback arriving during training."""
         with self.lock:
             if self.closed:
                 raise RuntimeError("pipeline closed")
+            with self.db:
+                self._queue("queued")
             self.dirty = True
             if not self.running:
                 self.future = self.trainer.submit(self._tick)
@@ -65,10 +93,11 @@ class EvolutionPipeline:
             return self.future
 
     def _tick(self):
-        while True:
-            with self.lock:
-                self.dirty = False
-            try:
+        try:
+            while True:
+                with self.lock, self.db:
+                    self.dirty = False
+                    self._queue("running")
                 for attempt in range(self.retries + 1):
                     try:
                         result = self.advance()
@@ -77,14 +106,18 @@ class EvolutionPipeline:
                         if attempt == self.retries:
                             raise
                         time.sleep(min(0.1 * (2 ** min(attempt, 5)), 2.0))
-            except BaseException:
                 with self.lock:
-                    self.running = False
-                raise
+                    if not self.dirty:
+                        with self.db:
+                            self._queue(result)
+                        self.running = False
+                        return result
+        except BaseException:
             with self.lock:
-                if not self.dirty:
-                    self.running = False
-                    return result
+                self.running = False
+                with self.db:
+                    self._queue("failed")
+            raise
 
     def close(self):
         with self.lock:
@@ -117,13 +150,15 @@ class EvolutionPipeline:
         return sum(self._capture(q, a, online=False, holdout=True)
                    for q, a in islice(self.validation_source(), max(self.batch, self.policy["minimum"] * 10)))
 
-    def capture(self, question, answer, *, accepted, online=False):
+    def capture(self, question, answer, *, accepted, online=False, source=None):
         """Host approval returns a redacted pair or None. Duplicate samples have no weight."""
+        if type(online) is not bool:
+            raise ValueError("invalid sample origin")
         if accepted is not True:
             return False
-        return self._capture(question, answer, online=online, holdout=False)
+        return self._capture(question, answer, online=online, holdout=False, source=source)
 
-    def _capture(self, question, answer, *, online, holdout):
+    def _capture(self, question, answer, *, online, holdout, source=None):
         def partition(text):
             return hashlib.sha256(" ".join(text.split()).lower().encode()).digest()[0] < 51
         if (online and partition(question)) or (holdout and not partition(question)):
@@ -142,12 +177,57 @@ class EvolutionPipeline:
             return False
         with self.lock:
             with self.db:
+                digest = hashlib.sha256(key.encode()).digest()
+                if self.db.execute("SELECT 1 FROM withdrawn WHERE digest=?", (digest,)).fetchone():
+                    return False
+                if source is not None:
+                    if self.db.execute("SELECT 1 FROM revoked_sources WHERE source=?", (source,)).fetchone():
+                        return False
+                    self.db.execute("INSERT OR IGNORE INTO origins VALUES(?,?)", (source,key))
                 old = self.db.execute("SELECT a FROM samples WHERE key=?", (key,)).fetchone()
                 if old:
                     if old[0] != a:
                         raise ValueError("conflicting labels")
                     return False
                 self.db.execute("INSERT INTO samples VALUES(?,?,?,?)", (key, q, a, test))
+                if source is not None:
+                    self._queue("queued")
+            return True
+
+    def withdraw(self, sanitized_question):
+        """Block a reviewed prompt across restarts. Retire routes and fence in-flight fits."""
+        key = " ".join(sanitized_question.split()).lower()
+        if not key:
+            raise ValueError("empty sample key")
+        return self._withdraw([key])
+
+    def revoke_source(self, source):
+        """Retire all redactions of a study topic, including shared training examples."""
+        return self._withdraw([], source)
+
+    def _withdraw(self, keys, source=None):
+        with self.lock:
+            with self.db:
+                if source is not None:
+                    self.db.execute("INSERT OR IGNORE INTO revoked_sources VALUES(?)", (source,))
+                    keys = [key for key, in self.db.execute("SELECT key FROM origins WHERE source=?", (source,))]
+                removed = 0
+                for key in keys:
+                    digest = hashlib.sha256(key.encode()).digest()
+                    self.db.execute("INSERT OR IGNORE INTO withdrawn VALUES(?)", (digest,))
+                    self.db.execute("DELETE FROM origins WHERE key=?", (key,))
+                    removed += self.db.execute("DELETE FROM samples WHERE key=?", (key,)).rowcount
+                if not removed:
+                    return False
+                self._queue("withdrawn")
+                # Parent adapters can carry knowledge from older fits. Start the next fit
+                # from the frozen models even if only a validation label was withdrawn.
+                route = dict(processed=0, current=None, previous=None, state="base",
+                             accepted=0, reviewed=0, generation=self.route["generation"] + 1)
+                self.db.execute("UPDATE versions SET result='withdrawn' WHERE result IN ('active','canary')")
+                self.db.execute("INSERT OR REPLACE INTO route VALUES(1, ?)", (json.dumps(route),))
+            self.route = route
+            self.current = self.previous = None
             return True
 
     def versions(self):
@@ -169,7 +249,7 @@ class EvolutionPipeline:
                 if (counts.get(0, 0) - self.route["processed"] < self.batch
                         or counts.get(1, 0) < self.policy["minimum"]):
                     return "waiting"
-                before = self.route["current"], self.route["state"]
+                before = self.route["current"], self.route["state"], self.route["generation"]
                 parent = before[0] if before[1] == "active" else None
                 row = self.db.execute("SELECT seen FROM versions WHERE name=?", (parent,)).fetchone()
                 offset = row[0] if row else 0
@@ -188,13 +268,14 @@ class EvolutionPipeline:
                             dict(role="user", content=q), dict(role="assistant", content=a)])
                         print(json.dumps(item), file=out)
             report = train(temp, self.root / name, self.teacher, self.student,
-                           parent=self.root / parent if parent else None, **self.options)
+                           parent=self.root / parent if parent else None,
+                           checkpoint=self.root / ("progress-" + str(before[2])), **self.options)
             score = report["student"]
             floor = max(score["base"], self.policy["floor"] * report["holdout"])
             candidate = self._open(name) if (score["passed"] >= floor
                                              and not score["regressions"]) else None
             with self.lock:
-                if before != (self.route["current"], self.route["state"]):
+                if before != (self.route["current"], self.route["state"], self.route["generation"]):
                     self._save(release=(name, parent, counts[0], "stale"))
                     return "stale"
                 if not candidate:
@@ -238,11 +319,23 @@ class EvolutionPipeline:
         with self.lock:
             if not self.current:
                 raise ValueError("no release")
-            state = self.current.review(ticket, accepted)
-            if state == "rollback":
-                return self.rollback()
-            return self._save(state=state, accepted=self.current.accepted,
-                              reviewed=self.current.reviewed)
+            model = self.current
+            # Keep the ticket usable if SQLite cannot commit this decision.
+            pending = model.pending.copy() if model.reviewed + 1 >= model.minimum else None
+            state, good, total = model.state, model.accepted, model.reviewed
+            valid = model.pending.get(ticket) if type(ticket) is str else None
+            decision = model.review(ticket, accepted)
+            try:
+                if decision == "rollback":
+                    return self.rollback()
+                return self._save(state=decision, accepted=model.accepted, reviewed=model.reviewed)
+            except BaseException:
+                model.state, model.accepted, model.reviewed = state, good, total
+                if pending is not None:
+                    model.pending = pending
+                else:
+                    model.pending[ticket] = valid
+                raise
 
     def rollback(self):
         with self.lock:
@@ -252,6 +345,6 @@ class EvolutionPipeline:
                 self.current, self.previous = self.previous, None
                 self.current.accepted = self.current.reviewed = 0
             elif self.current:
-                self.current.rollback()
                 self._save(state="rollback", accepted=0, reviewed=0)
+                self.current.rollback()
             return "rollback"
