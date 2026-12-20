@@ -2,13 +2,52 @@
 //! 在 ReAct 之后运行 [`LearningSystem`]。只有宿主提交的验收结果可以产生技能。
 //! 独立任务域应使用不同的实体。经验中不保存问题、回答、工具参数或返回值。
 
+/// 与 ECS 快照一起保存的模型标识和技能版本。模型路径、引擎和执行权限由宿主重新提供。
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct EvolutionManifest {
+    models: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) wasm: std::collections::BTreeMap<String, Vec<u8>>,
+}
+impl EvolutionManifest {
+    /// 绑定已通过验收的不可变模型版本标识。
+    pub fn bind_model(&mut self, domain: &str, version: &str) -> crate::ecs_schedule::SysResult {
+        if domain.trim().is_empty()
+            || version.is_empty()
+            || !version
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err(crate::ecs_schedule::SystemError::new(
+                "manifest",
+                "invalid model or domain",
+            ));
+        }
+        self.models.insert(domain.into(), version.into());
+        Ok(())
+    }
+    /// 读取域对应的模型标识，宿主应核对本地已验收版本再启用。
+    pub fn model(&self, domain: &str) -> Option<&str> {
+        self.models.get(domain).map(String::as_str)
+    }
+}
+
 mod automation;
 mod knowledge;
+mod recall_index;
+#[cfg(feature = "persist")]
+mod recall_store;
+pub use recall_index::RecallIndex;
+#[cfg(feature = "persist")]
+pub use recall_store::RecallStore;
 mod reasoning;
 pub use reasoning::{CognitionSystem, Diagnosis, ReflectionSystem};
 mod layers;
+mod meta;
+pub(crate) use meta::Routing;
 mod mining;
 pub use automation::WorkflowSystem;
+pub use meta::{MetaRouter, MetaTrial, Strategy};
 mod team;
 pub use knowledge::{Claim, Recall, Scope, SemanticIndex};
 pub use layers::{Fact, Procedure, WorkingMemory};
@@ -207,6 +246,16 @@ pub struct LearningStats {
     pub rollbacks: u64,
     /// 上一次自动晋级的逐任务平均质量提升，单位为百分制分数。
     pub quality_gain: Option<f64>,
+    /// 当前策略修订。
+    pub revision: u64,
+    /// 待验证候选已累计通过数。
+    pub validations: Option<usize>,
+    /// 自适应策略已完成的独立窗口数。未启用时为空。
+    pub adaptive_windows: Option<u64>,
+    /// 元学习各策略已完成的窗口数，按基线、额外一份证据、额外两份证据排列。
+    pub policy_trials: Option<[u64; 3]>,
+    /// 当前候选发现与验证门槛。
+    pub thresholds: [usize; 2],
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -224,16 +273,80 @@ struct Canary {
     since: u64,
 }
 
+/// 按独立窗口的验收率用 UCB1 在三个受约束的证据门槛之间选择。
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
+struct PolicySearch {
+    trials: [u64; 3],
+    accepted: [u64; 3],
+}
+impl PolicySearch {
+    fn next(&mut self, arm: usize, window: usize, accepted: usize) -> usize {
+        self.trials[arm] = self.trials[arm].saturating_add(1);
+        self.accepted[arm] = self.accepted[arm].saturating_add(accepted as u64);
+        if let Some(i) = self.trials.iter().position(|&n| n == 0) {
+            return i;
+        }
+        let total = self.trials.iter().map(|&n| n as f64).sum::<f64>();
+        let score = |i: usize| {
+            let n = self.trials[i] as f64;
+            self.accepted[i] as f64 / (n * window as f64) + (2. * total.ln() / n).sqrt()
+        };
+        (1..3).fold(0, |best, i| if score(i) > score(best) { i } else { best })
+    }
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Adaptive {
+    #[serde(default)]
+    search: Option<PolicySearch>,
+    #[serde(default)]
+    since: u64,
+    window: usize,
+    floor: [usize; 2],
+    seen: usize,
+    rejected: usize,
+    penalty: usize,
+    windows: u64,
+}
+impl Adaptive {
+    fn observe(&mut self, passed: bool, p: &mut LearningPolicy, now: u64) {
+        self.seen += 1;
+        self.rejected += usize::from(!passed);
+        if self.seen < self.window {
+            return;
+        }
+        self.windows = self.windows.saturating_add(1);
+        self.since = now;
+        if let Some(search) = &mut self.search {
+            self.penalty = search.next(self.penalty, self.window, self.window - self.rejected);
+        } else if self.rejected >= self.window.div_ceil(4) {
+            self.penalty = (self.penalty + 1).min(4);
+        } else if self.rejected == 0 {
+            self.penalty = self.penalty.saturating_sub(1);
+        }
+        self.seen = 0;
+        self.rejected = 0;
+        let cap = p.max_experiences.max(1);
+        let threshold = |floor: usize| floor.saturating_add(self.penalty).min(cap).max(floor);
+        if self.floor[0] > 0 {
+            p.discovery_successes = threshold(self.floor[0]);
+        }
+        p.validation_successes = threshold(self.floor[1]);
+    }
+}
 /// 可选 ECS 组件。一个实例对应一个智能体的同类任务，显式导入才能跨实体复用。
 #[derive(Debug, Default)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub struct Learning {
     #[cfg_attr(feature = "persist", serde(default))]
     stats: EvaluationStats,
+    #[cfg_attr(feature = "persist", serde(default))]
+    adaptive: Option<Box<Adaptive>>,
     #[cfg_attr(feature = "persist", serde(skip))]
     prepared: Option<Box<reasoning::Context>>,
     #[cfg_attr(feature = "persist", serde(default))]
     diagnosis: Option<Diagnosis>,
+    #[cfg_attr(feature = "persist", serde(default))]
+    diagnosed: Vec<u64>,
     #[cfg_attr(feature = "persist", serde(default))]
     imported: Option<Skill>,
     #[cfg_attr(feature = "persist", serde(default))]
@@ -279,8 +392,10 @@ impl Clone for Learning {
             layers: self.layers.clone(),
             member: Arc::default(),
             stats: self.stats.clone(),
+            adaptive: self.adaptive.clone(),
             prepared: None,
             diagnosis: self.diagnosis.clone(),
+            diagnosed: self.diagnosed.clone(),
             imported: self.imported.clone(),
             canary: self.canary.clone(),
             mining: self.mining,
@@ -303,6 +418,43 @@ impl Clone for Learning {
 }
 
 impl Learning {
+    /// 在三个受限门槛间按窗口验收率执行 UCB1。只影响后续证据门槛，保留所有宿主评测要求。
+    pub fn with_policy_search(mut self, window: usize) -> Self {
+        self.set_adaptive_policy(Some(window));
+        self.adaptive.as_mut().unwrap().search = Some(PolicySearch::default());
+        self
+    }
+    /// 每个独立验收窗口自适应调整发现和验证阈值，绝不低于宿主基线。
+    pub fn with_adaptive_policy(mut self, window: usize) -> Self {
+        self.set_adaptive_policy(Some(window));
+        self
+    }
+    /// 在任务之间修改窗口大小，传入 None 恢复原始门槛。不会改变回退或独立评测要求。
+    pub fn set_adaptive_policy(&mut self, window: Option<usize>) {
+        Arc::make_mut(&mut self.identity);
+        self.progress = None;
+        if let Some(old) = self.adaptive.take() {
+            [
+                self.policy.discovery_successes,
+                self.policy.validation_successes,
+            ] = old.floor;
+        }
+        if let Some(size) = window {
+            self.adaptive = Some(Box::new(Adaptive {
+                window: size.clamp(4, 4096),
+                search: None,
+                since: self.started,
+                floor: [
+                    self.policy.discovery_successes,
+                    self.policy.validation_successes,
+                ],
+                seen: 0,
+                rejected: 0,
+                penalty: 0,
+                windows: 0,
+            }));
+        }
+    }
     /// 独立评测晋级后每隔 every 个任务试用一次，达到指定的真实复用验收次数后全量启用。
     pub fn with_canary(mut self, every: u64, required: usize) -> Self {
         self.benchmark_required = true;
@@ -404,6 +556,15 @@ impl Learning {
         };
         if let Some(candidate) = self.evolution.candidate() {
             add(candidate.skill.clone());
+            if let Some(d) = self
+                .diagnosis
+                .as_ref()
+                .filter(|d| d.proposed.as_ref() == Some(&candidate.skill))
+            {
+                for s in &d.alternatives {
+                    add(s.clone());
+                }
+            }
         }
         for skill in extra {
             add(skill);
@@ -519,6 +680,17 @@ impl Learning {
             promotions: self.stats.promotions,
             rollbacks: self.evolution.rollbacks,
             quality_gain: self.stats.gain,
+            revision: self.evolution.revision(),
+            validations: self.evolution.candidate().map(|c| c.validations),
+            thresholds: [
+                self.policy.discovery_successes,
+                self.policy.validation_successes,
+            ],
+            adaptive_windows: self.adaptive.as_ref().map(|a| a.windows),
+            policy_trials: self
+                .adaptive
+                .as_ref()
+                .and_then(|a| a.search.as_ref().map(|s| s.trials)),
             ..LearningStats::default()
         };
         for e in &self.records {
@@ -603,6 +775,18 @@ impl Learning {
             w.withdraw(v, self.started);
         }
         if record.revision == self.evolution.revision() {
+            if !record.control
+                && record.spend.denied == 0
+                && !matches!(feedback, Feedback::Prefer(_))
+                && let Some(adaptive) = &mut self.adaptive
+                && record.id > adaptive.since
+            {
+                adaptive.observe(
+                    feedback == Feedback::Accepted && record.tool_errors == 0,
+                    &mut self.policy,
+                    self.started,
+                );
+            }
             if feedback == Feedback::Accepted
                 && record.reused
                 && let Some(c) = &mut self.canary
@@ -870,8 +1054,11 @@ pub type Evaluator = dyn Fn(Entity, &Experience, &str) -> Option<Feedback> + Sen
 #[derive(Clone, Default)]
 pub struct LearningSystem {
     evaluator: Option<Arc<Evaluator>>,
+    training: Option<Arc<dyn Fn(Entity, &Experience, &str, &str) + Send + Sync>>,
     extractor: Option<Arc<dyn Fn(Entity, &Experience, &str) -> Vec<Claim> + Send + Sync>>,
     revisions: [Option<Arc<()>>; Shard::COUNT],
+    trials: [std::collections::BTreeSet<Entity>; Shard::COUNT],
+    cursors: [crate::ecs_core::storage::Cursor; Shard::COUNT],
     pending: u16,
 }
 
@@ -881,6 +1068,33 @@ impl LearningSystem {
         Self::default()
     }
 
+    /// 显式启用自动采集。仅把同步验收通过、无工具错误且来自训练分区的问答交给宿主脱敏。
+    /// 返回 None 时丢弃该项，脱敏结果会再次执行分区、去重和冲突检查。
+    pub fn with_training_corpus(
+        mut self,
+        corpus: Arc<std::sync::Mutex<crate::Corpus>>,
+        redact: impl Fn(Entity, &str, &str) -> Option<(String, String)> + Send + Sync + 'static,
+    ) -> Self {
+        self.training = Some(Arc::new(move |id, e, q, a| {
+            if e.tool_errors != 0
+                || e.spend.denied != 0
+                || crate::Corpus::partition(q) != crate::Partition::Train
+            {
+                return;
+            }
+            if let Some((question, answer)) = redact(id, q, a) {
+                match corpus.lock() {
+                    Ok(mut data) => {
+                        if data.capture(e, &question, &answer).is_err() {
+                            tracing::warn!("training sample rejected")
+                        }
+                    }
+                    Err(_) => tracing::warn!("training corpus unavailable"),
+                }
+            }
+        }));
+        self
+    }
     /// 从已通过独立验收的答案抽取事实。回调在 ECS 视图之外运行。
     pub fn with_extractor(
         mut self,
@@ -919,7 +1133,23 @@ impl System for LearningSystem {
                 let mut active = 0;
                 let changed =
                     view.changed_shards::<Learning>(&mut self.revisions, |shard, part| {
-                        if part.iter().any(|(_, learning)| learning.trial.is_some()) {
+                        let trials = &mut self.trials[shard.index()];
+                        if let Some(ids) = part.updates(&mut self.cursors[shard.index()]) {
+                            for id in ids {
+                                if part.get(id).is_some_and(|l| l.trial.is_some()) {
+                                    trials.insert(id);
+                                } else {
+                                    trials.remove(&id);
+                                }
+                            }
+                        } else {
+                            trials.clear();
+                            trials.extend(
+                                part.iter()
+                                    .filter_map(|(id, l)| l.trial.is_some().then_some(*id)),
+                            );
+                        }
+                        if !trials.is_empty() {
                             active |= shard.bit();
                         }
                     });
@@ -940,29 +1170,43 @@ impl System for LearningSystem {
         );
         let checks = ctx
             .world
-            .with_access(&access, |world| {
+            .with_existing(&access, |world| {
                 let mut checks = Vec::new();
-                world.edit_with::<Learning, _>(|entity, learning, others| {
+                let ids: Vec<_> = Shard::all()
+                    .filter(|s| mask & s.bit() != 0)
+                    .flat_map(|s| self.trials[s.index()].iter().copied())
+                    .collect();
+                world.edit_selected::<Learning, _>(&ids, |entity, learning, others| {
                     if let Some(agent) = others.get::<ReactAgent>(entity)
                         && let Some(sample) = learning.collect(agent)
                         && sample.finished
                         && self.evaluator.is_some()
                         && let Some(answer) = agent.answer()
                     {
-                        checks.push((entity, sample.clone(), answer.to_owned()));
+                        let question = self.training.as_ref().and_then(|_| {
+                            agent
+                                .conversation()
+                                .turns()
+                                .iter()
+                                .rev()
+                                .find(|t| t.speaker == crate::agent_memory::Speaker::User)
+                                .map(|t| t.content.clone())
+                        });
+                        checks.push((entity, sample.clone(), answer.to_owned(), question));
                     }
                 });
                 checks
             })
             .await;
         if let Some(evaluate) = &self.evaluator {
-            for (entity, sample, answer) in checks {
+            for (entity, mut sample, answer, question) in checks {
                 if let Some(feedback) = evaluate(entity, &sample, &answer) {
                     let claims = match (&self.extractor, feedback) {
                         (Some(extract), Feedback::Accepted) => extract(entity, &sample, &answer),
                         _ => Vec::new(),
                     };
-                    ctx.world
+                    let recorded = ctx
+                        .world
                         .with_component_mut::<Learning, _>(entity, |learning| {
                             if let Some(learning) = learning
                                 && learning.feedback(sample.key(), feedback)
@@ -970,9 +1214,19 @@ impl System for LearningSystem {
                                 for claim in claims {
                                     learning.learn_fact(sample.key(), claim);
                                 }
+                                true
+                            } else {
+                                false
                             }
                         })
                         .await;
+                    if recorded
+                        && feedback == Feedback::Accepted
+                        && let (Some(sink), Some(q)) = (&self.training, question)
+                    {
+                        sample.feedback = Some(feedback);
+                        sink(entity, &sample, &q, &answer);
+                    }
                 }
             }
         }

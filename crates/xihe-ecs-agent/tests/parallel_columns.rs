@@ -3,8 +3,8 @@ use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use tokio::time::timeout;
-use xihe::ecs_schedule::{SysResult, system};
-use xihe::*;
+use xihe_ecs_agent::ecs_schedule::{SysResult, system};
+use xihe_ecs_agent::*;
 
 #[derive(Debug, PartialEq)]
 struct Position(i32);
@@ -734,7 +734,9 @@ async fn mixed_parallel_discards_unpublished_commands_on_failure_unless_isolated
                         "failure",
                         system("failure", move |ctx| async move {
                             ctx.commands.despawn(entity);
-                            Err(xihe::ecs_schedule::SystemError::new("failure", "failed"))
+                            Err(xihe_ecs_agent::ecs_schedule::SystemError::new(
+                                "failure", "failed",
+                            ))
                         }),
                     )
                     .with_access(Access::empty()),

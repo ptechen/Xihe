@@ -186,7 +186,9 @@ pub(super) async fn apply(
                     }
                     agent.discard_pending(journal.as_ref());
                     if let Some(batch) = partial {
-                        record_partial(agent, &mut events, &provider, batch, provider_failed);
+                        // 参数或文本不完整时仍按实结算，本轮模型调用记为失败。
+                        let failed = provider_failed || matches!(error, AgentError::Output { .. });
+                        record_partial(agent, &mut events, &provider, batch, failed);
                     }
                     agent.fail(&error);
                 }

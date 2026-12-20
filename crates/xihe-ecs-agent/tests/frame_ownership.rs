@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::time::timeout;
-use xihe::ecs_schedule::{SystemError, system};
-use xihe::*;
+use xihe_ecs_agent::ecs_schedule::{SystemError, system};
+use xihe_ecs_agent::*;
 
 const LIMIT: Duration = Duration::from_secs(5);
 

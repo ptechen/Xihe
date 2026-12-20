@@ -9,9 +9,10 @@ system (ECS). Its long-term direction has three parts.
 - **Autonomous evolution** tests candidate strategies, promotes improvements and rolls back regressions within host-defined permissions and budgets.
 - **Multi-agent collaboration** connects workers through capabilities, shared task graphs and optional distributed execution.
 
-Today, a host can enable learning and strategy evaluation per agent. Evolution
-changes task guidance and leaves model weights unchanged. An agent is a
-component on an entity. The ReAct loop releases ECS guards before model and
+Hosts enable learning and strategy evaluation per agent. Online evolution
+changes task guidance. A host can also run a bounded study loop, verify
+evidence from preselected sources and train separate model adapters for
+evaluation. An agent is a component on an entity. The ReAct loop releases ECS guards before model and
 tool calls, then borrows the columns needed to write results back.
 
 For an overview of the optional systems and their installation order, see
@@ -21,23 +22,23 @@ metrics](#runtime-metrics) and [local evaluation](#evaluation-and-training-data)
 
 ## Modules
 
-Everything lives in the `xihe` crate. Modules carry an `ecs_` or `agent_` prefix by domain; `agent` itself is the ReAct core.
+Use `xihe-ecs-agent` in Cargo.toml and `xihe_ecs_agent` in Rust imports. Modules carry an `ecs_` or `agent_` prefix by domain. The `agent` module implements the ReAct core.
 
 | Module | What it owns |
 | --- | --- |
-| `xihe::ecs_core` | Entities, components, resources, queries |
-| `xihe::ecs_schedule` | Systems, stages, deferred commands, per-system tracing spans, the stop token |
-| `xihe::agent_llm` | Chat requests, providers, a scripted mock |
-| `xihe::agent_memory` | Embeddings, a vector store, conversation windows |
-| `xihe::agent_learning` | Per-agent experience, feedback and optional task evaluation |
-| `xihe::agent_skill` | Bounded tool sequences, branches and composition |
-| `xihe::agent_evaluation` | Isolated benchmarks and paired strategy comparisons |
-| `xihe::agent_cluster` | Durable jobs and authenticated workers with the `cluster` feature |
-| `xihe::agent_evolution` | Candidate validation, strategy versions and rollback |
-| `xihe::agent` | Tools, guardrails, structured output, the ReAct loop |
-| `xihe::agent_orchestrator` | Handoffs, semantic routing, a supervisor, fan-out, task graphs and child agents |
-| `xihe::agent_observer` | An event log and a snapshot |
-| `xihe::agent_runtime` | Plugins, the app, the frame driver |
+| `xihe_ecs_agent::ecs_core` | Entities, components, resources, queries |
+| `xihe_ecs_agent::ecs_schedule` | Systems, stages, deferred commands, per-system tracing spans, the stop token |
+| `xihe_ecs_agent::agent_llm` | Chat requests, providers, a scripted mock |
+| `xihe_ecs_agent::agent_memory` | Embeddings, a vector store, conversation windows |
+| `xihe_ecs_agent::agent_learning` | Per-agent experience, feedback and optional task evaluation |
+| `xihe_ecs_agent::agent_skill` | Bounded tool sequences, branches and composition |
+| `xihe_ecs_agent::agent_evaluation` | Isolated benchmarks and paired strategy comparisons |
+| `xihe_ecs_agent::agent_cluster` | Durable jobs and authenticated workers with the `cluster` feature |
+| `xihe_ecs_agent::agent_evolution` | Candidate validation, strategy versions and rollback |
+| `xihe_ecs_agent::agent` | Tools, guardrails, structured output, the ReAct loop |
+| `xihe_ecs_agent::agent_orchestrator` | Handoffs, semantic routing, a supervisor, fan-out, task graphs and child agents |
+| `xihe_ecs_agent::agent_observer` | An event log and a snapshot |
+| `xihe_ecs_agent::agent_runtime` | Plugins, the app, the frame driver |
 
 ## Run the demo
 
@@ -47,82 +48,11 @@ cargo run -p xihe-demo
 
 The demo routes a question to a researcher, lets it call a tool, then hands the answer to a scribe. The model is scripted, so it needs no network and no key.
 
-## Run the desktop terminal
-
-From the project directory you want the agent to inspect, run
-
-```bash
-cargo run -p xihe-desktop
-```
-
-Open **Agent → Settings** while idle to select a model.
-
-| Mode | Configuration |
-| --- | --- |
-| Demo | Offline script that proposes `ls` for each question. |
-| Local | An OpenAI-compatible service on localhost or a loopback IP. Enter the server’s model ID and base URL, e.g. `http://127.0.0.1:8000/v1`. The API key is optional. |
-| Remote | An HTTPS base URL, model ID and API key. |
-
-Xihe appends `/chat/completions` and requests a streaming response. A service
-must support tool calling to run commands. Local mode bypasses system proxies.
-Desktop model requests do not follow HTTP redirects.
-
-**Apply** changes the current session. **Save & apply** also replaces
-`~/.xihe-desktop.json` with the mode, base URL and model ID. The key is omitted,
-including any key previously saved by older versions. Changing the base URL
-clears the key in the editor. Switching configuration starts a new conversation.
-Earlier messages remain visible in the panel.
-
-Without a settings file, Xihe reads `OPENAI_API_KEY`, `OPENAI_BASE_URL` and
-`OPENAI_MODEL`. A missing key defaults to Demo. Choose Local explicitly for
-a keyless server. A saved local or remote configuration can reuse the environment
-key only when its base URL matches the environment URL (default
-`https://api.openai.com/v1`). Legacy settings files with an `api_key` still load.
-
-### Session learning
-
-Enable **Learn this session** while the agent is idle. Review the last answer
-with **Helpful** or **Incorrect**. A tool approval allows one command to run.
-Only a separate answer review supplies positive training evidence. The panel
-shows review and skill reuse counts and offers **Roll back** for active
-guidance. Changing model configuration, disabling learning or closing the
-app clears the learning component. Existing conversation text can still be
-visible. Each command continues to require approval.
-
-**Save**, **Restore** and **Delete snapshot** act on the current launch directory,
-resolved model mode, endpoint and model. Restore replaces in-memory reviews.
-Saved learning survives session resets until explicitly deleted. Snapshots
-live in `$HOME/.xihe-learning-<digest>.json` and contain the learning component,
-excluding the terminal transcript, raw command arguments and API key. Treat
-these files as trusted local data. The frame chart shows the last frame of
-each of the previous 48 tasks, including time spent waiting for providers.
-
-### Terminal tools
-
-- `read_file` and `list_dir` can inspect the launch directory without approval.
-  Changing directories in the shell leaves this boundary in place. The tools
-  reject absolute paths and links that lead outside the directory. File previews
-  are limited to 16,000 bytes and directory listings to 8,000 bytes.
-- **Approve** runs the proposed single-line command in your interactive shell
-  with your shell's permissions. **Reject** skips it. Command tracking requires
-  shell integration and a fresh prompt. Once you type or paste into a prompt,
-  submit or cancel the line before approving an agent command. Moving the cursor
-  or deleting the visible text leaves the prompt reserved for your input.
-  Resizing the terminal preserves this protection. For single-line commands up
-  to 128 KiB without control characters, the zsh integration reports the command
-  before execution so line wrapping does not affect matching. Without that
-  information Xihe uses the terminal echo.
-- **Cancel** stops the current turn and expires pending approvals. On cancellation
-  or a 30-second command timeout, Xihe sends Ctrl+C only if the current running
-  block matches the approved command and block ID and the PTY still belongs to
-  that command. User input, command completion or a new prompt disables the
-  interrupt. Programs can ignore interrupts and background jobs can continue.
-
 ## A minimal agent
 
 ```rust
-use xihe::prelude::*;
-use xihe::MockProvider;
+use xihe_ecs_agent::prelude::*;
+use xihe_ecs_agent::MockProvider;
 
 let mut app = App::new();
 app.add(ToolsPlugin).await?;
@@ -140,7 +70,7 @@ return to baseline after two rejected answers. The example clears the conversati
 between tasks and checks scripted answers against a reference table.
 
 ```bash
-cargo run -p xihe --example learning
+cargo run -p xihe-ecs-agent --example learning
 ```
 
 Learning is opt-in. Attach `Learning` to the same entity as the agent. Register
@@ -149,7 +79,7 @@ despawns the worker. Use one entity per task family and trust boundary. Children
 start without a learning component.
 
 ```rust
-use xihe::{MockProvider, prelude::*};
+use xihe_ecs_agent::{MockProvider, prelude::*};
 
 let mut app = App::new();
 app.add(LlmPlugin::new(LlmService::from_provider(MockProvider::text("A")))).await?;
@@ -219,7 +149,7 @@ Run the offline [evolution example](crates/xihe-ecs-agent/examples/evolution.rs)
 to discover a lookup sequence on two tasks and check it on two different tasks.
 
 ```bash
-cargo run -p xihe --example evolution
+cargo run -p xihe-ecs-agent --example evolution
 ```
 
 Build a `Benchmark` from `Case::exact` or `Case::graded` with distinct IDs.
@@ -337,7 +267,79 @@ schema fields to inputs by step index and field name, such as `/0/term`.
 cases, matching calls and arguments, successful exits and coverage of every
 step and recovery branch. The host still reviews each live proposal.
 
+### Sandboxed skill programs
+
+`agent_skill::program::ProgramSkill` runs signed integer programs in a stack
+interpreter with no host calls. Each invocation has 64 stack slots and
+4,096 steps. Code can contain jumps and conditional branches. Arithmetic
+overflow, invalid stack use, timeout and division by zero fail the call.
+Use `install` with reviewed fixtures or `evolve` with a model and attempt
+budget. The model sees the specification and previous code. Tests stay
+local. The host can serialize the eight-version history, roll back and
+register a clone as a read-only tool. Re-register after changing the version.
+
+```rust
+use xihe_ecs_agent::agent_skill::program::ProgramSkill;
+let mut square = ProgramSkill::new("square").unwrap();
+let code = r#"["input","dup","mul","return"]"#;
+assert_eq!(square.install(code, &[(-3, 9), (5, 25)]), Some(1));
+assert_eq!(square.evaluate(10), Some(100));
+```
+
+The optional `wasm` feature adds `agent_skill::wasm::WasmSkill`. Supply
+a trusted absolute Node executable, previously tested dependencies, module
+bytes, input/output fixtures and a wall-clock timeout to `install`. The
+complete chain must pass every fixture. Each invocation runs in a fresh
+process. The guest imports only a fixed one-page `env.memory` and exports
+`run(i32) -> i32`. Read and write UTF-8 JSON at offset zero, with lengths
+in bytes and a limit of 32 KiB in either direction. A chain runs at most
+16 modules. The host kills a timed-out process. Use OS resource controls
+when executing untrusted workloads. The timeout covers execution and does
+not impose an OS memory quota on the Node process.
+
+Use `WasmHistory::new(name, engine, tests, timeout)` for model-generated
+modules. `evolve` asks the provider for bytes. The host supplies the tests,
+dependency list and attempt budget. `migrate` runs those same tests with
+new dependencies. A failed candidate leaves the active chain unchanged.
+`rollback` restores the previous chain from a history of up to eight releases.
+Register a clone of the active skill after each change. Pass the same
+`Arc<Semaphore>` to `with_pool` on each history to share a host-selected
+process budget across validation and execution. Waiting counts toward
+the timeout. Existing registered clones retain their original pool.
+Use `save_to(&mut manifest)` to include the release chain in an
+`agent_learning::EvolutionManifest`. On restore, call `restore_from`
+with the current host's dependency allowlist. The current engine runs
+the host's tests on every release before replacing the history.
+
 ### Connecting the learning loop
+
+[AgentRuntime](crates/xihe-ecs-agent/src/agent_runtime/managed.rs) owns an
+App and installs the selected systems in frame order. Start with
+`AgentRuntime::configure(service, tools)` or use `AgentRuntime::builder(app)`
+after restoring a world. Register workers before calling `build`.
+The host supplies all tools, models, authorization and evaluation functions.
+
+```rust
+use xihe_ecs_agent::*;
+
+let service = LlmService::from_provider(MockProvider::echo("ok"));
+let mut builder = AgentRuntime::configure(service, ToolRegistry::new());
+let id = builder.register(
+    ReactAgent::new("reader", ""),
+    Learning::new().with_adaptive_policy(16),
+    WorkerProfile::default().offer("read", 1, &[], "read"),
+)?;
+let mut runtime = builder.build().await?;
+runtime.submit(id, "ready?")?;
+runtime.run(4).await?;
+let learning = runtime.app().world().get::<Learning>(id).unwrap();
+let key = learning.experiences().back().unwrap().key();
+assert!(runtime.review(id, key, Feedback::Accepted));
+```
+
+Use `cancel` at frame boundaries and `listen` for an event-driven application.
+The [managed tests](crates/xihe-ecs-agent/tests/managed.rs) exercise generated
+goals, multi-round reflection, training capture and supervised workflows.
 
 Choose the following systems independently. The runtime keeps them opt-in.
 Install each entity-specific system with the new entity ID after a restore.
@@ -370,6 +372,47 @@ Reflection uses structured counters and tool names. A proposed sequence can
 enter the candidate queue only when independent benchmarking is required.
 Inspect `Learning::diagnosis()` to see the proposed cause and candidate.
 
+**Knowledge and reflection.** The checkpoint stores topic embeddings for the
+latest scope, encoder ID and dimensions. Change the encoder ID when its
+semantics change. Forgetting a fact drops its cached vector.
+`knowledge_path(scope, from, to, relations, hops)` performs a bounded breadth-first
+search within a single scope, using edges with two or more supporting votes.
+`ReflectionSystem::with_rounds(3)` requests up to three diagnoses, considers six
+prior redacted outcomes and submits distinct read-only alternatives to the
+same independent competition. The upper bound is four rounds.
+
+**Skill programming.** `WorkflowSystem::with_author(service, spec, allowed, attempts)`
+uses a separate model after sufficient accepted samples. It receives the host
+specification and read-only tool names. The compiler accepts a JSON array
+with up to 16 forward-only steps and a 16 KiB source limit.
+
+```json
+[{"tool":"echo","inputs":{"text":"/value"}}]
+```
+
+Each step can specify an `expect` pair of JSON pointer and expected value,
+a `pass` flag for early success or a zero-based `recover` target for failure.
+The sandbox replays fixtures without invoking real tools. At least two tests
+must cover every step and recovery branch. The workflow is used only on
+explicit `ask_workflow` requests. Use `Learning::withdraw_workflow` for rollback.
+The language has no shell, file, network or arbitrary code primitives.
+
+**Adaptive evidence.** `with_adaptive_policy(window)` counts disjoint groups
+of 4 to 4,096 eligible reviews. At least 25% negative outcomes raise discovery
+and validation thresholds by one, up to four additional observations.
+A clean window removes one increment. Host minima, disabled discovery,
+rollback rules and required independent evaluations remain in force.
+`set_adaptive_policy(None)` restores the original thresholds. This is an
+online feedback rule over evidence thresholds.
+
+`Learning::with_policy_search(window)` enables a separate UCB1 experiment
+across the host thresholds and variants requiring one or two additional
+observations. Each arm earns the fraction of clean, accepted outcomes in
+its window. Delayed feedback from a closed window cannot influence the next
+arm. The checkpoint preserves trial counts and rewards. Inspect
+`LearningStats::policy_trials` for exploration counts. Compare against
+an independent baseline before drawing conclusions about quality.
+
 ### Evaluation and training data
 
 `Corpus::partition(question)` assigns a normalized question to a stable group
@@ -387,7 +430,30 @@ related tasks at the source when constructing a benchmark.
 Include provider, model revision and sampling settings in the model revision
 string. The content version covers these inputs, the dataset and fixtures.
 `Experiment::into_evolution` carries the version into continuous evaluation.
-The runtime does not fine-tune or replace model weights.
+The running agent keeps its existing model. For opt-in automatic collection,
+`LearningSystem::with_training_corpus` calls the host redactor only for
+synchronously accepted, error-free training samples. Return `None` to discard
+a pair. Keep independent evaluation prompts out of online learning.
+`export_holdout` emits a distinct question/expected format for final evaluation.
+
+The [offline trainer](sdk/python/xihe_train.py) uses NumPy. The following
+example creates a synthetic corpus, trains a small byte-level causal model,
+fits a rank-six output adapter with frozen base weights and distills a
+smaller student from teacher probabilities and reviewed targets. The model
+uses the last 24 bytes of context. It is intended for small tasks with short
+answers. Use a fresh directory for each version.
+
+```sh
+cargo run -p xihe-ecs-agent --example produce -- target/samples
+python3 -B sdk/python/xihe_train.py train target/samples target/v1
+python3 -B sdk/python/xihe_train.py predict target/v1/student.npz "sample 181 color blue"
+```
+
+Use `--base target/v1/base.npz` to fine-tune an existing Xihe base artifact.
+The trainer checks the split again and reads evaluation answers after fitting.
+Compare `report.json` before selecting a version. Keep the previous directory
+for rollback. This format is specific to the offline trainer. Production
+providers and their weights are never changed by these commands.
 
 Run the [local evaluator](crates/xihe-ecs-agent/examples/evaluate.rs)
 against an existing OpenAI-compatible server on 127.0.0.1. Set
@@ -397,9 +463,243 @@ on the same synthetic warehouse tasks with a read-only lookup fixture.
 Both spend real inference tokens. Neither changes a live policy.
 
 ```sh
-cargo run -p xihe --features openai --example evaluate -- 8000 MODEL_ID
-cargo run -p xihe --features openai --example evaluate -- 8000 MODEL_ID --tools
+cargo run -p xihe-ecs-agent --features openai --example evaluate -- 8000 MODEL_ID
+cargo run -p xihe-ecs-agent --features openai --example evaluate -- 8000 MODEL_ID --tools
 ```
+
+### Local transformer adapters
+
+The [transformer trainer](sdk/python/xihe_transformer.py) reads the same
+training and held-out files. Supply two immutable local Hugging Face model
+directories with matching fast tokenizers, context limits sufficient for
+the samples, safetensors weights and linear `q_proj` and `v_proj` layers.
+The student must have fewer parameters. The trainer freezes both models,
+fits teacher LoRA matrices, then fits the student against a mixture of
+reviewed answers and teacher distributions. Only answer tokens contribute
+to the loss. Both models must fit the chosen device at once.
+
+For a cold student with a linear `lm_head`, pass `--adapt-head` or
+`adapt_head=True` to also train a low-rank output projection. Its memory
+cost grows with vocabulary size. The teacher retains the attention-only
+configuration. The report records the setting for serving and subsequent
+fits must use the same configuration as their parent.
+
+```sh
+python3 -B sdk/python/xihe_transformer.py target/samples target/v2 /models/teacher /models/student --rank 8 --epochs 1
+HF_HUB_OFFLINE=1 python3 -B sdk/python/test_transformer.py
+```
+
+The test uses small synthetic Llama fixtures and the Rust `produce` example.
+See the transformer CI job for dependency versions. Keep the model and
+version directories private and immutable. `Canary(version, "student")`
+checks the held-out floor and baseline, then routes a stable fraction of
+sessions to the adapter. `predict(session, question)` returns the answer
+and an optional review ticket. Call `review(ticket, accepted)` with an
+independent result. Each completed review window can promote or revert
+the adapter. `rollback()` returns to the frozen model. Traffic state is
+process-local and resets to canary on restart. Tickets are opaque and
+single-use. They expire on restart and on rollout transitions.
+
+For CPU data parallelism, start the trainer with `torchrun` on an isolated
+host-provisioned Gloo network. All ranks require identical immutable models,
+tokenizers and training files. Each rank computes gradients for disjoint
+examples. The final batch uses only the remaining examples, without padding
+or duplicating samples. Ranks compare fingerprints before training and
+after synchronization. Rank zero alone evaluates and publishes the adapter.
+
+```sh
+torchrun --standalone --nproc-per-node 2 sdk/python/xihe_transformer.py target/samples target/dist-v1 /models/teacher /models/student --distributed --rank 4 --epochs 2
+```
+
+For multiple hosts, configure the rendezvous and network interfaces through
+your private launcher. The runtime's worker certificates do not protect the
+Gloo data plane. Keep it within a trusted network. Review the artifact ID
+reported by rank zero separately. Pass the host-mounted release directory,
+a local cache directory and that trusted ID to
+`xihe_distributed.import_artifact` before loading. Use identical local base
+model paths on serving nodes. Distributed training restarts from the last
+accepted parent. Epoch-level resume applies to single-host pipeline fits.
+
+For a durable single-writer workflow, use
+[`EvolutionPipeline`](sdk/python/xihe_pipeline.py). Supply a private
+directory, local teacher and student paths and a host approval function
+that returns a sanitized pair or `None`. Call `capture(question, answer,
+accepted=verdict)` after independent review. A maintenance worker calls
+`advance()` when ready for training. The default gate requires 100 new
+training samples and 20 held-out samples. Normalized prompt hashes keep
+the two partitions separate. Duplicate prompts carry no extra weight and
+conflicting labels raise an error.
+
+`Xihe.solve` tries the serving model first. Before a release it runs the
+question in the configured MCP session. Supply an independent verifier
+returning a boolean. Failed or incomplete MCP work cannot enter training.
+Online prompts are excluded from the holdout before and after sanitization.
+Prepare an independent set of reviewed examples with `capture` before
+starting live traffic. Online feedback alone cannot create this set.
+Alternatively, provide `validation_source` as a callable returning an
+independent stream of reviewed pairs. While the holdout is short, each
+fit reads a bounded prefix. Advance the stream between calls if needed.
+This option requires an `audit(q, a)` callback. It runs on both partitions
+after redaction and must return `True` to admit a sample. Set `retries` to
+bound extra attempts for I/O and SQLite operational errors. A quality
+rejection never triggers an automatic retry.
+
+```python
+from xihe import Xihe
+from xihe_pipeline import EvolutionPipeline
+
+# approve and verify are host functions. Approve returns a sanitized pair or None.
+pipeline = EvolutionPipeline(private_dir, teacher, student, approve)
+try:
+    with Xihe(binary, local=(port, model)) as client:
+        decision = client.solve(question, session=session_id, pipeline=pipeline, verify=verify)
+finally:
+    pipeline.close()
+```
+
+`solve` schedules background training after review. Direct callers can
+inspect the future returned by `schedule()`. A single worker coalesces
+requests. It copies a training snapshot under the lock and trains outside
+the serving lock. A failed job can be retried. `close()` waits for this
+worker. Size the host for concurrent serving, training and candidate loading.
+The SQLite training queue stores the last coalesced request and failure
+count. Call `pipeline.recover()` after rebinding host policy to resume a
+queued, interrupted or failed request. During an identical single-host fit,
+the most recent completed teacher and student epochs are restored from
+private safetensors files, including AdamW moments and permutation state.
+A changed training partition, model path, parent, generation or training
+configuration prevents reuse. Keep base model paths immutable.
+Subsequent fits start from the active adapters, use new samples and replay
+a bounded subset of earlier data. `versions()` lists model IDs, parent IDs,
+sample counts and rollout decisions.
+
+Candidates must meet the quality floor and preserve every answer the
+frozen student or active adapter got right on the same holdout. Use `predict` and
+`review` to manage the canary. Before the first release the host must
+supply its own baseline. SQLite stores sanitized samples, release names
+and review counts. On restart use the same policy and immutable model
+directories. Pending tickets expire. A failed review window restores the
+previous adapter when available, otherwise it disables the adapter.
+Keep a separate final test set for independent release decisions.
+
+If a reviewed label is withdrawn, call `pipeline.withdraw(sanitized_question)`
+with the exact prompt returned by the approval function. This blocks future
+capture of the normalized prompt and removes the sample if present. Removing
+a stored sample retires the pipeline's routes, makes in-flight fits stale
+and resets the next fit to the frozen models. The host remains responsible
+for retiring any exported artifacts and managing older files or backups.
+A failed SQLite commit during review leaves the ticket available for retry.
+
+### Autonomous study
+
+[`StudyLoop`](sdk/python/xihe_autonomy.py) runs in a host process. It picks
+due topics by failed checks and freshness. With a dedicated MCP client,
+it resets the session and tests the current answer first. A correct answer
+defers study until the next review. A failed check triggers retrieval.
+Unavailable inference defers the topic without spending a network request.
+Practice has no authority to approve a release, reward the runtime or add
+a training pair. With no client the loop goes straight to retrieval.
+
+```python
+from xihe_autonomy import StudyLoop, Topic
+
+# The host provides a public question, fixed URLs, a parser and an independent verifier.
+study = StudyLoop(private_dir, "study-v1", {
+    "units": Topic(public_question, (first_url, second_url), ttl=86400, train=True)
+}, extract, verify, budget=20, pipeline=pipeline)
+try:
+    study.run(stop_event, interval=60, client=dedicated_client)
+finally:
+    study.close()
+```
+
+Use one owner per campaign. `tick()` runs one attempt. `run()` waits
+between attempts until the host signals stop, the campaign is paused or
+the attempt budget is exhausted. `observe(name, False)` raises the priority
+of a known topic. `pause()` and `pause(False)` persist across restarts as
+does budget usage. Stop and join the runner before closing its database.
+A pause prevents new study attempts. It does not cancel a training job
+already submitted. Call `pipeline.rollback()` to revert a release.
+`study.revoke(name)` clears the topic's evidence, cancels publication of
+pending downloads and disables the topic across restarts of that campaign.
+On new captures, the pipeline records an opaque campaign/topic identifier
+alongside the sanitized key. Revocation also retires derived topics,
+withdraws linked samples, disables dependent local routes and fences
+in-flight fits. Reopening the study loop replays pending revocations. Use
+a unique campaign name per pipeline. Older unlinked samples still need
+`pipeline.withdraw(sanitized_question)`. Exported copies on other hosts
+require separate retirement. A pause followed by a resume invalidates
+pending downloads.
+
+The host chooses independently operated HTTPS endpoints and enforces its
+own egress policy. Use public URLs without secrets. Xihe sends fixed GETs,
+does not follow redirects and accepts up to 256 KiB of JSON or plain text
+per source. `extract(name, text)` returns a value from a known schema.
+Treat it as data. Do not execute responses or grant tools based on them.
+Two distinct hostnames must agree, no parsed answer may disagree, and
+`verify(question, value)` must independently confirm the value. The host
+can read `recall(name)` to get an unexpired answer and source fingerprints.
+Exercise care when changing the verification policy or dataset. Expiry
+and conflicting refreshes clear study access but cannot untrain a model.
+Training is opt-in per topic and still requires the pipeline's approval,
+partition and evaluation checks. Network access alone never updates weights.
+
+Run `python3 -B scripts/public_study.py` to test two fixed public HTTPS
+requests against PyPI and GitHub. It verifies release metadata for a known tag
+in a temporary campaign without training. The endpoints share the upstream
+project, so this checks transport and parsing only.
+
+### Discovering topics and testing strategies
+
+Pass `study=study` to `Xihe.solve` and provide a `discover(question)`
+function to `StudyLoop`. This local approval function may return `None`
+or a pair of an existing template name and a sanitized public question.
+Only independently rejected non-practice tasks trigger discovery. The loop
+deduplicates the public question, prioritizes it, persists the new topic
+and inherits the template's fixed URLs, expiry and training permission.
+Use `max_discovered` to bound additions. Never derive a URL from task text.
+
+Pass a `xihe_strategy.StrategySearch` instance as `strategies` to `solve`
+for the MCP baseline. Supply a private directory and approved prompt hints.
+After a rejected answer the search can combine hints, compare candidates
+with the serving prompt on fresh cases, reject regressions, promote gains
+and roll back after poor live reviews. Automatic experiments require both
+`validation_source()` and `infer(prompt)`. The former yields fresh reviewed
+question/answer pairs. The latter must use an isolated, reset client without
+access to labels or feedback. Calls are synchronous. Without these callbacks
+use `optimize(source, infer)` on a maintenance turn. The persistent budget
+limits the number of variants. Retain a separate final test set.
+
+### Local model checks
+
+Use `scripts/model_suite.py --local PORT MODEL` via Python after building
+`xihe-mcp` with `openai`. Repeat the flag for multiple loopback endpoints.
+Set `XIHE_LOCAL_TOKEN` if needed. Each case starts a new session. The report
+contains exact-match counts and median elapsed times for four synthetic
+domains. It is a smoke test for the model and MCP integration.
+`--repeat 2` repeats each case in an isolated session. `--require-models 2`
+requires two distinct model IDs. `--domain-floor 0.9` checks each domain
+separately. `--compare` alternates request order for a paired test with fixed
+format guidance. The check requires at least one gain and zero individual
+regressions per model. It reports the results without changing routing.
+Use `--baseline-tokens 64 --candidate-tokens 1024` for a paired comparison
+of identical prompts with two budgets. Separately, `--planning-check
+--baseline-tokens 1024 --repeat 2 --domain-floor 0.9` tests a prerequisite
+hint on six separate questions. Repetitions measure consistency and do
+not increase the number of distinct questions. `--chain-check` compares
+a worked example against the same unassisted prompts on 20 reproducible
+four-step chains. `--cases reviewed.jsonl` replaces the synthetic set with
+host-provided data. Each line has three string fields, `domain`, `question`
+and `expected`. Repeated normalized questions are rejected. Use domain
+labels suitable for the report and questions approved for local inference.
+
+For structured task graphs, `client.verify_order(nodes, proposed_ids)`
+keeps valid proposals and only corrects invalid proposals when the Rust
+planner establishes a unique execution order. Ambiguous repairs return
+`None`. Run `python3 -B scripts/check_planning.py --local PORT MODEL` to
+measure raw and tool-assisted answers separately. `--retry` allows one
+fresh request for incomplete synthetic tasks. Corrected answers never
+earn positive model feedback.
 
 ### Layered memory
 
@@ -436,6 +736,67 @@ validity on lookup and sends only the query and topic names to the chosen
 embedder. The bundled hashing embedder measures lexical overlap. Supply a
 semantic model for synonym matching.
 
+### Approximate recall and strategy transfer
+
+`agent_learning::RecallIndex` maintains a mutable per-scope index over
+majority conclusions. Use `upsert` and `remove` to synchronize changes
+and expiry. `compact(key)` reduces a cold vector to signed 8-bit coordinates.
+Quantization can change similarity near a threshold. The original bucket
+keys remain available for deletion. `path` traverses an adjacency index with a relation allowlist.
+`nearest` probes six random-hyperplane tables, then ranks at most the supplied
+candidate budget by cosine similarity. Approximation can miss results.
+`SemanticIndex::approximate(budget)` refreshes the snapshot on evidence
+changes. It updates newly observed topics incrementally, checks current
+evidence for hits and rebuilds on deletion, expiry or an unknown revision.
+Archived topics use the cold index while the reusable embedding cache
+keeps full precision. The corresponding
+`CognitionSystem` option limits vector comparisons. Evidence checks and
+keyword recall can still visit all live records. To measure self-retrieval
+on synthetic vectors, run `cargo run --release -p xihe-ecs-agent --example recall -- 100000`.
+
+With `persist`, `agent_learning::RecallStore::open(path, scope, encoder, dimensions)`
+maintains SQLite buckets and relations. Use a stable, nonzero vector for
+each topic. Call `vote` with the authenticated source and increasing revision.
+Two distinct sources and a strict majority publish a fact. A tie removes it
+from `nearest` and `path` atomically. Use a key like `A/next` with value
+`B` for a directed edge. A vote with `None` retracts one source. `forget`
+clears all current values, vectors and edges for that topic. Source IDs,
+topic keys and revision numbers remain to reject stale votes. Use a private
+database and apply host retention and access rules to backups as well.
+
+To use disk recall before inference, configure
+`CognitionSystem::new(...).persistent(path, owner, budget)?` with a stable
+owner unique in the database and a nonzero candidate budget. The system
+reconciles changes to eligible evidence before new tasks, including
+withdrawals and expiry. It checks current scope and support before sending
+retrieved context. Rebind the owner, encoder and index after restore.
+
+`agent_learning::MetaRouter` chooses a host-approved model, planning
+instruction and tool subset. Use `allow` to register local strategies and
+`relate(source, target)` to transfer a bounded prior for identical strategy
+IDs. Use a new ID when behavior changes. `register` creates a fresh trial
+agent with the intersection of host and strategy tool permissions. Use
+`submit_next` to collect reviewed outcomes and select a strategy before
+each task. Switching strategy clears the conversation. Delayed feedback
+is credited to the original strategy. Call `observe` after the final review.
+Lifetime scores supply a bounded prior alongside discounted recent scores.
+Serialization retains scores. Hosts must reauthorize strategies and transfer
+directions after loading. Unreviewed successful tasks supply no reward.
+
+For ordinary submissions and graph dispatch, pass the router and registered
+trials to `RuntimeBuilder::routing`. The system reads feedback on the next
+frame and switches strategy before inference, keeping the new question.
+Run a frame after the final review before taking a SQLite checkpoint.
+It saves router scores automatically. Install an `EvolutionManifest`
+resource with `bind_model(domain, version)` and any saved skill histories
+to include their approved IDs and chains. Hosts resolve and reauthorize
+artifacts, models, strategies and transfer directions on restore. Use
+`MetaRouter::resume` on an idle or completed agent to track new trials.
+The routing system watches changes per shard and rebuilds its view after
+structural changes. To measure a sparse team run
+`cargo run --release -p xihe-ecs-agent --example routing -- 10000 10 60`. Arguments
+are registered agents, active agents per batch and number of batches.
+
 ### Sharing verified skills
 
 Use one `TeamLibrary` per trust domain. Publish a locally active skill for a
@@ -471,8 +832,8 @@ agent with work, and `HandoffWhenFinished` passes the answer on — all in one
 On an `app` that already has `ToolsPlugin`, `LlmPlugin` and an `EchoTool` registered:
 
 ```rust
-use xihe::prelude::*;
-use xihe::{Handoff, HandoffWhenFinished, Roster, RouteTask, Router};
+use xihe_ecs_agent::prelude::*;
+use xihe_ecs_agent::{Handoff, HandoffWhenFinished, Roster, RouteTask, Router};
 
 let mut roster = Roster::new();
 roster.spawn(app.world_mut(), "looks facts up", ReactAgent::new("researcher", "find the fact"));
@@ -508,7 +869,7 @@ separate access declarations, even for the same Rust type. Shard count is
 independent of the ReAct concurrency policy.
 
 ```rust
-use xihe::{Access, Schedule, Shard, SystemSpec};
+use xihe_ecs_agent::{Access, Schedule, Shard, SystemSpec};
 
 struct Age(u64);
 let mut schedule = Schedule::new();
@@ -622,7 +983,7 @@ during a frame cause another frame while the budget allows. Pending commands
 survive a stop or an exhausted budget and run on the next invocation.
 
 ```rust
-use xihe::{App, ReactAgent};
+use xihe_ecs_agent::{App, ReactAgent};
 
 let mut app = App::new();
 let count = app.watch(|world| world.count::<ReactAgent>());
@@ -642,9 +1003,11 @@ stops computing a projection when the last subscriber is dropped.
 
 ### ReAct concurrency
 
-ReAct keeps a per-shard index of agent names and runnable tasks. A write
-invalidates the affected shard. Subsequent reads reuse unchanged entries.
-Dispatch and learning request write access only to candidate shards. Duplicate
+ReAct, the worker directory, trial collection and team systems track point
+writes with independent cursors. Each observed component shard retains up
+to 4,096 entity IDs. Structural edits, bulk mutable iteration and cursor
+overflow trigger a full refresh of that shard. Dispatch and learning request
+write access only to candidate shards. Duplicate
 agent names require checking ownership across the full agent column.
 
 Agent writebacks queue events for the current `Observer`. ReAct publishes the
@@ -654,12 +1017,12 @@ assigned graph node while holding shared access to the graph. Graph snapshots
 copy the current flags.
 
 The caller sets the concurrency policy for ReAct. With no `ExecutionPool` in
-the world, every ready agent can proceed. The desktop app installs
-`ExecutionPool::default()` for 32 active steps, 8 model requests and 8 tool
+the world, every ready agent can proceed. Install
+`ExecutionPool::default()` to allow 32 active steps, 8 model requests and 8 tool
 calls. These settings leave ECS queries and other systems unchanged.
 
 ```rust
-use xihe::{ExecutionPool, LlmService, MockProvider};
+use xihe_ecs_agent::{ExecutionPool, LlmService, MockProvider};
 
 let mut pool = ExecutionPool::new(64, 16, 4);
 pool.register("local", LlmService::from_provider(MockProvider::echo("ok")), 2);
@@ -719,7 +1082,7 @@ their values. Both named and extra fields support type unions such as
 Add a graph to an app with an LLM service and a resident agent named `lead`.
 
 ```rust
-use xihe::{GraphDriver, GraphTask, ReactPlugin, SystemSpec, TaskGraph};
+use xihe_ecs_agent::{GraphDriver, GraphTask, ReactPlugin, SystemSpec, TaskGraph};
 
 let mut graph = TaskGraph::new(2);
 graph.add(GraphTask::child("facts", "lead", "Collect facts"))?
@@ -783,6 +1146,10 @@ only if the current record still matches the version that was scored.
 
 Attach a `WorkerProfile` to each participating resident agent. Offers specify
 a capability, positive cost, prerequisite capabilities and an instruction.
+The managed agenda tracks providers by capability and refreshes changed
+offers from shard updates. A plan follows transitive prerequisites, then
+prices each offer when all its dependencies have a cost. One-off plans
+and retries may still enumerate workers. The caller controls parallelism.
 
 ```rust
 app.world_mut().spawn_with((
@@ -855,6 +1222,51 @@ authorizes bounded follow-up work from reviewed failures. Completed goals
 may be evicted when no pending goal depends on them. The queue, active ID
 and consumed feedback survive [checkpoint recovery](crates/xihe-ecs-agent/tests/team.rs).
 
+Use `Agenda::new(capacity).concurrent()` for multiple active graphs in a single
+World. Register it with `RuntimeBuilder::agenda` as usual. Each graph owns
+its own node IDs, revision budget, verification and remote job keys. Ready
+goals reserve workers in priority order. Equal-cost offers favor unreserved
+workers. A shared worker keeps its previous assignment until its result is
+collected. Inspect `Agenda::running()` and `TaskGraph::goal_graph(id)` before
+completed graphs are retired. Restore the graph and agenda together.
+
+For process-local isolation, supply one independent local runtime per execution
+slot with `RuntimeBuilder::lane(verify)`. Call
+`agenda.run_parallel(&mut lanes, frames).await` repeatedly. The host chooses
+the number of slots. Keep the queue and the same ordered lane checkpoints
+together when restoring. A dropped or reordered active lane fails validation.
+Use separate queues for the external lanes and the in-world driver.
+
+`RuntimeBuilder::discovery(GoalDiscovery::new(id, planner, limit, accept))`
+can turn a fresh negative review into a scoped remediation. Also install
+`agenda` on the builder. The planner receives the host objective and allowed
+capabilities. The host predicate checks the specific generated request.
+The queue persists consumed evidence and counts unsuccessful attempts
+against the shared discovery budget. For an external queue use
+`Agenda::discover_goal` before advancing the lanes.
+
+Approved discoveries that cannot enter the queue stay in the checkpoint.
+Inspect `Agenda::awaiting_capacity()` for backpressure. When a slot becomes
+available, the queued goal retains its priority, permissions and budget.
+
+`RuntimeBuilder::initiative(Initiative::new(name, planner, budget,
+cooldown_frames, revisions, approve))` allows a host-authorized planner
+to propose new work without waiting for negative feedback. Use a stable
+unique name for each objective. Attempts, cooldowns and accepted proposals
+survive recovery. By default the planner runs on host-driven frames.
+Use `every(interval)` to wake a dormant event loop until the attempt
+budget runs out. Cooldown then counts timer ticks. Use
+`with_value(lifetime_frames, score)` to reject a proposal with `None`
+or assign a priority with `Some(priority)`. Use `Agenda::limit_wait`
+to expire queued goals. Expiry propagates to dependents and leaves
+running work alone. A value function also reevaluates pending proposals
+on subsequent initiative ticks. Returning `None` retires a pending goal.
+
+Use `horizon(NonZeroUsize)` above one to request an ordered JSON array of
+milestones bounded by the remaining capacity. Each item has a target and a
+request. Approval and insertion apply to the whole batch. Each milestone
+requires acceptance of its predecessor. Rejection blocks its dependents.
+
 ### Model-assisted goals
 
 `Planner::new(service, objective, allowed).start(revisions).await?.plan(world)?`
@@ -868,6 +1280,15 @@ and permissions. See the [planning tests](crates/xihe-ecs-agent/tests/team.rs).
 
 ## SQLite checkpoints
 
+Call `checkpoint.encrypted(key)?` with 32 host-managed random bytes before
+cloning or installing a SQLite or PostgreSQL checkpoint. Keep keys outside
+the database. Encrypted payloads use AES-256-GCM with a fresh nonce and
+authenticated slot name. To rotate a key, restore with the old handle and
+save to a fresh slot under the new key. Protect old snapshots separately.
+Queue prompts, results, effect markers, agent names in those markers,
+and other database metadata remain outside this
+payload encryption. Use a trusted store and enforce access control.
+
 Enable `persist` and register the checkpoint as the last system for automatic
 saves at frame boundaries. It applies queued ECS commands before the frame
 snapshot. Use a separate slot for each active run and clone the checkpoint
@@ -880,7 +1301,7 @@ caller drops the acknowledgement future. The worker drains the queue and
 exits once all handles and World bindings are released.
 
 ```rust
-use xihe::{SqliteCheckpoint, SystemSpec};
+use xihe_ecs_agent::{SqliteCheckpoint, SystemSpec};
 
 let checkpoint = SqliteCheckpoint::open("runs.sqlite", "team")?;
 app.add_system(SystemSpec::new("checkpoint", checkpoint.clone()));
@@ -950,7 +1371,7 @@ starts two local processes using temporary certificates, a SQLite queue and
 a mock model. It uses the loopback interface and needs no API key.
 
 ```bash
-cargo run -p xihe --features cluster --example cluster
+cargo run -p xihe-ecs-agent --features cluster --example cluster
 ```
 
 1. Open a `Coordinator` with a durable SQLite path and a lease duration from
@@ -988,7 +1409,128 @@ This handles process restarts and endpoint outages while the database is
 available. Storage replication and host-level failover require separate
 infrastructure.
 
+Use `KnowledgeBridge::new(worker, team, key, quorum)` to share a short
+reviewed value within a certificate capability. Allow its `topic()` on
+the coordinator. Publishing requires two local supporting tasks and a
+host disclosure check. Adopting the majority result requires an independent
+local verification and a locally accepted experience. Use a new topic
+when changing trusted membership. Automatic team formation can reassign
+a discovered worker after a capability change. It clears old votes and
+avoids rescoring historical work in the new role. Busy members stay
+enrolled and are excluded from the preferred-worker ranking.
+
+Use `Negotiation::new(session, rounds, quorum, window)` with a fresh
+session name and register its `topics()` on every coordinator. Run the
+participants concurrently. Each authenticated member may vote once per
+round. The host can revise its proposal after each window. A tie returns
+no suggestion. Only an independently verified final suggestion is returned.
+The coordinator stores the deadline, duration and votes for each round.
+Late votes cannot alter a completed decision. A premature consensus query
+returns no decision. Set the window long enough to accommodate network delay.
+
+`TeamFormation::flexible()` selects the lowest estimated cost among permitted
+roles for workers with several offers. `StrategyCouncil` starts a negotiation
+after a host-defined number of local observations. Chain `then(reviews,
+session)` with distinct topics to require additional local evidence for
+each subsequent negotiation. Only authorized
+strategy IDs are eligible. An accepted recommendation contributes at most
+one prior vote and expires after eight local reviews. The router does not
+persist recommendations or count them as observations. If the router is
+replaced while a negotiation is running, its successor discards the response.
+
+A coordinator can enqueue `TrainingJob::job()` for a separate training
+capability. The trainer uses `TrainingJob::parse`, authorizes the dataset
+and parent version locally, and returns an immutable artifact ID.
+`Coordinator::release_training` requires a finished job, independent
+host approval and an unchanged parent revision. Inference workers read
+`RemoteWorker::model_version()` for their certified capability and verify
+the corresponding artifact locally. The queue distributes jobs and IDs.
+The host provides artifact storage, model loading and any tensor distribution.
+
+`Coordinator::rollback_training(capability, &current, &previous, approved)`
+checks a prior revision and artifact ID against that capability's history.
+The host must approve the artifact again. The operation atomically advances
+the revision while restoring the previous ID. A concurrent release or stale
+rollback returns `None`. SQLite and PostgreSQL record displaced revisions
+from the first change made with this schema.
+
+Use `StrategyCouncil::on_failures` to trigger negotiations on new failed
+reviews or execution errors. Configured follow-up sessions each need fresh
+evidence. The router checkpoint stores completed session watermarks.
+Reinstall the same sessions, thresholds and authorization after restart.
+Unfinished sessions use the coordinator's existing deadline and votes.
+Pair this with `TeamFormation::flexible()` for load-sensitive role changes.
+
+`KubernetesDeployment::new(absolute_kubectl_path, namespace, deployment,
+capability)` binds one existing deployment to a replica policy. Use
+`follow` with an elected coordinator, a policy and a stop token. The adapter
+uses the host's configured kubectl context. It checks resource versions
+and writes the leader epoch and replica count in a single JSON Patch.
+Every interval it checks actual replicas and skips writes when the epoch
+and count already match. `Coordinator::reconcile_capacity` also accepts
+host-sampled `Utilization`. The larger of resource and queue demand sets
+the target within policy bounds, subject to the scale-down window.
+Give the controller get and patch access only to the intended deployment.
+Provision worker certificates separately. A stale term or concurrent edit
+stops this controller so the supervisor can reconcile again.
+
+Use `with_metrics(selector, millicores, memory_mib, target_percent)` for
+per-pod CPU and memory budgets. The selector must isolate the intended
+workers. Grant access to pod metrics in that namespace. A failed metrics
+command stops reconciliation. An empty result leaves queue demand in
+control. `CapacityWatcher` follows `ClusterDriver::failover_handle().subscribe()`
+and adjusts only existing remote offers using pending work per worker or
+the host's offline penalty.
+
+To check a real deployment, label each worker pod with its unique enrolled
+name under `xihe.runtime/worker` or specify `--worker-label`. The following
+probe reads pods and metrics, then matches Ready pods against the coordinator's
+live identities. It requires two distinct node names by default. It submits
+no jobs and issues no Kubernetes patches. The first monitor call enables
+event retention. This check covers placement and visibility. Test failover
+and scaling separately on an isolated deployment.
+
+```sh
+python3 -B scripts/check_deployment.py --kubectl /absolute/path/to/kubectl \
+  --context staging --namespace xihe --selector app=worker \
+  --config /private/controller.json --capability qa
+```
+
+Pass `--samples 10 --interval 30 --require-replacement` to watch an
+operator-initiated rollout. Every sample must satisfy the node and metrics
+checks. A Ready worker identity must appear under a different pod UID
+during the window. The command makes no cluster changes and cannot verify
+what happened between samples or whether jobs were replayed.
+Add `--scale-by 2` to require at least two more Ready workers than the
+initial count, followed by a return to that count or lower. Use at least
+three samples. A truncated monitor snapshot fails the check. Replica counts
+alone cannot identify what triggered a change.
+
 ### Process failover
+
+`Coordinator::supervise` waits for leadership, renews it and cancels its
+host future on leadership loss. Use the supplied term-bound handle for all
+writes. Restart a cancelled task only from durable state. The worker API
+`serve_scaled(stop, idle, min, max, execute)` expands when it claims work and
+contracts on empty polls. The host supplies both bounds. Stop drains work
+already in flight. This adjusts pull concurrency within a process.
+
+For process-level scaling, run `Coordinator::autoscale` under the elected
+primary. `ReplicaPolicy` maps pending and running jobs to replica counts
+between host-defined bounds. It can start at zero, expands immediately and
+waits for sustained low demand before scaling down. The host supplies an
+idempotent deployment callback that checks the current epoch and drains
+workers safely. The library does not provision machines or store cloud keys.
+
+`Coordinator::with_topics` enables specific short knowledge keys. Workers
+call `vote(topic, value, revision)` and `consensus(topic, quorum)`. Values are
+scoped by the capability mapped from the authenticated certificate. Each
+identity has one vote per topic. Revisions must strictly increase. A value
+needs a strict majority of the voters and at least two distinct identities.
+Give a new membership a new topic name. Only share sanitized facts and
+validate any result before using it as evidence. The runtime does not inject
+votes into a prompt. Use `SkillPublisher::resumable` for one publisher per
+capability with database-assigned monotonic revisions.
 
 Processes using the same local SQLite database can opt into exclusive
 leadership with `campaign(node, ttl)` or `wait_primary(node, ttl, stop)`.
@@ -1039,8 +1581,41 @@ replay, stops the primary, promotes the replica and verifies the recovered
 jobs, checkpoint, execution intents and publication ordering.
 
 ```sh
-cargo test -p xihe --features postgres --lib physical_standby_recovers_jobs_and_fences_old_attempts -- --ignored
+cargo test -p xihe-ecs-agent --features postgres --lib physical_standby_recovers_jobs_and_fences_old_attempts -- --ignored
 ```
+
+### Coordinator takeover drill
+
+```sh
+cargo build -p xihe-ecs-agent --features postgres --example failover --bin xihe-mcp
+python3 -B scripts/failover.py
+```
+
+The [drill](scripts/failover.py) needs PostgreSQL binaries, OpenSSL and
+a Unix host. It creates a disposable private database, two coordinators
+and a worker on loopback. It terminates the first coordinator with two
+jobs leased, then checks the new term and 16 exact results. A dedicated
+control identity checks MCP submission, cancellation and retry across
+takeover.
+
+For a multi-host exercise, build the same [probe](crates/xihe-ecs-agent/examples/failover.rs).
+Both coordinators require a dedicated test database in `XIHE_PROBE_DATABASE_URL`.
+Provide DER leaf certificates `server.der` and `worker.der` on all nodes.
+Provide PKCS#8 DER `server-key.der` only on coordinators and `worker-key.der`
+only on the worker. Use the same fresh run ID and server identity.
+Use socket addresses including ports. Start one coordinator per host and
+a worker on another host. Stop the elected process during execution and
+check that the successor prints `verified=16`. Stop the worker with Ctrl-C.
+
+```sh
+failover coordinator DIR NODE_NAME LISTEN_ADDRESS RUN_ID
+failover worker DIR SERVER_DNS_NAME FIRST_ADDRESS SECOND_ADDRESS
+```
+
+When a checkpoint write fails, `Coordinator::reservations(age)` lists
+unactivated job IDs old enough to investigate. Restore the owning run
+first. Only call `abandon_reservation(id)` after confirming that the run
+was abandoned. This preserves the business key and prevents reactivation.
 
 ### Mixed task graphs
 
@@ -1056,10 +1631,21 @@ Install `ClusterDriver::new(&app, coordinator, run_id, poll_interval)` in
 place of `GraphDriver`. Use a fresh run ID for each distinct graph. Restore
 with the same ID and queue. Generated job IDs encode the run, goal offset,
 node and attempt as JSON and must fit the queue's 128-byte ID limit.
+When a checkpoint is installed, the driver reserves the job IDs in a
+non-claimable state, saves the graph's dispatch intent, then activates exact
+matches. A failed checkpoint can leave unclaimed reservations. Resume with
+the same run ID, job data and queue. Losing the checkpoint and queue together
+requires external recovery. Direct submissions without checkpoints retain
+their original queue semantics.
 Background watchers deliver results through the external command queue.
 After starting the graph with a normal frame, drive `run_events` for
 asynchronous completions. Stopping local observation leaves submitted
-jobs in the durable queue. See the [recovery test](crates/xihe-ecs-agent/tests/cluster.rs).
+jobs in the durable queue. Recovery checks job ID, capability, prompt and
+attempt budget. An already dispatched job is queried without resubmission.
+Continuous absence or transport loss ends with an unknown-outcome error
+after the reconciliation window (60 seconds by default). Inspect external
+effects before any manual retry. Configure this window with
+`ClusterDriver::with_reconciliation_timeout`. See the [recovery test](crates/xihe-ecs-agent/tests/cluster.rs).
 
 A trusted coordinator can publish a quorum-verified sequence with
 `sync_skill(capability, &library)`. Call it again after withdrawal to remove
@@ -1077,7 +1663,7 @@ dispatched together share one polling task.
 Enable `app.schedule_mut().profile_frames(true)` and read `frame_timing()`
 for the last successful schedule duration, time spent selecting due systems
 and their count. To run the offline 10,000-entity notification workload use
-`cargo test -p xihe --test event_runtime profile_sparse -- --nocapture`.
+`cargo test -p xihe-ecs-agent --test event_runtime profile_sparse -- --nocapture`.
 This workload measures component updates and excludes inference.
 
 The [scale workload](crates/xihe-ecs-agent/examples/scale.rs) checks 1,000
@@ -1088,29 +1674,108 @@ Its arguments are minimum task count and optional minimum duration in seconds.
 Both workloads run offline.
 
 ```sh
-cargo run --offline -p xihe --example scale -- 50
-cargo run --offline -p xihe --features persist --example soak -- 100000
+cargo run --offline -p xihe-ecs-agent --example scale -- 50
+cargo run --offline -p xihe-ecs-agent --features persist --example soak -- 100000
 ```
 
 ## Runtime metrics
 
 Call `RuntimeMonitor::observe` after each task with an observer snapshot,
 elapsed time and success flag. The last 128 tasks determine P95 latency
-and failure rate. The Desktop timing panel shows this window, token counts
-and tool refusals. It warns when P95 exceeds 60 seconds or unsuccessful
-tasks exceed 10%. Cancellations count as unsuccessful.
+and failure rate.
 
 To opt into file export, set `XIHE_METRICS_DIR` to a private existing
-directory, one writer per directory. Desktop and the soak example publish
+directory, one writer per directory. The soak example publishes
 numeric `xihe.json` and Prometheus textfile `xihe.prom` snapshots. Each
 file is replaced atomically. Check `xihe_last_update_seconds` for staleness.
 The following command exercises the offline workload for at least 24 hours
-and at least 100,000 tasks. The example restores its in-memory SQLite
-checkpoint every 250 tasks.
+and at least 100,000 tasks. The example restores an encrypted temporary SQLite
+checkpoint every 250 tasks. It uses a public test key with synthetic data.
+Pass 259200 seconds for a 72-hour run.
 
 ```sh
-cargo run --offline -p xihe --features persist --example soak -- 100000 86400
+cargo run --offline -p xihe-ecs-agent --features persist --example soak -- 100000 86400
 ```
+
+The [relay workload](crates/xihe-ecs-agent/examples/relay.rs) delivers a
+message from each resident ReactAgent to its successor at the frame boundary.
+It verifies the sender and delivery count for every recipient. It exercises
+ECS messaging without LLM inference. Set `XIHE_RELAY_P95_US` on a calibrated
+runner to enforce an upper limit on batch latency.
+
+```sh
+cargo run --offline -p xihe-ecs-agent --example relay -- 1000000 1000
+```
+
+The [endurance runner](scripts/endurance.py) samples child RSS, checks
+progress and verifies the restore count. It requires `ps` on macOS or Linux.
+Use a new output directory. Each run writes samples, metrics and a report.
+Pass `--pause-ms 1000` to wait a second after each 250-task restore for a
+lower write rate. The runner rejects gaps longer than the stall budget,
+regressing counters, incorrect call counts and missing recovery evidence.
+When an RSS limit is set, allow time for at least one sample.
+
+```sh
+cargo build --release -p xihe-ecs-agent --features persist --example soak
+python3 -B scripts/endurance.py target/soak-24h --seconds 86400 --max-rss-kib 262144
+```
+
+### Repeating local validation
+
+Run `python3 -B scripts/validation_cycles.py target/cycles --rounds 20`
+from the repository root with the transformer test dependencies and cached
+Cargo dependencies. The runner builds the test binaries offline and uses
+loopback sockets and disposable databases. Each pass changes the cold
+student initialization and active worker count. It tests learning, durable
+review, memory updates, autonomous study, negotiation, remote recovery,
+routing and a short mock workload. It records each stage in a fresh JSONL
+file and exits unsuccessfully if any stage fails. Repeating these local
+checks does not establish long-duration stability or multi-host availability.
+
+For stages 79–88 run `python3 -B scripts/validation_cycles.py target/cycles-79 --stages 79-88 --rounds 20`.
+Each pass uses new synthetic dependency chains, checks both valid and reversed
+orders against the MCP validator, resumes an interrupted fit, and runs two
+Gloo processes on loopback. It also exercises topic discovery, withdrawal,
+strategy selection, council recovery, session restore, console controls and
+the deployment checks with fixture data. Run the local model and live
+deployment checks separately.
+
+### Coordinated session recovery and operator console
+
+With `persist` enabled, start the Python client with `session_db` pointing
+to a private SQLite file. The file holds conversation data. Use a separate
+file per trust domain. Keep the same runtime settings, campaign and pipeline
+when restarting. Call `xihe_recovery.save(client, study, pipeline)` between
+tasks. It writes a new ECS slot before committing its pointer in the pipeline
+database. Call `xihe_recovery.restore(client, study, pipeline)` on a fresh
+MCP session. It checks the study store, budget counter, runtime settings,
+model and withdrawal generation first. Current pause and revocation decisions
+take precedence over older checkpoints. If the model changed, create a fresh
+recovery point. Old slots remain in the private file for host-managed retention.
+The host must serialize MCP commands and checkpoint operations.
+
+`xihe_console.server` accepts optional study, pipeline, strategies, cluster
+and metrics inputs. Pass a dedicated monitor client for cluster visibility.
+The generated loopback URL grants access to this view and to study pause and
+resume controls. Keep the URL private. The host controls the lifetime of the
+study worker. When using the blocking `run` helper, a pause ends its current
+run. A host that polls `tick` can resume directly.
+
+```python
+from xihe_console import server
+
+httpd, url = server(study=study, pipeline=pipeline, metrics=metrics_directory)
+try:
+    print(url)
+    httpd.serve_forever()
+finally:
+    httpd.server_close()
+```
+
+The view refreshes every five seconds. It shows topic labels, parent links,
+source counts, model lineage, experiments and worker activity. Raw questions,
+answers and source URLs are omitted. Use `render(snapshot(...))` for a static
+HTML export without controls.
 
 ## Local MCP and Python SDK
 
@@ -1118,7 +1783,7 @@ Build the [stdio server](crates/xihe-ecs-agent/src/bin/xihe-mcp.rs) and
 run the [Python client](sdk/python/xihe.py) test from the repository root.
 
 ```sh
-cargo build --offline -p xihe --bin xihe-mcp
+cargo build --offline -p xihe-ecs-agent --bin xihe-mcp
 python3 -B sdk/python/test_xihe.py
 ```
 
@@ -1134,9 +1799,86 @@ the host-configured directory and accepts no path arguments. The Python
 client exposes `plan`, `validate`, `simulate` and `metrics` with only the
 standard library. These operations cannot invoke production tools or models.
 
+To enable a fifth tool, `xihe_runtime`, start the binary with
+`--runtime-demo` or build with `--features openai` and start it with
+`--local PORT MODEL_ID`. The latter uses a fixed loopback endpoint and
+`XIHE_LOCAL_TOKEN` when provided. Set `--max-output-tokens N` for a positive
+per-request budget, or pass `max_output_tokens=N` to the Python client.
+Rust callers can use `ReactAgent::with_output_limit`. A truncated, filtered
+or aborted response fails before tool execution and still counts billed
+tokens. Blank final text is a failure. Each process has one isolated agent with
+only the echo tool, a six-turn limit and a 60-second task deadline.
+The stdio client can read answers and provide feedback. Grant access only
+to a trusted client. Calls are synchronous and cancellation occurs between
+calls. The client cannot choose a service URL.
+
+```python
+from xihe import Xihe
+
+with Xihe("target/debug/xihe-mcp", demo=True) as client:
+    task = client.submit("hello")
+    result = client.run(frames=8)
+    client.feedback(task, result["answer"] == "ok")
+    print(client.runtime()["learning"])
+```
+
+Use `cancel(task)`, `rollback()` and `reset()` for the current session.
+`local=(port, model)` selects a host-managed model when launching the client.
+
+### Cluster control
+
+Build `xihe-mcp` with `cluster` and start it with
+`--cluster EXISTING_QUEUE_DB CAPABILITY`. Add `--allow-submit` only for
+trusted clients. The tool `xihe_cluster` accepts `capacity`, `status` and
+optionally `submit`. The Python client accepts `cluster=(path, capability)`
+and `allow_submit=True`. Call `capacity()`, `job(id)` or `dispatch(id, prompt)`.
+Job IDs are scoped to this interface and capability. The combined JSON key
+must fit 128 bytes. Status excludes prompts and outputs.
+
+The file-based interface uses an existing single-coordinator SQLite queue. Status reads can expire leases. For elected SQLite or
+PostgreSQL, construct `ClusterControl::new` in the current leader process.
+
+The control interface also supports `--remote-cluster CONFIG CAPABILITY`
+for a running coordinator. On the server, enroll a dedicated certificate
+and configure `with_controller(name, capability, ControlPermissions { submit,
+manage })` on every leader candidate. A controller cannot claim jobs or
+vote. The server checks both identity and capability for every operation.
+The host JSON config includes `address`, `server`, `ca`, `certificate`,
+`key` and an optional list of `standby` addresses. Use a matching server
+DNS name and DER credentials. The Python client takes
+`remote_cluster=(config, capability)`.
+
+Management requires `--allow-manage` or `allow_manage=True` on the client
+and explicit management permission on a remote server. `cancel_job(id)` marks queued or running work as failed
+and blocks stale completions. External effects can still finish.
+`retry_job(id, new_id)` copies a failed job to a fresh key. Check that the
+operation tolerates repeated execution before retrying.
+
+Use `grant_controller(name, capability, ControlGrants { ... })` to grant
+submit, cancel, retry and monitor independently. The legacy manage grant
+includes cancel and retry. On the client side, enable only the actions
+needed by the operator.
+
+| Action | MCP flag | Python keyword |
+| --- | --- | --- |
+| Submit | `--allow-submit` | `allow_submit=True` |
+| Cancel | `--allow-cancel` | `allow_cancel=True` |
+| Retry | `--allow-retry` | `allow_retry=True` |
+| Monitor | `--allow-monitor` | `allow_monitor=True` |
+
+`monitor(after=0)` starts retention for this capability on first use.
+SQLite and PostgreSQL triggers keep the latest 4,096 state transitions.
+The database initializer needs permission to install triggers. Each page
+contains at most 64 events, a cursor, a gap flag and up to 256 workers
+seen within 60 seconds. `workers_more` indicates a truncated worker list. Worker names and running counts are visible.
+Prompts and outputs are excluded. On a gap, refresh the current state
+before resuming from the returned cursor. Python `events(after=cursor)`
+polls and raises on gaps.
+
 ## Features
 
-- `openai` — the HTTP provider in `xihe::agent_llm`
+- `openai` — the HTTP provider in `xihe_ecs_agent::agent_llm`
+- `wasm` — tested JSON transformations with a host-supplied Node executable
 - `hitl` — a terminal approver for tools that require a person
 - `persist` — JSONL memory snapshots and SQLite task checkpoints
 - `cluster` — SQLite job coordination and mutual TLS transport, includes `persist`

@@ -3070,3 +3070,55 @@ fn independent_agent_writebacks_share_no_exclusive_resources() {
             .conflicts(&Access::write_resource::<TaskGraph>())
     );
 }
+
+#[tokio::test]
+async fn incomplete_generation_never_dispatches_or_creates_a_success() {
+    use crate::agent_llm::FinishReason;
+    for reason in [
+        FinishReason::Length,
+        FinishReason::ContentFilter,
+        FinishReason::Aborted,
+        FinishReason::Stop,
+    ] {
+        let mut response = GenerationResponse::text("  ");
+        if reason != FinishReason::Stop {
+            response =
+                response.with_tool_calls(vec![ToolCall::new("1", "echo", json!({"text":"bad"}))]);
+        }
+        response.finish_reason = Some(reason);
+        response.usage = crate::agent_llm::TokenUsage::new(7, 11);
+        let mut registry = ToolRegistry::new();
+        registry.register(EchoTool);
+        let agent = ReactAgent::new("w", "")
+            .with_output_limit(1024.try_into().unwrap())
+            .ask("q");
+        assert_eq!(
+            agent.build_request(vec![]).params.max_output_tokens,
+            Some(1024)
+        );
+        let ctx = world_with(
+            MockProvider::with_script([Reply::Response(response)]),
+            registry,
+            agent,
+        );
+        ctx.world.write().await.insert_resource(Observer::new());
+        React::new().run(ctx.clone()).await.unwrap();
+        let observer = ctx
+            .world
+            .read()
+            .await
+            .resource::<Observer>()
+            .unwrap()
+            .clone();
+        assert!(observer.events().iter().any(|e| matches!(
+            &e.kind, EventKind::Model {
+                input_tokens: 7, output_tokens: 11, failed: true, model, ..
+            } if !model.is_empty()
+        )));
+        let a = only_agent(&ctx).await;
+        assert_eq!(a.status(), AgentStatus::Failed);
+        assert_eq!(a.spend().tool_calls, 0);
+        assert_eq!(a.turns(), 1);
+        assert!(a.answer().is_none());
+    }
+}

@@ -8,7 +8,7 @@ use crate::ecs_core::component::Message;
 /// 因此除非驱动器在阶段之间调用 [`Events::update`]，系统无法对
 /// 同一帧内产生的事件作出反应。
 ///
-/// 异步系统通常更偏好 `xihe::ecs_schedule` 中的总线，它能跨帧边界存活；
+/// 异步系统通常更偏好 `xihe_ecs_agent::ecs_schedule` 中的总线，它能跨帧边界存活；
 /// `Events` 则是用于 `&mut World` 阶段（如启动与拆卸）的廉价选择。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Events<E: Message> {

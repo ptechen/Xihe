@@ -34,17 +34,28 @@ impl Goal {
     pub fn plan(self, world: &World) -> SysResult<TaskGraph> {
         self.scoped(world, None)
     }
-    fn scoped(
+    pub(super) fn scoped(
         self,
         world: &World,
         allowed: Option<std::collections::BTreeSet<String>>,
     ) -> SysResult<TaskGraph> {
-        let mut graph = TaskGraph::plan_scoped(
+        self.available(world, allowed, &HashSet::new(), None)
+    }
+    pub(super) fn available(
+        self,
+        world: &World,
+        allowed: Option<std::collections::BTreeSet<String>>,
+        occupied: &HashSet<String>,
+        candidates: Option<&std::collections::BTreeSet<Entity>>,
+    ) -> SysResult<TaskGraph> {
+        let mut graph = TaskGraph::plan_available(
             world,
             self.first.target.clone(),
             self.first.request.clone(),
             self.revisions,
             allowed,
+            occupied,
+            candidates,
         )?;
         graph.progress = Some(GoalProgress {
             current: self.first,
@@ -108,7 +119,7 @@ pub struct GoalProgress {
     #[serde(default)]
     pub(super) agenda_id: Option<u64>,
     #[serde(default)]
-    objective: Option<String>,
+    pub(super) objective: Option<String>,
     budget: usize,
     pub(super) used: usize,
     history: Vec<PlanRevision>,
@@ -195,14 +206,23 @@ impl TaskGraph {
             Verification::Continue(next) => {
                 p.used = revision + 1;
                 let allowed = self.goal.as_ref().and_then(|g| g.allowed.clone());
-                match TaskGraph::plan_scoped(
-                    world,
-                    next.target.clone(),
-                    next.request.clone(),
-                    p.budget - p.used,
-                    allowed,
-                ) {
+                let plan = self
+                    .retry_candidates(world, &next.target, allowed.as_ref())
+                    .and_then(|ids| {
+                        TaskGraph::plan_available(
+                            world,
+                            next.target.clone(),
+                            next.request.clone(),
+                            p.budget - p.used,
+                            allowed,
+                            &HashSet::new(),
+                            Some(&ids),
+                        )
+                    });
+                match plan {
                     Ok(mut graph) => {
+                        graph.retry_index = self.retry_index.take();
+                        graph.priority = self.priority;
                         graph.cluster_run = self.cluster_run.clone();
                         *self = graph;
                         p.current = next;
@@ -266,10 +286,33 @@ impl System for GoalDriver {
         }
     }
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
+        let ids = ctx
+            .world
+            .with_resource::<TaskGraph, _>(|g| match g {
+                Some(g) if !g.parallel.is_empty() => g
+                    .parallel
+                    .iter()
+                    .filter(|(_, child)| child.awaiting_verification())
+                    .map(|(&id, _)| Some(id))
+                    .collect(),
+                _ => vec![None],
+            })
+            .await;
+        for id in ids {
+            self.verify_one(&ctx, id).await?;
+        }
+        Ok(())
+    }
+}
+impl GoalDriver {
+    async fn verify_one(&self, ctx: &SystemContext, id: Option<u64>) -> SysResult {
         let Some((stamp, evidence)) = ctx
             .world
             .with_resource::<TaskGraph, _>(|g| {
-                let g = g?;
+                let g = match id {
+                    None => g?,
+                    Some(id) => g?.parallel.get(&id)?,
+                };
                 let (stamp, mut evidence) = g.evidence()?;
                 if let Reviewer::Model(planner, _) = &self.reviewer
                     && (g.progress.as_ref()?.objective.as_ref() != Some(&planner.objective)
@@ -303,8 +346,8 @@ impl System for GoalDriver {
         };
         let mut access = Access::write_resource::<TaskGraph>()
             .and_write_resource::<Work>()
-            .and_read_component::<ReactAgent>()
-            .and_read_component::<WorkerProfile>();
+            .and_tracked_component::<ReactAgent>()
+            .and_tracked_component::<WorkerProfile>();
         let mut rating = None;
         if let (Some(cost), Ok(e)) = (&self.cost, &evidence)
             && let Some((spend, elapsed)) = e.receipt
@@ -326,6 +369,15 @@ impl System for GoalDriver {
             .with_existing(&access, |world| {
                 let Some(slot) = world.resource_mut::<TaskGraph>() else {
                     return;
+                };
+                let slot = match id {
+                    None => slot,
+                    Some(id) => {
+                        let Some(g) = slot.parallel.get_mut(&id) else {
+                            return;
+                        };
+                        g
+                    }
                 };
                 if !slot.awaiting_verification()
                     || !slot
@@ -351,8 +403,15 @@ impl System for GoalDriver {
                     profile.record(&e.goal.target, accepted, cost, elapsed);
                 }
                 let wake = graph.decide(world, decision);
-                *world.resource_mut::<TaskGraph>().unwrap() = graph;
-                if let Some(work) = world.resource_mut::<Work>() {
+                let root = world.resource_mut::<TaskGraph>().unwrap();
+                if let Some(id) = id {
+                    root.parallel.insert(id, graph);
+                } else {
+                    *root = graph;
+                }
+                if (id.is_none() || wake)
+                    && let Some(work) = world.resource_mut::<Work>()
+                {
                     work.set_owned("task_graph", wake, "task_graph");
                 }
             })
@@ -375,9 +434,9 @@ pub enum Assessment {
 
 /// 保留原始能力范围的模型规划结果。
 pub struct PlannedGoal {
-    objective: String,
-    goal: Goal,
-    allowed: std::collections::BTreeSet<String>,
+    pub(super) objective: String,
+    pub(super) goal: Goal,
+    pub(super) allowed: std::collections::BTreeSet<String>,
 }
 impl PlannedGoal {
     /// 递归分解时，所有隐式依赖和重试都受相同的白名单约束。
@@ -465,6 +524,63 @@ impl Planner {
         Ok(goal)
     }
 
+    pub(super) async fn milestones(
+        &self,
+        revisions: usize,
+        limit: usize,
+    ) -> SysResult<Vec<PlannedGoal>> {
+        if self.objective.trim().is_empty()
+            || self.allowed.is_empty()
+            || self.allowed.iter().any(|s| s.trim().is_empty())
+        {
+            return Err(invalid("invalid objective"));
+        }
+        use crate::agent_llm::ChatMessage;
+        let prompt = serde_json::json!({"objective":self.objective,"allowed":self.allowed,"max_steps":limit});
+        let reply=tokio::time::timeout(self.timeout,self.service.client().complete(vec![
+            ChatMessage::system("Propose an ordered sequence of independently verifiable milestones for the objective. Each requires acceptance of the previous one. Return only a JSON array of objects with two strings, target (allowed capability) and request. No tools."),
+            ChatMessage::user(prompt.to_string())])).await.map_err(|_|invalid("planner timeout"))?.map_err(|_|invalid("planner failed"))?;
+        if reply.content.len() > 16384
+            || !reply.tool_calls.is_empty()
+            || !matches!(
+                reply.finish_reason,
+                None | Some(crate::agent_llm::FinishReason::Stop)
+            )
+        {
+            return Err(invalid("invalid milestones"));
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Step {
+            target: String,
+            request: String,
+        }
+        let steps: Vec<Step> =
+            serde_json::from_str(&reply.content).map_err(|_| invalid("invalid milestones"))?;
+        if steps.is_empty() || steps.len() > limit {
+            return Err(invalid("milestone limit"));
+        }
+        let mut seen = HashSet::new();
+        steps
+            .into_iter()
+            .map(|s| {
+                if !self.allowed.contains(&s.target)
+                    || s.request.trim().is_empty()
+                    || !seen.insert((s.target.clone(), s.request.clone()))
+                {
+                    return Err(invalid("invalid or repeated milestone"));
+                }
+                Ok(PlannedGoal {
+                    objective: self.objective.clone(),
+                    allowed: self.allowed.clone(),
+                    goal: Goal {
+                        first: SubGoal::new(s.target, s.request),
+                        revisions,
+                    },
+                })
+            })
+            .collect()
+    }
     /// 先生成初始子目标，随后用 PlannedGoal::plan 将它展开为注册过的依赖图。
     pub async fn start(&self, revisions: usize) -> SysResult<PlannedGoal> {
         Ok(PlannedGoal {

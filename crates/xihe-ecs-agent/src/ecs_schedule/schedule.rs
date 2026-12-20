@@ -531,8 +531,10 @@ impl Schedule {
             .flat_map(Stage::systems_mut)
             .filter_map(|spec| {
                 let period = spec.period?;
+                let timer = matches!(period,Period::Time(t) if !t.is_zero())
+                    && spec.system.wake_when_idle();
                 if self.failed.contains(spec.label.as_ref())
-                    || spec.system.deferred_wakes()?.is_empty()
+                    || (!timer && spec.system.deferred_wakes()?.is_empty())
                 {
                     return None;
                 }

@@ -54,7 +54,7 @@ impl Period {
 /// tokio worker 上的原因。
 ///
 /// ```
-/// use xihe::ecs_schedule::{system, Access, SystemContext, SysResult};
+/// use xihe_ecs_agent::ecs_schedule::{system, Access, SystemContext, SysResult};
 ///
 /// #[derive(Default)]
 /// struct Ticks(u64);
@@ -77,6 +77,11 @@ pub trait System: Send + Sync {
     /// 想要被并行化的系统必须主动选择。
     fn access(&self) -> Access {
         Access::exclusive()
+    }
+
+    /// 需要主动唤醒休眠中的事件驱动器。仅适用于非零时间周期。
+    fn wake_when_idle(&self) -> bool {
+        false
     }
 
     /// 供调度器使用的可选节奏覆盖。
@@ -239,7 +244,7 @@ impl fmt::Debug for FnSystem {
 /// 闭包接收一个拥有的 [`SystemContext`]：
 ///
 /// ```
-/// use xihe::ecs_schedule::{system, SystemContext};
+/// use xihe_ecs_agent::ecs_schedule::{system, SystemContext};
 ///
 /// let greet = system("greet", |ctx: SystemContext| async move {
 ///     assert!(ctx.frame_number() < 1_000_000);

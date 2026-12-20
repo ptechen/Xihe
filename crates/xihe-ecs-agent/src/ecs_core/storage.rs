@@ -3,6 +3,46 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Cursor {
+    epoch: Option<Arc<()>>,
+    next: u64,
+}
+
+#[derive(Default)]
+struct Writes {
+    epoch: Arc<()>,
+    next: u64,
+    recent: std::collections::VecDeque<Entity>,
+}
+
+impl Clone for Writes {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Writes {
+    fn invalidate(&mut self) {
+        Arc::make_mut(&mut self.epoch);
+        self.recent.clear();
+        self.next = 0;
+    }
+    fn record(&mut self, entity: Entity) {
+        if self.next == u64::MAX {
+            self.invalidate();
+        }
+        if Arc::strong_count(&self.epoch) > 1 {
+            if self.recent.len() == 4096 {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(entity);
+            self.next += 1;
+        }
+    }
+}
 
 use super::{
     Shard,
@@ -60,6 +100,7 @@ pub trait Storage: Any + Send + Sync {
 /// 且按实体索引查找从不遍历整个存储。
 #[derive(Clone)]
 pub struct SparseSet<T> {
+    writes: Writes,
     stride: usize,
     sparse: Vec<Option<u32>>,
     dense: Vec<(Entity, T)>,
@@ -75,6 +116,7 @@ impl<T> SparseSet<T> {
     /// 创建一个空存储。
     pub fn new() -> Self {
         Self {
+            writes: Writes::default(),
             stride: 1,
             sparse: Vec::new(),
             dense: Vec::new(),
@@ -87,6 +129,28 @@ impl<T> SparseSet<T> {
             stride: Shard::COUNT,
             ..Self::new()
         }
+    }
+
+    // 多个读者独立消费。结构变化、批量写入或读者落后时完整重建。
+    pub(crate) fn updates(
+        &self,
+        cursor: &mut Cursor,
+    ) -> Option<impl Iterator<Item = Entity> + '_ + use<'_, T>> {
+        let w = &self.writes;
+        let count = w.next.saturating_sub(cursor.next);
+        let valid = cursor
+            .epoch
+            .as_ref()
+            .is_some_and(|e| Arc::ptr_eq(e, &w.epoch))
+            && count <= w.recent.len() as u64;
+        cursor.epoch = Some(w.epoch.clone());
+        cursor.next = w.next;
+        valid.then(|| {
+            w.recent
+                .iter()
+                .skip(w.recent.len() - count as usize)
+                .copied()
+        })
     }
 
     /// 已存储组件的数量。
@@ -126,6 +190,7 @@ impl<T> SparseSet<T> {
 
     /// 插入 `value`，返回先前为 `entity` 存储的组件。
     pub fn insert(&mut self, entity: Entity, value: T) -> Option<T> {
+        self.writes.invalidate();
         self.grow(entity);
         match self.sparse[entity.index() as usize / self.stride] {
             Some(pos) => {
@@ -149,7 +214,9 @@ impl<T> SparseSet<T> {
     /// 对 `entity` 组件的独占访问。
     #[inline]
     pub fn get_mut(&mut self, entity: Entity) -> Option<&mut T> {
-        self.position(entity).map(|pos| &mut self.dense[pos].1)
+        let pos = self.position(entity)?;
+        self.writes.record(entity);
+        Some(&mut self.dense[pos].1)
     }
 
     /// `entity` 的组件及其 dense 位置。
@@ -161,6 +228,7 @@ impl<T> SparseSet<T> {
     /// 移除并返回 `entity` 的组件。
     pub fn remove(&mut self, entity: Entity) -> Option<T> {
         let pos = self.position(entity)?;
+        self.writes.invalidate();
         let last = self.dense.len() - 1;
         let moved = self.dense.swap_remove(pos);
         if pos != last {
@@ -180,12 +248,14 @@ impl<T> SparseSet<T> {
 
     /// 按 dense 顺序遍历 `(Entity, &mut T)`。
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, (Entity, T)> {
+        self.writes.invalidate();
         self.dense.iter_mut()
     }
 
     /// 借用 dense 位置 `index` 处的对。
     #[inline]
     pub fn slot_at_mut(&mut self, index: usize) -> Option<(Entity, &mut T)> {
+        self.writes.record(self.dense.get(index)?.0);
         self.dense
             .get_mut(index)
             .map(|(entity, value)| (*entity, value))
@@ -198,6 +268,7 @@ impl<T> SparseSet<T> {
 
     /// 取得每个已存储组件的所有权，使存储变空。
     pub fn drain(&mut self) -> std::vec::Drain<'_, (Entity, T)> {
+        self.writes.invalidate();
         self.sparse.clear();
         self.dense.drain(..)
     }
@@ -225,6 +296,7 @@ impl<T: Component> Storage for SparseSet<T> {
     }
 
     fn clear_storage(&mut self) {
+        self.writes.invalidate();
         self.sparse.clear();
         self.dense.clear();
     }
@@ -439,11 +511,26 @@ impl Storages {
         Box::new(entities.iter())
     }
 
-    pub(crate) fn edit<T: Component>(&mut self, mut f: impl FnMut(Entity, &mut T, &Self)) {
+    pub(crate) fn edit<T: Component>(&mut self, f: impl FnMut(Entity, &mut T, &Self)) {
+        self.edit_subset(None, f)
+    }
+    pub(crate) fn edit_subset<T: Component>(
+        &mut self,
+        selected: Option<&[Entity]>,
+        mut f: impl FnMut(Entity, &mut T, &Self),
+    ) {
         let id = TypeId::of::<T>();
         if let Some(mut view) = self.projections.remove(&id) {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                view.edit(|entity, value| f(entity, value, self));
+                if let Some(ids) = selected {
+                    for &entity in ids {
+                        if let Some(value) = view.get_mut(entity) {
+                            f(entity, value, self);
+                        }
+                    }
+                } else {
+                    view.edit(|entity, value| f(entity, value, self));
+                }
             }));
             self.projections.insert(id, view);
             if let Err(payload) = result {
@@ -451,6 +538,14 @@ impl Storages {
             }
         } else {
             self.with_taken::<T, _>(|set, others| {
+                if let Some(ids) = selected {
+                    for &entity in ids {
+                        if let Some(value) = set.get_mut(entity) {
+                            f(entity, value, others);
+                        }
+                    }
+                    return;
+                }
                 for (entity, value) in set.iter_mut() {
                     f(*entity, value, others);
                 }
@@ -587,4 +682,24 @@ mod tests {
             "storage must be reinserted even when the closure unwinds"
         );
     }
+}
+
+#[test]
+fn independent_cursors_fall_back_on_overflow_and_structural_edits() {
+    let mut s = SparseSet::shard();
+    let id = Entity::from_raw(0, 1);
+    s.insert(id, 0);
+    let mut fast = Cursor::default();
+    assert!(s.updates(&mut fast).is_none());
+    let mut slow = fast.clone();
+    for _ in 0..4100 {
+        *s.get_mut(id).unwrap() += 1;
+        assert_eq!(s.updates(&mut fast).unwrap().collect::<Vec<_>>(), vec![id]);
+    }
+    assert!(s.updates(&mut slow).is_none());
+    assert!(s.clone().updates(&mut slow).is_none());
+    s.iter_mut().next().unwrap().1 = 1;
+    assert!(s.updates(&mut fast).is_none());
+    s.remove(id);
+    assert!(s.updates(&mut fast).is_none());
 }

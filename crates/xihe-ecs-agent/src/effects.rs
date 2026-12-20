@@ -7,6 +7,11 @@ use crate::{Entity, WorldHandle, ecs_schedule::SysResult};
 /// 需要在外部副作用开始前完成的持久化操作。
 #[async_trait::async_trait]
 pub trait EffectSink: Send + Sync {
+    /// 在远程任务变为可领取前，保存当前任务图。非快照型工具屏障无需处理。
+    #[cfg(feature = "cluster")]
+    async fn prepare_dispatch(&self, _world: &WorldHandle) -> SysResult {
+        Ok(())
+    }
     /// 记录当前实体与任务的执行意图。失败时调用方必须放弃执行。
     async fn record(&self, world: &WorldHandle, entity: Entity, task_id: u64) -> SysResult;
 }

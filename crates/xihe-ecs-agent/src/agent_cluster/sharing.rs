@@ -7,16 +7,25 @@ pub struct SkillPublisher {
     coordinator: Coordinator,
     family: String,
     previous: Option<Option<crate::Skill>>,
-    next: u64,
+    next: Option<u64>,
 }
 impl SkillPublisher {
+    /// 单发布者模式，在协调器事务内递增持久化序号，进程重启不必重新配置序号。
+    pub fn resumable(coordinator: Coordinator, family: impl Into<String>) -> Self {
+        Self {
+            coordinator,
+            family: family.into(),
+            previous: None,
+            next: None,
+        }
+    }
     /// 起始序号应大于该任务族过去使用的发布序号。
     pub fn new(coordinator: Coordinator, family: impl Into<String>, first_revision: u64) -> Self {
         Self {
             coordinator,
             family: family.into(),
             previous: None,
-            next: first_revision,
+            next: Some(first_revision),
         }
     }
 }
@@ -44,14 +53,20 @@ impl System for SkillPublisher {
         else {
             return Ok(());
         };
-        self.coordinator
-            .sync_skill_at(&self.family, &library, self.next)
-            .await?;
+        if let Some(n) = self.next {
+            self.coordinator
+                .sync_skill_at(&self.family, &library, n)
+                .await?;
+            self.next = Some(
+                n.checked_add(1)
+                    .ok_or_else(|| error("skill version exhausted"))?,
+            );
+        } else {
+            self.coordinator
+                .publish_skill(&self.family, &library, None, true)
+                .await?;
+        }
         self.previous = Some(skill);
-        self.next = self
-            .next
-            .checked_add(1)
-            .ok_or_else(|| error("skill version exhausted"))?;
         Ok(())
     }
 }
@@ -103,6 +118,338 @@ impl System for SkillSubscriber {
                 }
             })
             .await;
+        Ok(())
+    }
+}
+
+/// 绑定单个团队和主题的知识桥。证书能力和协调器允许的主题构成第二层限制。
+pub struct KnowledgeBridge {
+    worker: RemoteWorker,
+    team: String,
+    key: String,
+    topic: String,
+    quorum: u32,
+}
+impl KnowledgeBridge {
+    /// 主题名由团队和键的 JSON 数组生成，需在协调器端显式允许。
+    pub fn new(worker: RemoteWorker, team: &str, key: &str, quorum: u32) -> SysResult<Self> {
+        let topic = serde_json::json!([team, key]).to_string();
+        if quorum < 2 || !valid_key(team) || !valid_key(key) || !valid_key(&topic) {
+            return Err(error("invalid team or topic"));
+        }
+        Ok(Self {
+            worker,
+            team: team.into(),
+            key: key.into(),
+            topic,
+            quorum,
+        })
+    }
+    /// 取协调器需允许的主题标识。
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+    /// 仅发布本地至少有两个独立验收样本的短结论。宿主最后检查是否适合披露。
+    pub async fn publish(
+        &self,
+        l: &Learning,
+        revision: i64,
+        allow: impl FnOnce(&str) -> bool,
+    ) -> SysResult<bool> {
+        let Some(r) = l.recall(&self.key, usize::MAX).into_iter().find(|r| {
+            r.key == self.key
+                && r.scope == crate::agent_learning::Scope::Team(self.team.clone())
+                && r.support >= 2
+        }) else {
+            return Ok(false);
+        };
+        if !valid_key(&r.value) || !allow(&r.value) {
+            return Ok(false);
+        }
+        self.worker.vote(&self.topic, &r.value, revision).await
+    }
+    /// 读取多数意见。无共识时弃权，不能替代本地验收。
+    pub async fn proposal(&self) -> SysResult<Option<String>> {
+        self.worker.consensus(&self.topic, self.quorum).await
+    }
+    /// 仅在本地重新核验并绑定到已通过验收的任务后入库。每个本地任务至多贡献一票。
+    pub async fn adopt(
+        &self,
+        l: &mut Learning,
+        proof: crate::ExperienceId,
+        verify: impl FnOnce(&str) -> bool,
+    ) -> SysResult<bool> {
+        let Some(value) = self.proposal().await? else {
+            return Ok(false);
+        };
+        if !verify(&value) {
+            return Ok(false);
+        }
+        Ok(l.learn_fact(
+            proof,
+            crate::agent_learning::Claim {
+                scope: crate::agent_learning::Scope::Team(self.team.clone()),
+                key: self.key.clone(),
+                value,
+                source: self.topic.clone(),
+                importance: 1,
+            },
+        ))
+    }
+}
+
+/// 同能力成员的有限轮协商。每次协商须使用新的会话名，服务端预先允许每一轮的主题。
+#[derive(Clone)]
+pub struct Negotiation {
+    topics: Vec<String>,
+    quorum: u32,
+    window: Duration,
+}
+impl Negotiation {
+    /// 每个证书每轮只能投一票。过半且达到法定票数才能得到建议。
+    pub fn new(session: &str, rounds: u8, quorum: u32, window: Duration) -> SysResult<Self> {
+        if !valid_key(session)
+            || rounds == 0
+            || quorum < 2
+            || window.as_millis() == 0
+            || window > Duration::from_secs(86400)
+        {
+            return Err(error("invalid negotiation policy"));
+        }
+        let topics: Vec<_> = (1..=rounds)
+            .map(|r| serde_json::json!(["round", session, r]).to_string())
+            .collect();
+        if topics.iter().any(|s| !valid_key(s)) {
+            return Err(error("invalid round topic"));
+        }
+        Ok(Self {
+            topics,
+            quorum,
+            window,
+        })
+    }
+    /// 供协调器加入允许清单。
+    pub fn topics(&self) -> &[String] {
+        &self.topics
+    }
+
+    /// 每轮由宿主根据上一轮的建议重新决定是否披露一个值。平票时上一轮建议为空。
+    /// 只返回末轮通过本地验收的建议，不直接修改知识库。
+    pub async fn run(
+        &self,
+        worker: &RemoteWorker,
+        mut propose: impl FnMut(usize, Option<&str>) -> Option<String>,
+        verify: impl FnOnce(&str) -> bool,
+    ) -> SysResult<Option<String>> {
+        let mut last: Option<String> = None;
+        for (i, topic) in self.topics.iter().enumerate() {
+            let value = propose(i + 1, last.as_deref());
+            let mut remaining = worker.round(topic, self.window, value).await?;
+            while !remaining.is_zero() {
+                tokio::time::sleep(remaining).await;
+                remaining = worker.round(topic, self.window, None).await?;
+            }
+            last = worker.consensus(topic, self.quorum).await?;
+        }
+        Ok(last.filter(|value| verify(value)))
+    }
+}
+
+/// 本地样本达到阈值后，后台发起一次多轮策略协商。每轮协商用不同会话名。
+pub struct StrategyCouncil {
+    worker: RemoteWorker,
+    domain: String,
+    session: Negotiation,
+    minimum: u64,
+    allow: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    pending: Option<tokio::task::JoinHandle<SysResult<Option<String>>>>,
+    finished: bool,
+    future_sessions: std::collections::VecDeque<(u64, Negotiation)>,
+    launched_at: u64,
+    failures_at: u64,
+    required_failures: u64,
+    failure_floor: u64,
+    authorization: Option<std::sync::Arc<()>>,
+}
+impl StrategyCouncil {
+    /// 用宿主检查器同时限制可发布、可采用的策略标识。不会发送问题、参数或答案。
+    pub fn new(
+        worker: RemoteWorker,
+        domain: &str,
+        session: Negotiation,
+        minimum: u64,
+        allow: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            worker,
+            session,
+            domain: domain.into(),
+            minimum,
+            allow: std::sync::Arc::new(allow),
+            pending: None,
+            finished: false,
+            future_sessions: Default::default(),
+            launched_at: 0,
+            failures_at: 0,
+            required_failures: 0,
+            failure_floor: 0,
+            authorization: None,
+        }
+    }
+    /// 达到新增失败门槛才主动发起协商。调用 then 预授权的后续会话也遵守该门槛。
+    pub fn on_failures(mut self, failures: std::num::NonZeroU64) -> Self {
+        self.required_failures = failures.get();
+        self
+    }
+
+    fn key(&self) -> String {
+        serde_json::json!([
+            self.domain,
+            self.session.topics,
+            self.session.quorum,
+            self.session.window.as_millis()
+        ])
+        .to_string()
+    }
+
+    fn advance(&mut self, observations: u64, failures: u64) {
+        self.finished = true;
+        if let Some((reviews, session)) = self.future_sessions.pop_front()
+            && let Some(minimum) = observations.checked_add(reviews)
+        {
+            self.minimum = minimum;
+            self.failure_floor = failures;
+            self.session = session;
+            self.finished = false;
+        }
+    }
+    /// 在新增指定数量的本地样本后再次协商。每个会话使用独立主题，宿主决定预算。
+    pub fn then(mut self, reviews: std::num::NonZeroU64, session: Negotiation) -> SysResult<Self> {
+        if self.pending.is_some()
+            || self.finished
+            || self.session.topics[0] == session.topics[0]
+            || self
+                .future_sessions
+                .iter()
+                .any(|(_, s)| s.topics[0] == session.topics[0])
+        {
+            return Err(error("duplicate or already started session"));
+        }
+        self.future_sessions.push_back((reviews.get(), session));
+        Ok(self)
+    }
+}
+impl Drop for StrategyCouncil {
+    fn drop(&mut self) {
+        if let Some(task) = self.pending.take() {
+            task.abort()
+        }
+    }
+}
+#[async_trait::async_trait]
+impl System for StrategyCouncil {
+    fn name(&self) -> &str {
+        "strategy_council"
+    }
+    fn access(&self) -> Access {
+        Access::write_resource::<crate::agent_learning::MetaRouter>()
+    }
+    fn period(&self) -> Option<crate::ecs_schedule::Period> {
+        Some(crate::ecs_schedule::Period::Time(Duration::from_millis(
+            100,
+        )))
+    }
+    fn wake_when_idle(&self) -> bool {
+        self.pending.is_some()
+    }
+    async fn run(&mut self, ctx: SystemContext) -> SysResult {
+        use crate::agent_learning::MetaRouter;
+        if self.finished {
+            return Ok(());
+        }
+        if let Some(task) = self.pending.as_ref() {
+            if !task.is_finished() {
+                return Ok(());
+            }
+            let authorization = self.authorization.take().unwrap();
+            let proposal = self.pending.take().unwrap().await.map_err(error)??;
+            let proposal = proposal.filter(|id| (self.allow)(id));
+            let key = self.key();
+            ctx.world
+                .with_existing(&self.access(), |w| {
+                    if let Some(router) = w.resource_mut::<MetaRouter>()
+                        && std::sync::Arc::ptr_eq(&authorization, &router.authorization())
+                        && !router.councils.contains_key(&key)
+                    {
+                        router
+                            .councils
+                            .insert(key, (self.launched_at, self.failures_at));
+                        if let Some(proposal) = proposal {
+                            router.advise(&self.domain, &proposal);
+                        }
+                    }
+                })
+                .await;
+            self.advance(self.launched_at, self.failures_at);
+            return Ok(());
+        }
+        // 恢复时跳过已完成轮次。进行中的轮次沿用协调器保存的截止时间和唯一票。
+        while let Some((observations, failures)) = ctx
+            .world
+            .with_resource::<MetaRouter, _>(|r| r?.councils.get(&self.key()).copied())
+            .await
+        {
+            self.advance(observations, failures);
+            if self.finished {
+                return Ok(());
+            }
+        }
+        let candidate = ctx
+            .world
+            .with_resource::<MetaRouter, _>(|r| {
+                let r = r?;
+                if r.observations(&self.domain) < self.minimum
+                    || r.failures(&self.domain).saturating_sub(self.failure_floor)
+                        < self.required_failures
+                {
+                    return None;
+                }
+                Some((
+                    r.select(&self.domain)?.id.clone(),
+                    r.observations(&self.domain),
+                    r.authorization(),
+                    r.failures(&self.domain),
+                ))
+            })
+            .await;
+        if let Some((candidate, observed, authorization, failures)) = candidate
+            && (self.allow)(&candidate)
+        {
+            self.launched_at = observed;
+            self.failures_at = failures;
+            self.authorization = Some(authorization);
+            let (worker, session, allow) = (
+                self.worker.clone(),
+                self.session.clone(),
+                self.allow.clone(),
+            );
+            self.pending = Some(tokio::spawn(async move {
+                session
+                    .run(
+                        &worker,
+                        |_, previous| {
+                            Some(
+                                previous
+                                    .filter(|s| allow(s))
+                                    .unwrap_or(&candidate)
+                                    .to_owned(),
+                            )
+                        },
+                        |s| allow(s),
+                    )
+                    .await
+            }));
+        }
         Ok(())
     }
 }

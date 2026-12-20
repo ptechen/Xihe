@@ -1,7 +1,7 @@
 //! 本机两个独立进程。证书和数据库只存活于本次示例的临时目录。
 use std::{env, fs, path::PathBuf, time::Duration};
 use tokio::{net::TcpListener, process::Command};
-use xihe::{LlmService, MockProvider, agent_cluster::*, ecs_schedule::StopToken};
+use xihe_ecs_agent::{LlmService, MockProvider, agent_cluster::*, ecs_schedule::StopToken};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

@@ -1,6 +1,6 @@
 //! 用实际 ReAct 调用验证经验采集、验收、策略切换与重启。
 use serde_json::json;
-use xihe::{agent_llm::ToolCall, *};
+use xihe_ecs_agent::{agent_llm::ToolCall, *};
 
 fn check() -> LearningSystem {
     LearningSystem::new().with_evaluator(|_, _, answer| {
@@ -913,7 +913,7 @@ async fn layers_survive_sqlite_and_late_feedback_cannot_resurrect_a_correction()
 
 #[tokio::test]
 async fn automatic_evaluation_requires_fresh_evidence_after_a_tool_failure() {
-    use xihe::agent_llm::ToolDescriptor;
+    use xihe_ecs_agent::agent_llm::ToolDescriptor;
     let model = MockProvider::with_script(
         ["key", "key", "missing", "key", "key"]
             .into_iter()
@@ -967,7 +967,7 @@ async fn automatic_evaluation_requires_fresh_evidence_after_a_tool_failure() {
 
 #[tokio::test]
 async fn trusted_knowledge_handles_conflicts_scopes_late_feedback_and_expiry() {
-    use xihe::agent_learning::{Claim, Scope};
+    use xihe_ecs_agent::agent_learning::{Claim, Scope};
     let claim = |answer: &str| Claim {
         scope: Scope::Project("p".into()),
         key: "private".into(),
@@ -1046,7 +1046,7 @@ async fn team_skills_need_new_independent_evidence_and_can_be_withdrawn() {
 
 #[tokio::test(start_paused = true)]
 async fn continuous_evaluation_survives_live_work_and_samples_canaries() {
-    use xihe::agent_llm::ToolDescriptor;
+    use xihe_ecs_agent::agent_llm::ToolDescriptor;
     let mut learning = Learning::with_policy(LearningPolicy {
         rollback_failures: 1,
         ..Default::default()
@@ -1099,7 +1099,7 @@ async fn continuous_evaluation_survives_live_work_and_samples_canaries() {
 
 #[tokio::test]
 async fn mines_verified_readonly_recovery_without_payloads() {
-    use xihe::agent_skill::workflow::*;
+    use xihe_ecs_agent::agent_skill::workflow::*;
     let script = (0..2).flat_map(|_| {
         [
             Reply::tool("lookup", json!({"term":"key"})),
@@ -1138,7 +1138,7 @@ async fn mines_verified_readonly_recovery_without_payloads() {
 
 #[tokio::test]
 async fn knowledge_consolidates_traverses_and_forgets_contradicted_edges() {
-    use xihe::agent_learning::{Claim, Scope};
+    use xihe_ecs_agent::agent_learning::{Claim, Scope};
     let scope = Scope::Project("lib".into());
     let (mut app, id) = setup(
         MockProvider::with_script((0..6).map(|_| Reply::text("42"))),
@@ -1175,7 +1175,7 @@ async fn knowledge_consolidates_traverses_and_forgets_contradicted_edges() {
                 .semantic_recall(
                     &scope,
                     "A/parent",
-                    &xihe::agent_memory::HashingEmbedder::new(256),
+                    &xihe_ecs_agent::agent_memory::HashingEmbedder::new(256),
                     0.5,
                     1,
                 )
@@ -1189,10 +1189,30 @@ async fn knowledge_consolidates_traverses_and_forgets_contradicted_edges() {
     assert_eq!(chain.len(), 1);
     assert_eq!(chain[0].value, "C");
     let l = learner(&mut app, id);
-    let encoder = xihe::agent_memory::HashingEmbedder::new(256);
-    let mut index = xihe::agent_learning::SemanticIndex::new(scope.clone(), &encoder);
+    let encoder = xihe_ecs_agent::agent_memory::HashingEmbedder::new(256);
+    let mut index = xihe_ecs_agent::agent_learning::SemanticIndex::new(scope.clone(), &encoder);
     assert_eq!(index.search(l, "A/parent", 0.99, 1).await.unwrap().len(), 1);
+    let mut approximate =
+        xihe_ecs_agent::agent_learning::SemanticIndex::new(scope.clone(), &encoder)
+            .approximate(128);
+    for _ in 0..2 {
+        assert_eq!(
+            approximate
+                .search(l, "A/parent", 0.99, 1)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    }
     assert!(l.forget_fact(&scope, "A/parent"));
+    assert!(
+        approximate
+            .search(l, "A/parent", 0.99, 1)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         index
             .search(l, "A/parent", 0.99, 1)
@@ -1338,7 +1358,7 @@ async fn rolling_verdicts_and_inactivity_can_retire_a_skill() {
 
 #[tokio::test]
 async fn verified_workflow_executes_with_fresh_arguments_and_retires_on_rejection() {
-    use xihe::agent_skill::workflow::WorkflowCase;
+    use xihe_ecs_agent::agent_skill::workflow::WorkflowCase;
     let model = MockProvider::with_script(
         echo("42")
             .into_iter()
@@ -1388,7 +1408,7 @@ async fn verified_workflow_executes_with_fresh_arguments_and_retires_on_rejectio
 
 #[tokio::test]
 async fn context_is_scoped_and_a_rejected_strategy_can_only_nominate() {
-    use xihe::agent_learning::{Claim, Scope};
+    use xihe_ecs_agent::agent_learning::{Claim, Scope};
     let model = MockProvider::with_script(
         [Reply::text("42"), Reply::text("42")]
             .into_iter()
@@ -1414,7 +1434,7 @@ async fn context_is_scoped_and_a_rejected_strategy_can_only_nominate() {
         CognitionSystem::new(
             id,
             scope.clone(),
-            std::sync::Arc::new(xihe::agent_memory::HashingEmbedder::new(256)),
+            std::sync::Arc::new(xihe_ecs_agent::agent_memory::HashingEmbedder::new(256)),
             0.9,
         )
         .with_relation("parent", 2),
@@ -1457,6 +1477,22 @@ async fn context_is_scoped_and_a_rejected_strategy_can_only_nominate() {
     assert!(!format!("{r:?}").contains("PRIVATE"));
     assert!(!r.system_prompt().unwrap_or_default().contains("country"));
     let l = learned(&app, id);
+    assert_eq!(l.indexed_topics(&scope), 2);
+    assert_eq!(
+        l.knowledge_path(&scope, "city", "country", &["parent"], 2)
+            .unwrap()
+            .len(),
+        2
+    );
+    #[cfg(feature = "persist")]
+    {
+        let copy: Learning = serde_json::from_slice(&serde_json::to_vec(l).unwrap()).unwrap();
+        assert_eq!(copy.indexed_topics(&scope), 2);
+        assert!(
+            copy.knowledge_path(&Scope::Personal, "city", "country", &["parent"], 2)
+                .is_none()
+        );
+    }
     assert!(l.evolution().active().is_none());
     assert_eq!(
         l.diagnosis().unwrap().proposed.as_ref().unwrap().tools(),
@@ -1494,4 +1530,126 @@ async fn online_training_capture_excludes_unreviewed_rejected_and_held_out_sampl
         );
     }
     assert_eq!(corpus.counts(), (1, 0));
+}
+
+#[tokio::test]
+async fn semantic_deltas_preserve_age_conflicts_and_expiration() {
+    use xihe_ecs_agent::agent_learning::{Claim, Scope, SemanticIndex};
+    let scope = Scope::Personal;
+    let (mut app, id) = setup(
+        MockProvider::with_script((0..5).map(|_| Reply::text("42"))),
+        Learning::new().with_knowledge([scope.clone()], 20, 2),
+        check(),
+    )
+    .await;
+    let encoder = xihe_ecs_agent::agent_memory::HashingEmbedder::new(128);
+    let mut ann = SemanticIndex::new(scope.clone(), &encoder).approximate(16);
+    let mut exact = SemanticIndex::new(scope.clone(), &encoder);
+    for step in 0..5 {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        if step <= 2 {
+            let key = l.experiences().back().unwrap().key();
+            let (subject, value) = [("a/key", "one"), ("b/key", "two"), ("a/key", "wrong")][step];
+            assert!(l.learn_fact(
+                key,
+                Claim {
+                    scope: scope.clone(),
+                    key: subject.into(),
+                    value: value.into(),
+                    source: step.to_string(),
+                    importance: 5
+                }
+            ));
+        }
+        for query in ["a/key", "b/key"] {
+            let hits = ann.search(l, query, 0.999, 1).await.unwrap();
+            let expected = exact.search(l, query, 0.999, 1).await.unwrap();
+            assert_eq!(
+                serde_json::to_value(hits).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+        }
+        if step == 2 {
+            assert!(l.follow(&scope, "a", "key", 1).is_empty());
+        }
+    }
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
+async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
+    use xihe_ecs_agent::agent_learning::{Claim, Scope};
+    let dir = tempfile::tempdir().unwrap();
+    let model = MockProvider::with_script((0..6).map(|_| Reply::text("42")));
+    let mut app = App::new();
+    app.insert_resource(ToolRegistry::new())
+        .insert_resource(LlmService::from_provider(model.clone()));
+    let id = app.world_mut().spawn_with((
+        ReactAgent::new("reader", ""),
+        Learning::new().with_knowledge([Scope::Personal], 8, 8),
+    ));
+    let path = dir.path().join("recall.db");
+    let recall = CognitionSystem::new(
+        id,
+        Scope::Personal,
+        std::sync::Arc::new(xihe_ecs_agent::agent_memory::HashingEmbedder::new(128)),
+        0.5,
+    )
+    .persistent(&path, "reader", 10.try_into().unwrap())
+    .unwrap();
+    app.add_system(SystemSpec::new("recall", recall));
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.add(check()).await.unwrap();
+    for i in 0..2 {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        let key = l.experiences().back().unwrap().key();
+        assert!(l.learn_fact(
+            key,
+            Claim {
+                scope: Scope::Personal,
+                key: "capital".into(),
+                value: "Paris".into(),
+                source: i.to_string(),
+                importance: 10
+            }
+        ));
+    }
+    let db = rusqlite::Connection::open(path).unwrap();
+    // Incremental updates must leave unrelated rows untouched, even when a
+    // changed key lacks a majority and therefore has no replacement row.
+    for (step, expected) in [1, 1, 2, 1].into_iter().enumerate() {
+        app.world_mut()
+            .get_mut::<ReactAgent>(id)
+            .unwrap()
+            .push_question("capital");
+        app.run(4).await.unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM recall_items", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            format!("{:?}", model.last_request()).contains("Paris"),
+            step != 3
+        );
+        let l = learner(&mut app, id);
+        if step < 2 {
+            let key = l.experiences().back().unwrap().key();
+            assert!(l.learn_fact(
+                key,
+                Claim {
+                    scope: Scope::Personal,
+                    key: "river".into(),
+                    value: "Seine".into(),
+                    source: step.to_string(),
+                    importance: 10,
+                }
+            ));
+        } else if step == 2 {
+            l.forget_fact(&Scope::Personal, "capital");
+        }
+    }
 }

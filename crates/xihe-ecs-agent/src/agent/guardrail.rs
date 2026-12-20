@@ -6,7 +6,7 @@
 //! 失控的智能体会以 [`AgentError::Budget`] 失败，而非永远烧 token。
 //!
 //! ```
-//! use xihe::agent::{Guardrails, Spend};
+//! use xihe_ecs_agent::agent::{Guardrails, Spend};
 //!
 //! let limits = Guardrails::new().with_turns(3).with_token_budget(1_000);
 //! let mut spend = Spend::default();

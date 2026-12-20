@@ -1,11 +1,13 @@
 //! Xihe 的本地 MCP stdio 服务。隔离规划、模拟执行和读取宿主授权的数值监控。
+#[path = "xihe-mcp/live.rs"]
+mod live;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, Read, Write},
 };
-use xihe::{GraphTask, ReactAgent, TaskGraph, WorkerProfile, World};
+use xihe_ecs_agent::{GraphTask, ReactAgent, TaskGraph, WorkerProfile, World};
 
 const MAX_FRAME: u64 = 256 * 1024;
 const VERSION: &str = "2025-06-18";
@@ -109,7 +111,7 @@ fn execute(tool: &str, args: Value) -> Result<Value, String> {
             let dir = std::env::var_os("XIHE_METRICS_DIR").ok_or("metrics disabled")?;
             let input = std::fs::File::open(std::path::PathBuf::from(dir).join("xihe.json"))
                 .map_err(|_| "metrics unavailable")?;
-            let health: xihe::RuntimeHealth =
+            let health: xihe_ecs_agent::RuntimeHealth =
                 serde_json::from_reader(input.take(8192)).map_err(|_| "invalid metrics")?;
             serde_json::to_value(health).map_err(|_| invalid())
         }
@@ -155,7 +157,15 @@ fn error(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 impl Session {
-    fn request(&mut self, v: &Value) -> Option<Value> {
+    fn request(
+        &mut self,
+        v: &Value,
+        live: &mut Option<live::Live>,
+        #[cfg(feature = "cluster")] cluster: &Option<(
+            tokio::runtime::Runtime,
+            xihe_ecs_agent::agent_cluster::ClusterControl,
+        )>,
+    ) -> Option<Value> {
         let id = &v["id"];
         let Some(method) = v["method"].as_str().filter(|_| v["jsonrpc"] == "2.0") else {
             return Some(error(&Value::Null, -32600, "Invalid request"));
@@ -183,18 +193,45 @@ impl Session {
             }
             "ping" => json!({}),
             _ if !matches!(self, Self::Ready) => return Some(error(id, -32002, "Not initialized")),
-            "tools/list" => tools(),
+            "tools/list" => {
+                let mut list = tools();
+                #[cfg(feature = "cluster")]
+                if let Some((_, c)) = cluster {
+                    list["tools"].as_array_mut().unwrap().push(c.descriptor());
+                }
+                if let Some(runtime) = live.as_ref() {
+                    list["tools"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(runtime.descriptor());
+                }
+                list
+            }
             "tools/call" => {
-                let Some(
-                    name @ ("xihe_plan" | "xihe_validate_graph" | "xihe_metrics" | "xihe_simulate"),
-                ) = p["name"].as_str()
-                else {
-                    return Some(error(id, -32602, "Unknown tool"));
+                let args = p.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let response = match (p["name"].as_str(), live.as_mut()) {
+                    #[cfg(feature = "cluster")]
+                    (Some("xihe_cluster"), _) if cluster.is_some() => {
+                        let (rt, c) = cluster.as_ref().unwrap();
+                        serde_json::from_value(args)
+                            .map_err(|_| "invalid cluster action".to_owned())
+                            .and_then(|action| {
+                                rt.block_on(c.execute(action)).map_err(|e| e.to_string())
+                            })
+                    }
+                    (Some("xihe_runtime"), Some(l)) => l.call(args),
+                    (
+                        Some(
+                            name @ ("xihe_plan"
+                            | "xihe_validate_graph"
+                            | "xihe_metrics"
+                            | "xihe_simulate"),
+                        ),
+                        _,
+                    ) => execute(name, args),
+                    _ => return Some(error(id, -32602, "Unknown tool")),
                 };
-                let (text, failed) = match execute(
-                    name,
-                    p.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                ) {
+                let (text, failed) = match response {
                     Ok(v) => (v.to_string(), false),
                     Err(e) => (e, true),
                 };
@@ -209,6 +246,47 @@ fn main() -> io::Result<()> {
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
     let mut session = Session::default();
+    #[cfg(feature = "cluster")]
+    let cluster = {
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        match args.as_slice() {
+            [flag, path, cap, extra @ ..] if flag == "--cluster" || flag == "--remote-cluster" => {
+                use xihe_ecs_agent::agent_cluster::ClusterControl;
+                let mut c = if flag == "--remote-cluster" {
+                    ClusterControl::remote_config(path, cap)
+                } else {
+                    ClusterControl::local(path, cap)
+                }
+                .map_err(io::Error::other)?;
+                for option in extra {
+                    c = match option.as_str() {
+                        "--allow-cancel" => c.allow_cancel(),
+                        "--allow-retry" => c.allow_retry(),
+                        "--allow-monitor" => c.allow_monitor(),
+                        "--allow-submit" => c.allow_submit(),
+                        "--allow-manage" => c.allow_management(),
+                        _ => return Err(io::Error::other("invalid cluster options")),
+                    };
+                }
+                Some((
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?,
+                    c,
+                ))
+            }
+            _ => None,
+        }
+    };
+    #[cfg(feature = "cluster")]
+    let use_cluster = cluster.is_some();
+    #[cfg(not(feature = "cluster"))]
+    let use_cluster = false;
+    let mut live = if use_cluster {
+        None
+    } else {
+        live::Live::from_args().map_err(io::Error::other)?
+    };
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -226,7 +304,12 @@ fn main() -> io::Result<()> {
             Some(error(&Value::Null, -32600, "Message too large"))
         } else {
             match serde_json::from_slice(&line) {
-                Ok(v) => session.request(&v),
+                Ok(v) => session.request(
+                    &v,
+                    &mut live,
+                    #[cfg(feature = "cluster")]
+                    &cluster,
+                ),
                 Err(_) => Some(error(&Value::Null, -32700, "Parse error")),
             }
         };
@@ -238,7 +321,9 @@ fn main() -> io::Result<()> {
 }
 
 async fn simulate(graph: TaskGraph, order: Vec<String>) -> Result<Value, String> {
-    use xihe::{App, GraphDriver, LlmService, MockProvider, ReactPlugin, SystemSpec, TaskState};
+    use xihe_ecs_agent::{
+        App, GraphDriver, LlmService, MockProvider, ReactPlugin, SystemSpec, TaskState,
+    };
     let mut app = App::new();
     let model = MockProvider::echo("ok");
     app.world_mut().spawn_with((ReactAgent::new("mock", ""),));

@@ -1,6 +1,6 @@
 //! 离线演示。脚本提供候选答案，宿主独立验收，输出实际发送给模型的策略变化。
 use serde_json::json;
-use xihe::{LookupTool, MockProvider, Reply, prelude::*};
+use xihe_ecs_agent::{LookupTool, MockProvider, Reply, prelude::*};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -8,7 +8,7 @@
 /// 共享组件存储。
 ///
 /// ```
-/// use xihe::ecs_core::World;
+/// use xihe_ecs_agent::ecs_core::World;
 ///
 /// #[derive(Debug)]
 /// struct Counter { value: u32 }

@@ -1,4 +1,4 @@
-//! # xihe::agent_llm
+//! # xihe_ecs_agent::agent_llm
 //!
 //! 面向智能体运行时、与提供方无关的聊天补全层：消息与工具调用模型、
 //! 一个异步 [`Provider`] trait、持有重试策略的 [`ChatClient`]，
@@ -10,7 +10,7 @@
 //! ## 默认离线
 //!
 //! ```
-//! use xihe::agent_llm::prelude::*;
+//! use xihe_ecs_agent::agent_llm::prelude::*;
 //!
 //! # #[tokio::main]
 //! async fn main() -> Result<(), LlmError> {
@@ -46,7 +46,7 @@
 //!
 //! ```
 //! use futures::StreamExt;
-//! use xihe::agent_llm::prelude::*;
+//! use xihe_ecs_agent::agent_llm::prelude::*;
 //!
 //! # #[tokio::main]
 //! async fn main() -> Result<(), LlmError> {
@@ -71,8 +71,8 @@
 //!
 //! ```no_run
 //! # #[cfg(feature = "openai")]
-//! # async fn example() -> Result<(), xihe::agent_llm::LlmError> {
-//! use xihe::agent_llm::{ChatClient, OpenAiProvider};
+//! # async fn example() -> Result<(), xihe_ecs_agent::agent_llm::LlmError> {
+//! use xihe_ecs_agent::agent_llm::{ChatClient, OpenAiProvider};
 //!
 //! let client = ChatClient::from_provider(OpenAiProvider::from_env()?);
 //! let answer = client.ask("You are concise.", "What is ECS?").await?;

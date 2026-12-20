@@ -239,6 +239,95 @@ impl RemoteWorker {
         Ok((sent_at, response))
     }
 
+    pub(super) async fn control(
+        &self,
+        cap: &str,
+        action: ClusterAction,
+    ) -> SysResult<serde_json::Value> {
+        match self
+            .rpc(
+                Request::Control {
+                    expected: cap.to_owned(),
+                    action,
+                },
+                &mut 0,
+                None,
+            )
+            .await?
+            .1
+        {
+            Response::Control(result) => Ok(result),
+            _ => Err(error("control action rejected")),
+        }
+    }
+    pub(super) async fn round(
+        &self,
+        topic: &str,
+        window: Duration,
+        value: Option<String>,
+    ) -> SysResult<Duration> {
+        let request = Request::Round {
+            topic: topic.into(),
+            ms: window.as_millis() as i64,
+            value,
+        };
+        match self.rpc(request, &mut 0, None).await?.1 {
+            Response::Window(ms) if ms <= window.as_millis() as u64 => {
+                Ok(Duration::from_millis(ms))
+            }
+            _ => Err(error("round rejected")),
+        }
+    }
+    /// 仅发送宿主审核过的短值。每个证书身份在同一能力和主题内只保留最新一票。
+    pub async fn vote(&self, topic: &str, value: &str, revision: i64) -> SysResult<bool> {
+        if !valid_key(topic) || !valid_key(value) || revision < 1 {
+            return Err(error("invalid ballot"));
+        }
+        match self
+            .rpc(
+                Request::Vote {
+                    topic: topic.into(),
+                    value: value.into(),
+                    revision,
+                },
+                &mut 0,
+                None,
+            )
+            .await?
+            .1
+        {
+            Response::Ack(ok) => Ok(ok),
+            _ => Err(error("invalid ballot response")),
+        }
+    }
+    /// 同能力已投票者中过半且达到法定数量才返回建议。宿主仍需独立验收。
+    pub async fn consensus(&self, topic: &str, quorum: u32) -> SysResult<Option<String>> {
+        if !valid_key(topic) || quorum < 2 {
+            return Err(error("invalid consensus request"));
+        }
+        match self
+            .rpc(
+                Request::Consensus {
+                    topic: topic.into(),
+                    quorum,
+                },
+                &mut 0,
+                None,
+            )
+            .await?
+            .1
+        {
+            Response::Consensus(value) => Ok(value),
+            _ => Err(error("invalid consensus response")),
+        }
+    }
+    /// 获取证书能力上的已验收模型版本，执行前由宿主解析和复验制品。
+    pub async fn model_version(&self) -> SysResult<Option<ModelVersion>> {
+        match self.rpc(Request::Model, &mut 0, None).await?.1 {
+            Response::Model(v) => Ok(v),
+            _ => Err(error("model lookup rejected")),
+        }
+    }
     /// 只获取证书登记能力上的团队技能。调用者仍须通过 Learning::propose 进行独立验证。
     pub async fn suggested_skill(&self) -> SysResult<Option<crate::Skill>> {
         let mut endpoint = 0;
@@ -272,6 +361,51 @@ impl RemoteWorker {
         Ok(())
     }
 
+    /// 按新领取和空轮询动态调整并发。上下限由宿主指定，缩容或停机不取消正在执行的任务。
+    pub async fn serve_scaled<F: Future<Output = Result<String, String>>>(
+        &self,
+        stop: StopToken,
+        idle: Duration,
+        min: usize,
+        max: usize,
+        execute: impl Fn(Job) -> F,
+    ) -> SysResult {
+        use futures::{StreamExt, stream::FuturesUnordered};
+        if idle.is_zero() || min == 0 || min > max {
+            return Err(error("invalid worker pool settings"));
+        }
+        let mut desired = min;
+        let mut failure = None;
+        let mut pause = false;
+        let (start, mut started) = tokio::sync::mpsc::unbounded_channel();
+        let run = |job| {
+            let _ = start.send(());
+            execute(job)
+        };
+        let mut tasks = FuturesUnordered::new();
+        loop {
+            let stopping = stop.is_stopped() || failure.is_some();
+            if stopping && tasks.is_empty() {
+                return failure.map_or(Ok(()), Err);
+            }
+            if !stopping && !pause {
+                while tasks.len() < desired {
+                    tasks.push(self.run_once(&run));
+                }
+            }
+            tokio::select! {
+                _=stop.wait(),if !stopping=>{},
+                Some(_)=started.recv(),if !stopping=>{desired=desired.saturating_add(1).min(max);pause=false;},
+                Some(r)=tasks.next(),if !tasks.is_empty()=>match r{
+                    Ok(Some(_))=>{},
+                    Ok(None)=>{desired=desired.saturating_sub(1).max(min);pause=true;},
+                    Err(e) if e.retryable=>{desired=min;pause=true;},
+                    Err(e)=>{failure.get_or_insert(e);}
+                },
+                _=tokio::time::sleep(idle),if pause && !stopping=>pause=false,
+            }
+        }
+    }
     /// 领取一个任务，执行期间自动续租。无任务返回 None。失联时停止等待处理器并报告错误。
     pub async fn run_once<F: Future<Output = Result<String, String>>>(
         &self,
@@ -379,7 +513,7 @@ async fn connect_before<T, F: Future<Output = SysResult<Option<T>>>>(
             return Ok((index, stream));
         }
     }
-    Err(error("coordinator unavailable"))
+    Err(SystemError::retryable("cluster", "coordinator unavailable"))
 }
 
 fn checked_lease(duration_ms: i64, elapsed: Duration) -> SysResult<Duration> {

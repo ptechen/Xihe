@@ -1,6 +1,6 @@
 //! 仅对显式选择的回环服务发送合成问题。验收输出中不含问答正文。
 use std::io;
-use xihe::{
+use xihe_ecs_agent::{
     Corpus, LlmService, Skill,
     agent_llm::{OpenAiConfig, OpenAiProvider, ToolDescriptor},
 };

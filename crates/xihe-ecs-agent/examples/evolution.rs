@@ -1,6 +1,6 @@
 //! 使用同一个离线提供方对比无提示和有提示两种策略。验收样本不参与技能发现。
 use serde_json::json;
-use xihe::{
+use xihe_ecs_agent::{
     agent_llm::{
         GenerationRequest, GenerationResponse, LlmError, Provider, Role, ToolCall, ToolDescriptor,
     },

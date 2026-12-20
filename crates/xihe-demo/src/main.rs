@@ -1,13 +1,13 @@
 //! 一个脚本化的团队：一个智能体查找事实，然后把答案交给另一个。
 //!
 //! 用 `cargo run -p xihe-demo` 运行。无需网络；模型是一个带固定脚本的
-//! [`xihe::MockProvider`]。
+//! [`xihe_ecs_agent::MockProvider`]。
 //!
 //! 路由与交接是被调度的系统，因此整个团队在一次 [`App::run`] 内运行，
 //! 而非分散在多个独立的遍次之间。
 
-use xihe::prelude::*;
-use xihe::{
+use xihe_ecs_agent::prelude::*;
+use xihe_ecs_agent::{
     Handoff, HandoffWhenFinished, MockProvider, Reply, Roster, RouteTask, Router, SystemSpec,
 };
 
@@ -29,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.world_mut(),
         "looks facts up",
         ReactAgent::new("researcher", "find the fact, then stop")
-            .with_guardrails(xihe::agent::Guardrails::new().with_turns(3)),
+            .with_guardrails(xihe_ecs_agent::agent::Guardrails::new().with_turns(3)),
     );
     roster.spawn(
         app.world_mut(),

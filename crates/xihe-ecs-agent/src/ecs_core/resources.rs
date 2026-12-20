@@ -150,9 +150,6 @@ mod tests {
         let mut resources = Resources::new();
         resources.init::<Config>().retries = 9;
         assert_eq!(resources.get_or_init::<Config>().retries, 9);
-        assert_eq!(
-            resources.names(),
-            vec!["xihe::ecs_core::resources::tests::Config"]
-        );
+        assert_eq!(resources.names(), vec![std::any::type_name::<Config>()]);
     }
 }

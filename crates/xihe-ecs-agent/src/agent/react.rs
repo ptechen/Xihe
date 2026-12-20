@@ -19,10 +19,10 @@
 //!
 //! ```
 //! use serde_json::json;
-//! use xihe::agent::{LlmService, React, ReactAgent, ToolRegistry, EchoTool};
-//! use xihe::ecs_core::World;
-//! use xihe::agent_llm::{MockProvider, Reply};
-//! use xihe::ecs_schedule::{System, SystemContext, WorldHandle};
+//! use xihe_ecs_agent::agent::{LlmService, React, ReactAgent, ToolRegistry, EchoTool};
+//! use xihe_ecs_agent::ecs_core::World;
+//! use xihe_ecs_agent::agent_llm::{MockProvider, Reply};
+//! use xihe_ecs_agent::ecs_schedule::{System, SystemContext, WorldHandle};
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut world = World::new();
@@ -332,6 +332,11 @@ pub struct ReactAgent {
     )]
     resident_session: Option<String>,
     instructions: String,
+    #[cfg_attr(
+        feature = "persist",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    output_limit: Option<std::num::NonZeroU32>,
     model: Option<String>,
     #[cfg_attr(feature = "persist", serde(skip))]
     service: Option<LlmService>,
@@ -382,6 +387,7 @@ impl ReactAgent {
             child_run: None,
             resident_session: None,
             instructions: instructions.into(),
+            output_limit: None,
             model: None,
             service: None,
             status: AgentStatus::Idle,
@@ -439,6 +445,20 @@ impl ReactAgent {
                 .clone()
                 .unwrap_or_else(|| resident_name(&self.name)),
         }
+    }
+
+    pub(crate) fn switch_strategy(&mut self, model: &str, instructions: &str, guard: Guardrails) {
+        self.conversation = ConversationWindow::new();
+        self.instructions = instructions.into();
+        self.model = Some(model.into());
+        self.guardrails = guard;
+    }
+
+    /// 为每次生成请求指定输出预算。未设置时沿用服务默认值。
+    #[must_use]
+    pub fn with_output_limit(mut self, tokens: std::num::NonZeroU32) -> Self {
+        self.output_limit = Some(tokens);
+        self
     }
 
     /// 请求一个不同于服务默认的模型。
@@ -717,9 +737,11 @@ impl ReactAgent {
             messages.push(ChatMessage::system(system));
         }
         messages.extend(self.conversation.as_messages());
-        GenerationRequest::new(self.model.clone().unwrap_or_default())
+        let mut request = GenerationRequest::new(self.model.clone().unwrap_or_default())
             .with_messages(messages)
-            .with_tools(descriptors)
+            .with_tools(descriptors);
+        request.params.max_output_tokens = self.output_limit.map(std::num::NonZeroU32::get);
+        request
     }
 
     /// 计费一次模型调用并追加其回答，把调用记录为转录所需的文本。

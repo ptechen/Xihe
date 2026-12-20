@@ -2,17 +2,19 @@
 use super::*;
 use crate::World;
 use crate::agent::replay::JournalData;
+use crate::agent_learning::{EvolutionManifest, MetaRouter};
 use crate::agent_memory::{Embedder, HashingEmbedder, InMemoryStore, MemoryRecord, SearchOptions};
 use crate::ecs_schedule::SystemError;
 use crate::effects::{EffectBarrier, EffectSink};
 use crate::sql_worker::DatabaseWorker;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{any::Any, collections::HashSet, path::Path, time::SystemTime};
 use tokio::sync::{Mutex, OwnedRwLockWriteGuard, RwLock};
 
 // 恢复时还不知道将接管工作的 ReAct 系统名。
-pub(super) const RESTORED_OWNER: &str = "xihe::checkpoint::restored_agents";
+pub(super) const RESTORED_OWNER: &str =
+    concat!(env!("CARGO_CRATE_NAME"), "::checkpoint::restored_agents");
 
 fn error(message: impl Display) -> SystemError {
     SystemError::new("checkpoint", message.to_string())
@@ -130,6 +132,10 @@ struct State {
     agenda: Option<crate::Agenda>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exchange: Option<crate::TeamExchange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    router: Option<MetaRouter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    releases: Option<EvolutionManifest>,
     #[serde(default)]
     graph_runs: Option<u64>,
     journal: Option<JournalData>,
@@ -172,6 +178,8 @@ static CHECKPOINT_READS: LazyLock<Access> = LazyLock::new(|| {
         .and_read_resource::<TaskGraph>()
         .and_read_resource::<crate::Agenda>()
         .and_read_resource::<crate::TeamExchange>()
+        .and_read_resource::<MetaRouter>()
+        .and_read_resource::<EvolutionManifest>()
         .and_read_resource::<Work>()
         .and_read_resource::<MemoryService>()
         .and_read_resource::<Journal>()
@@ -217,6 +225,8 @@ impl Capture {
                 graph: world.resource::<TaskGraph>().cloned(),
                 agenda: world.resource::<crate::Agenda>().cloned(),
                 exchange: world.resource::<crate::TeamExchange>().cloned(),
+                router: world.resource::<MetaRouter>().map(MetaRouter::saved_scores),
+                releases: world.resource::<EvolutionManifest>().cloned(),
                 graph_runs: world.resource::<Work>().map(|work| work.next_run),
                 // 在同一个组件读视图中冻结日志，避免异步读取记忆期间其他任务先完成写回。
                 journal: world.resource::<Journal>().map(|journal| {
@@ -242,7 +252,11 @@ enum Storage {
     #[cfg(feature = "postgres")]
     Shared(crate::agent_cluster::RemoteSlot),
 }
+mod protection;
+use protection::Protection;
+
 struct Slot {
+    protection: Protection,
     // 只有需要从共享 World 采集的操作排队。避免多个等待者互相让出数据库许可。
     capture_gate: Mutex<()>,
     assignments: Arc<RwLock<Assignments>>,
@@ -252,6 +266,13 @@ struct Slot {
 
 #[async_trait::async_trait]
 impl EffectSink for Slot {
+    #[cfg(feature = "cluster")]
+    async fn prepare_dispatch(&self, world: &crate::WorldHandle) -> SysResult {
+        let (db, view) = self.lock_for_capture(world).await;
+        let capture = Capture::new(&view);
+        drop(view);
+        self.write(db, capture).await
+    }
     async fn record(&self, world: &crate::WorldHandle, entity: Entity, task_id: u64) -> SysResult {
         let db = self.assignments.read().await;
         let task = TaskKey {
@@ -344,6 +365,8 @@ impl Slot {
             capture.state.memory = Some(SavedMemory::capture(memory).await);
         }
         let slot = self.name.clone();
+        let protection = self.protection.clone();
+        let binding = slot.clone();
         let encode = move || -> SysResult<(Vec<u8>, Assignments)> {
             let mut state = capture.state;
             if let Some(graph) = &state.graph {
@@ -368,7 +391,7 @@ impl Slot {
             // 单独可解析的回答或工具参数嵌入快照后可能超出反序列化深度上限。
             // 以恢复使用的类型和限制验证完整载荷，不覆盖上一个可恢复的槽位。
             serde_json::from_slice::<State>(&payload).map_err(error)?;
-            Ok((payload, tasks))
+            Ok((protection.seal(&binding, payload)?, tasks))
         };
         #[cfg(feature = "postgres")]
         if let Storage::Shared(remote) = &self.storage {
@@ -377,11 +400,15 @@ impl Slot {
             *assignments = tasks;
             return Ok(());
         }
+        let guard = self.protection.clone();
         self.local()
             .submit(move |connection| {
                 let (payload, tasks) = encode()?;
                 // 新快照含所有未结束调用的内存标记。替换快照和清除旧标记必须同生共死。
                 let tx = connection.transaction().map_err(error)?;
+                // 新句柄必须证明可读取已有加密槽，防止错误密钥覆写唯一的恢复点。
+                let prior=tx.query_row("SELECT payload FROM xihe_checkpoints WHERE slot=?1 AND substr(payload,1,8)=?2",params![slot,protection::HEADER],|r|r.get::<_,Vec<u8>>(0)).optional().map_err(error)?;
+                if let Some(prior)=prior {guard.open(&slot,prior)?;}
                 tx.execute(
                     "INSERT INTO xihe_checkpoints(slot,version,payload) VALUES (?1,1,?2)
                 ON CONFLICT(slot) DO UPDATE SET version=excluded.version,payload=excluded.payload",
@@ -411,10 +438,20 @@ pub struct RuntimeCheckpoint {
 }
 
 impl RuntimeCheckpoint {
+    /// 对检查点载荷启用认证加密。创建句柄后、克隆及首次使用前设置。密钥由宿主独立保管。
+    /// 已启用的读取器拒绝明文。迁移时用旧句柄恢复，再用新密钥写到新槽位。
+    pub fn encrypted(mut self, key: [u8; 32]) -> SysResult<Self> {
+        let slot = Arc::get_mut(&mut self.slot)
+            .ok_or_else(|| error("configure encryption before cloning or installing checkpoint"))?;
+        slot.protection = Protection::new(key)?;
+        Ok(self)
+    }
+
     #[cfg(feature = "postgres")]
     pub(crate) fn shared(name: String, remote: crate::agent_cluster::RemoteSlot) -> Self {
         Self {
             slot: Arc::new(Slot {
+                protection: Default::default(),
                 capture_gate: Mutex::new(()),
                 assignments: Arc::default(),
                 name,
@@ -446,6 +483,7 @@ impl RuntimeCheckpoint {
         .map_err(error)?;
         Ok(Self {
             slot: Arc::new(Slot {
+                protection: Default::default(),
                 capture_gate: Mutex::new(()),
                 name: slot,
                 assignments: Arc::default(),
@@ -490,8 +528,11 @@ impl RuntimeCheckpoint {
         {
             return Err(error("restore would overwrite existing state"));
         }
-        let decode = |bytes: Vec<u8>, mut effects: HashSet<String>| -> SysResult<State> {
-            let mut state: State = serde_json::from_slice(&bytes).map_err(error)?;
+        let protection = self.slot.protection.clone();
+        let binding = slot.clone();
+        let decode = move |bytes: Vec<u8>, mut effects: HashSet<String>| -> SysResult<State> {
+            let plain = protection.open(&binding, bytes)?;
+            let mut state: State = serde_json::from_slice(&plain).map_err(error)?;
             for saved in &mut state.agents {
                 if effects.remove(&saved.agent.name) {
                     if !saved.agent.status.is_open() || saved.agent.status == AgentStatus::Idle {
@@ -668,6 +709,12 @@ impl RuntimeCheckpoint {
         }
         if let Some(journal) = journal {
             world.insert_resource(journal);
+        }
+        if let Some(router) = state.router {
+            world.insert_resource(router);
+        }
+        if let Some(releases) = state.releases {
+            world.insert_resource(releases);
         }
         if let Some(agenda) = state.agenda {
             world.insert_resource(agenda);

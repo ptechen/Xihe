@@ -1,4 +1,4 @@
-//! # xihe::ecs_core
+//! # xihe_ecs_agent::ecs_core
 //!
 //! Xihe 智能体框架的实体-组件部分：[`World`]、[`Entity`]、
 //! 组件存储、类型化查询、资源与帧事件。
@@ -12,7 +12,7 @@
 //!   无需 derive、无需导入、无需样板。
 //!
 //! ```
-//! use xihe::ecs_core::World;
+//! use xihe_ecs_agent::ecs_core::World;
 //!
 //! #[derive(Debug)]
 //! struct Plan { goal: String, steps: u32 }

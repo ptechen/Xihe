@@ -1,5 +1,5 @@
 //! 离线稀疏帧实测。参数为帧数，默认 20。每一帧核对实际写回次数。
-use xihe::*;
+use xihe_ecs_agent::*;
 
 #[tokio::main]
 async fn main() {

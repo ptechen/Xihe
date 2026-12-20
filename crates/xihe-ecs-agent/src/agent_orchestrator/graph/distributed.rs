@@ -15,6 +15,7 @@ impl GraphTask {
             capability: capability.to_owned(),
             attempts: 1,
             prompt: None,
+            dispatched: false,
         });
         task
     }
@@ -42,6 +43,9 @@ impl TaskGraph {
 
     fn jobs(&self) -> SysResult<Vec<(String, Job)>> {
         let mut jobs = Vec::new();
+        for g in self.parallel.values() {
+            jobs.extend(g.jobs()?);
+        }
         for node in self
             .active_nodes()
             .filter(|n| n.state == TaskState::Running)
@@ -58,6 +62,18 @@ impl TaskGraph {
         Ok(jobs)
     }
 
+    fn job_owner(&mut self, node: &str, job: &Job) -> Option<&mut Self> {
+        if self.parallel.is_empty() {
+            return self
+                .nodes
+                .get(node)
+                .is_some_and(|t| self.remote_id(t) == job.id)
+                .then_some(self);
+        }
+        self.parallel
+            .values_mut()
+            .find(|g| g.nodes.get(node).is_some_and(|t| g.remote_id(t) == job.id))
+    }
     fn receive_remote(&mut self, node: &str, job: &Job, outcome: Result<String, String>) {
         let Some(task) = self.nodes.get(node) else {
             return;
@@ -103,9 +119,15 @@ pub struct ClusterDriver {
     commands: CommandBuffer,
     interval: Duration,
     watching: Vec<Watch>,
+    grace: Duration,
 }
 
 impl ClusterDriver {
+    /// 连续查不到已派发的任务或无法联系协调器时的对账窗口。正常排队、执行不计时。
+    pub fn with_reconciliation_timeout(mut self, grace: Duration) -> Self {
+        self.grace = grace.max(Duration::from_millis(1));
+        self
+    }
     /// 取得接管通道。新主接管同一队列后调用 send_replace，保留在途任务的原始业务键。
     pub fn failover_handle(&self) -> tokio::sync::watch::Sender<Coordinator> {
         self.coordinator.clone()
@@ -127,6 +149,7 @@ impl ClusterDriver {
             commands: app.commands(),
             interval,
             watching: Vec::new(),
+            grace: Duration::from_secs(60),
         })
     }
 }
@@ -136,74 +159,91 @@ async fn watch(
     jobs: Vec<(String, Job)>,
     interval: Duration,
     commands: CommandBuffer,
+    grace: Duration,
+    recovered: bool,
 ) {
+    use tokio::time::Instant;
     let deliver = |node: String, job: Job, outcome| {
         commands.enqueue(move |world| {
-            if let Some(graph) = world.resource_mut::<TaskGraph>() {
-                graph.receive_remote(&node, &job, outcome);
+            if let Some(graph) = world.resource_mut::<TaskGraph>()
+                && let Some(g) = graph.job_owner(&node, &job)
+            {
+                g.receive_remote(&node, &job, outcome);
             }
         });
     };
     let mut pending = jobs;
-    let mut accepted = false;
+    let mut uncertain = HashMap::<String, Instant>::new();
     let mut delay = interval;
-    while !pending.is_empty() {
-        let coordinator = route.borrow_and_update().clone();
-        if !accepted {
-            let batch = pending.iter().map(|(_, j)| j.clone()).collect();
-            match coordinator.submit_many(batch).await {
-                Ok(_) => accepted = true,
-                Err(e) if e.retryable => tracing::warn!(%e,"waiting for coordinator takeover"),
-                Err(_) => {
-                    let mut retry = false;
-                    for (node, job) in std::mem::take(&mut pending) {
-                        match coordinator.submit(job.clone()).await {
-                            Ok(_) => pending.push((node, job)),
-                            Err(e) if e.retryable => {
-                                pending.push((node, job));
-                                retry = true
-                            }
-                            Err(e) => deliver(node, job, Err(e.to_string())),
-                        }
-                    }
-                    accepted = !retry;
+    // 已发出的请求在断线时也可能已提交。只有明确回滚的批次才拆分重试。
+    if !recovered {
+        let c = route.borrow_and_update().clone();
+        let jobs = pending.iter().map(|(_, j)| j.clone()).collect();
+        if let Ok(Err(e)) = tokio::time::timeout(grace, c.submit_many(jobs)).await
+            && !e.retryable
+        {
+            for (node, job) in std::mem::take(&mut pending) {
+                match tokio::time::timeout(grace, c.submit(job.clone())).await {
+                    Ok(Err(e)) if !e.retryable => deliver(node, job, Err(e.to_string())),
+                    _ => pending.push((node, job)),
                 }
             }
         }
-        let ids: Vec<_> = pending.iter().map(|(_, job)| job.id.clone()).collect();
-        let states = if accepted {
-            match coordinator.status_many(&ids).await {
-                Ok(states) => Some(states),
-                Err(e) => {
-                    tracing::warn!(%e,"remote outcome unknown, retaining job");
-                    None
-                }
+    }
+    let mut activate = recovered;
+    while !pending.is_empty() {
+        let c = route.borrow_and_update().clone();
+        let started = Instant::now();
+        let jobs: Vec<_> = pending.iter().map(|(_, j)| j.clone()).collect();
+        let remaining = uncertain
+            .values()
+            .map(|at| grace.saturating_sub(at.elapsed()))
+            .min()
+            .unwrap_or(grace);
+        let result = tokio::time::timeout(remaining, c.reconcile(&jobs, activate)).await;
+        let states = match result {
+            Ok(Ok(states)) => {
+                activate = activate && states.iter().any(Option::is_none);
+                states
             }
-        } else {
-            None
+            _ => vec![None; pending.len()],
         };
-        let Some(states) = states else {
-            tokio::select! {_=tokio::time::sleep(delay)=>{}, changed=route.changed()=>if changed.is_err(){return}}
-            delay = delay
-                .saturating_mul(2)
-                .min(interval.max(Duration::from_secs(5)));
-            continue;
-        };
-        delay = interval;
         for ((node, job), state) in std::mem::take(&mut pending).into_iter().zip(states) {
+            if state.is_some() {
+                uncertain.remove(&job.id);
+            }
             match state {
                 Some(JobState::Finished(answer)) => deliver(node, job, Ok(answer)),
                 Some(JobState::Failed(reason)) => deliver(node, job, Err(reason)),
                 Some(JobState::Queued | JobState::Running { .. }) => pending.push((node, job)),
-                // 已确认提交的 ID 突然缺失可能源于错误的切换目标。不能推断旧执行结果，更不能重发。
                 None => {
-                    tracing::warn!("accepted remote job missing from coordinator");
-                    pending.push((node, job));
+                    let since = uncertain.entry(job.id.clone()).or_insert_with(|| {
+                        tracing::warn!("remote outcome unavailable, reconciling");
+                        started
+                    });
+                    if since.elapsed() >= grace {
+                        uncertain.remove(&job.id);
+                        deliver(node,job,Err("remote outcome unknown after reconciliation deadline; check external effects".into()));
+                    } else {
+                        pending.push((node, job))
+                    }
                 }
             }
         }
         if !pending.is_empty() {
-            tokio::select! {_=tokio::time::sleep(interval)=>{},changed=route.changed()=>if changed.is_err(){return}}
+            if uncertain.len() != pending.len() {
+                delay = interval
+            }
+            let sleep = uncertain
+                .values()
+                .map(|at| grace.saturating_sub(at.elapsed()))
+                .min()
+                .unwrap_or(delay)
+                .min(delay);
+            tokio::select! {_=tokio::time::sleep(sleep)=>{},changed=route.changed()=>if changed.is_err(){return}}
+            delay = delay
+                .saturating_mul(2)
+                .min(interval.max(Duration::from_secs(5)));
         }
     }
 }
@@ -216,7 +256,14 @@ impl System for ClusterDriver {
     fn access(&self) -> Access {
         GraphDriver.access()
     }
-    async fn run(&mut self, ctx: SystemContext) -> SysResult {
+    async fn run(&mut self, mut ctx: SystemContext) -> SysResult {
+        let manual = ctx
+            .world
+            .with_existing(&Access::read_resource::<TaskGraph>(), |w| {
+                w.checkpoint.get()
+            })
+            .await;
+        ctx.extend_effect_barriers(manual);
         ctx.world
             .with_existing(&Access::write_resource::<TaskGraph>(), |world| {
                 let graph = world
@@ -229,21 +276,95 @@ impl System for ClusterDriver {
             })
             .await?;
         GraphDriver.drive(ctx.clone(), true).await?;
-        let jobs = ctx
+        let mut new_batches = ctx
             .world
-            .with_resource::<TaskGraph, _>(|graph| {
-                graph.ok_or_else(|| invalid("missing TaskGraph"))?.jobs()
+            .with_existing(&Access::write_resource::<TaskGraph>(), |world| {
+                let graph = world
+                    .resource_mut::<TaskGraph>()
+                    .ok_or_else(|| invalid("missing TaskGraph"))?;
+                let jobs = graph.jobs()?;
+                let pending: HashSet<_> = jobs.iter().map(|(_, job)| job.id.as_str()).collect();
+                self.watching.retain(|batch| {
+                    !batch.stop.is_stopped()
+                        && batch.ids.iter().any(|id| pending.contains(id.as_str()))
+                });
+                let mut batches = [Vec::new(), Vec::new()];
+                for (node, job) in jobs {
+                    if self.watching.iter().any(|w| w.ids.contains(&job.id)) {
+                        continue;
+                    }
+                    let remote = graph
+                        .job_owner(&node, &job)
+                        .unwrap()
+                        .nodes
+                        .get_mut(&node)
+                        .unwrap()
+                        .remote
+                        .as_mut()
+                        .unwrap();
+                    batches[usize::from(remote.dispatched)].push((node, job));
+                    if ctx.effect_barriers.is_empty() {
+                        remote.dispatched = true;
+                    }
+                }
+                Ok::<_, SystemError>(batches)
             })
             .await?;
-        let pending: HashSet<_> = jobs.iter().map(|(_, j)| j.id.as_str()).collect();
-        self.watching.retain(|batch| {
-            !batch.stop.is_stopped() && batch.ids.iter().any(|id| pending.contains(id.as_str()))
-        });
-        let new: Vec<_> = jobs
-            .into_iter()
-            .filter(|(_, j)| !self.watching.iter().any(|w| w.ids.contains(&j.id)))
-            .collect();
-        if !new.is_empty() {
+        if !ctx.effect_barriers.is_empty() && new_batches.iter().any(|batch| !batch.is_empty()) {
+            if !new_batches[0].is_empty() {
+                // 预留事务成功后，检查点写失败或进程中断都不会让节点提前领取。
+                let broker = self.coordinator.borrow().clone();
+                broker
+                    .store_jobs(
+                        new_batches[0].iter().map(|(_, j)| j.clone()).collect(),
+                        true,
+                    )
+                    .await?;
+                ctx.world
+                    .with_existing(
+                        &Access::write_resource::<TaskGraph>(),
+                        |world| -> SysResult {
+                            let graph = world
+                                .resource_mut::<TaskGraph>()
+                                .ok_or_else(|| invalid("missing graph"))?;
+                            for (node, job) in &new_batches[0] {
+                                let graph = graph
+                                    .job_owner(node, job)
+                                    .ok_or_else(|| invalid("missing staged graph"))?;
+                                let task = graph
+                                    .nodes
+                                    .get(node)
+                                    .ok_or_else(|| invalid("missing staged task"))?;
+                                if graph.remote_id(task) != job.id
+                                    || task.state != TaskState::Running
+                                {
+                                    return Err(invalid("staged task changed"));
+                                }
+                                graph
+                                    .nodes
+                                    .get_mut(node)
+                                    .unwrap()
+                                    .remote
+                                    .as_mut()
+                                    .unwrap()
+                                    .dispatched = true;
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await?;
+            }
+            for barrier in ctx.effect_barriers.iter() {
+                barrier.prepare_dispatch(&ctx.world).await?;
+            }
+            let [fresh, recovered] = &mut new_batches;
+            recovered.append(fresh);
+        }
+        for (recovered, batch) in new_batches.iter_mut().enumerate() {
+            if batch.is_empty() {
+                continue;
+            }
+            let new = std::mem::take(batch);
             let ids = new.iter().map(|(_, j)| j.id.clone()).collect();
             let stop = ctx.stop_token().clone();
             let cancel = stop.clone();
@@ -252,6 +373,8 @@ impl System for ClusterDriver {
                 new,
                 self.interval,
                 self.commands.clone(),
+                self.grace,
+                recovered == 1,
             );
             let task = tokio::spawn(async move {
                 tokio::select! {biased; _=cancel.wait()=>{}, _=run=>{}}

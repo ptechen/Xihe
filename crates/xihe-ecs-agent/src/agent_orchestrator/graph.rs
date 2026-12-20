@@ -2,10 +2,11 @@
 //! GraphDriver 放在 React 之前或之后均可，状态保存在 World 的 TaskGraph 中。
 
 mod agenda;
+mod capability;
 #[cfg(feature = "cluster")]
 mod distributed;
 mod mission;
-pub use agenda::{Agenda, AgendaDriver, GoalState};
+pub use agenda::{Agenda, AgendaDriver, GoalDiscovery, GoalState, Initiative};
 #[cfg(feature = "cluster")]
 pub use distributed::ClusterDriver;
 mod team;
@@ -64,6 +65,13 @@ struct Remote {
     capability: String,
     attempts: u32,
     prompt: Option<String>,
+    #[serde(default = "legacy_dispatch")]
+    dispatched: bool,
+}
+
+// 旧检查点没有派发标记，运行中节点可能已被接收。全新分派会显式重置标记。
+fn legacy_dispatch() -> bool {
+    true
 }
 
 /// 一个节点仅向一个工作者分派。重试默认关闭。
@@ -211,15 +219,21 @@ impl Frontier {
     }
 }
 
-/// 每个 World 一张任务图。所有节点以稳定 ID 索引。
+/// 一个 World 的图容器。独立目标各自拥有节点命名空间。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TaskGraph {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parallel: BTreeMap<u64, TaskGraph>,
+    #[serde(default)]
+    priority: i32,
     #[serde(skip)]
     frontier: Option<Frontier>,
     #[serde(skip)]
     preflight: bool,
     #[serde(skip)]
     workers: crate::agent::names::Names,
+    #[serde(skip)]
+    retry_index: Option<Box<team::RetryIndex>>,
     #[serde(skip)]
     profiles: [Option<std::sync::Arc<()>>; Shard::COUNT],
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,10 +258,13 @@ impl TaskGraph {
     /// 限制同时存在的动态子智能体数，至少一个。
     pub fn new(max_children: usize) -> Self {
         Self {
+            parallel: Default::default(),
+            priority: 0,
             cluster_run: None,
             frontier: None,
             preflight: false,
             workers: Default::default(),
+            retry_index: None,
             profiles: Default::default(),
             goal: None,
             progress: None,
@@ -259,7 +276,7 @@ impl TaskGraph {
 
     /// 按任意顺序添加节点，首次运行前须补全依赖。
     pub fn add(&mut self, task: GraphTask) -> SysResult<&mut Self> {
-        if self.goal.is_some() {
+        if self.goal.is_some() || !self.parallel.is_empty() {
             return Err(invalid("planned graphs are closed to manual additions"));
         }
         if task.id.trim().is_empty() || self.nodes.contains_key(&task.id) {
@@ -272,6 +289,9 @@ impl TaskGraph {
     }
 
     pub(crate) fn set_effect_pending(&self, node: &str, entity: Entity, task: u64, pending: bool) {
+        for g in self.parallel.values() {
+            g.set_effect_pending(node, entity, task, pending);
+        }
         if let Some(node) = self.nodes.get(node)
             && node.assigned == Some(entity)
             && node.assigned_task == Some(task)
@@ -286,11 +306,22 @@ impl TaskGraph {
         entity: Entity,
         agent: &ReactAgent,
     ) -> Option<(std::cmp::Reverse<i32>, &str)> {
+        if !self.parallel.is_empty() {
+            return self
+                .parallel
+                .values()
+                .find_map(|g| g.dispatch_order(entity, agent));
+        }
         let node = self.nodes.get(agent.graph_node.as_ref()?)?;
         (node.state == TaskState::Running
             && node.assigned == Some(entity)
             && node.assigned_task == Some(agent.task_id()))
         .then_some((std::cmp::Reverse(node.priority), node.id.as_str()))
+    }
+
+    /// 同一世界中并行推进的目标图，验收完成后由 Agenda 回收。
+    pub fn goal_graph(&self, id: u64) -> Option<&Self> {
+        self.parallel.get(&id)
     }
 
     /// 按 ID 查询进度和输出。
@@ -300,6 +331,15 @@ impl TaskGraph {
 
     /// 检查缺失依赖、重复边和环。分派前完成，错误不会部分启动图。
     pub fn validate(&self) -> SysResult {
+        for (&id, g) in &self.parallel {
+            if !self.nodes.is_empty()
+                || !g.parallel.is_empty()
+                || g.progress.as_ref().and_then(|p| p.agenda_id) != Some(id)
+            {
+                return Err(invalid("invalid concurrent goal graph"));
+            }
+            g.validate()?;
+        }
         self.order().map(|_| ())
     }
 
@@ -359,6 +399,9 @@ impl TaskGraph {
         saved_workers: &HashMap<String, (Entity, u64)>,
     ) -> HashSet<Entity> {
         let mut workers = HashSet::new();
+        for g in self.parallel.values_mut() {
+            workers.extend(g.stop_unverified(saved_workers));
+        }
         for node in self
             .nodes
             .values_mut()
@@ -400,6 +443,9 @@ impl TaskGraph {
         ids: &HashMap<Entity, Entity>,
         saved_workers: &HashMap<String, (Entity, u64)>,
     ) {
+        for g in self.parallel.values_mut() {
+            g.remap_workers(world, ids, saved_workers);
+        }
         // 旧版快照未保存图序号。已启动的子任务属于首张图，后续图从新序号开始。
         if self.run_id.is_none()
             && self.nodes.values().any(|node| {
@@ -445,7 +491,9 @@ impl TaskGraph {
     // 请求也要唤醒图。只有审批及被它阻塞的依赖、工作者和子任务名额可以休眠。
     #[cfg(feature = "persist")]
     pub(crate) fn needs_tick(&self, world: &World, workers: &HashMap<String, Entity>) -> bool {
-        if self.awaiting_verification() {
+        if self.awaiting_verification()
+            || self.parallel.values().any(|g| g.needs_tick(world, workers))
+        {
             return true;
         }
         let parked = |agent: &ReactAgent| {
@@ -535,6 +583,7 @@ impl TaskGraph {
         let mut names = HashSet::new();
         for node in self
             .dispatch_candidates()
+            .chain(self.parallel.values().flat_map(Self::dispatch_candidates))
             .filter(|node| matches!(node.state, TaskState::Waiting | TaskState::Running))
         {
             if node.remote.is_some() {
@@ -582,6 +631,9 @@ impl TaskGraph {
     }
 
     fn needs_structure(&self, world: &World) -> bool {
+        if self.parallel.values().any(|g| g.needs_structure(world)) {
+            return true;
+        }
         let mut running = 0;
         let mut waiting = false;
         for task in self
@@ -607,20 +659,57 @@ impl TaskGraph {
         waiting && running < self.max_children
     }
 
+    fn contains_remote(&self) -> bool {
+        self.frontier.as_ref().map_or_else(
+            || self.nodes.values().any(|n| n.remote.is_some()),
+            |f| f.remote,
+        ) || self.parallel.values().any(Self::contains_remote)
+    }
+
     fn tick(&mut self, world: &mut World) -> SysResult {
-        if self.progress().is_some_and(|p| p.outcome().is_some()) {
-            Work::ensure(world).end_owned("task_graph", "task_graph");
-            return Ok(());
-        }
-        if self.frontier.is_none() {
-            self.frontier = Some(Frontier::build(self.order()?, &self.nodes));
-        }
+        let mut wake = false;
         let mut index = std::mem::take(&mut self.workers);
         let renamed = index.refresh(world);
         if !index.duplicates.is_empty() {
             return Err(invalid("duplicate agent names"));
         }
-        let mut agents = std::mem::take(&mut index.by_name);
+        let mut owners = HashMap::new();
+        if self.parallel.is_empty() {
+            wake = self.advance(world, 0, &owners, &mut index.by_name, renamed)?;
+        } else {
+            // 本帧开始时仍归另一张图所有的工作者，须先交还结果才能接收新任务。
+            for (&id, g) in &self.parallel {
+                for node in g.active_nodes().filter(|n| n.state == TaskState::Running) {
+                    if let Some(worker) = node.assigned {
+                        owners.insert(worker, id);
+                    }
+                }
+            }
+            let mut order: Vec<_> = self.parallel.iter_mut().collect();
+            order.sort_by_key(|(id, g)| (std::cmp::Reverse(g.priority), **id));
+            for (&id, g) in order {
+                g.cluster_run.clone_from(&self.cluster_run);
+                wake |= g.advance(world, id, &owners, &mut index.by_name, renamed)?;
+            }
+        }
+        self.workers = index;
+        Work::ensure(world).set_owned("task_graph", wake, "task_graph");
+        Ok(())
+    }
+    fn advance(
+        &mut self,
+        world: &mut World,
+        id_scope: u64,
+        owners: &HashMap<Entity, u64>,
+        agents: &mut HashMap<String, Entity>,
+        renamed: bool,
+    ) -> SysResult<bool> {
+        if self.progress().is_some_and(|p| p.outcome().is_some()) {
+            return Ok(false);
+        }
+        if self.frontier.is_none() {
+            self.frontier = Some(Frontier::build(self.order()?, &self.nodes));
+        }
         if self.goal.is_some() {
             let changed = if world.tracks_component::<WorkerProfile>() {
                 world.changed_shards::<WorkerProfile>(&mut self.profiles, |_, _| {}) != 0
@@ -629,7 +718,7 @@ impl TaskGraph {
                 true
             };
             if renamed || changed || !self.preflight {
-                self.check_offers(world, &agents);
+                self.check_offers(world, agents);
             }
         }
         // 新节点首次分派前统一预检。运行期间工作者离开只影响相关节点。
@@ -737,7 +826,7 @@ impl TaskGraph {
                     task.attempt += 1;
                     task.state = TaskState::Waiting;
                 } else {
-                    task.use_fallback(&agents);
+                    task.use_fallback(agents);
                 }
             }
         }
@@ -768,7 +857,7 @@ impl TaskGraph {
                 if unavailable && node.remote.is_none() {
                     let node = self.nodes.get_mut(id).unwrap();
                     node.state = TaskState::Failed("worker unavailable".into());
-                    node.use_fallback(&agents);
+                    node.use_fallback(agents);
                     if node.state != TaskState::Waiting {
                         inspect.extend(frontier.downstream.get(id).into_iter().flatten().cloned());
                         continue;
@@ -800,7 +889,9 @@ impl TaskGraph {
             }
             if node.remote.is_some() {
                 let node = self.nodes.get_mut(id).unwrap();
-                node.remote.as_mut().unwrap().prompt = Some(question);
+                let remote = node.remote.as_mut().unwrap();
+                remote.prompt = Some(question);
+                remote.dispatched = false;
                 node.state = TaskState::Running;
                 wake = true;
                 continue;
@@ -828,6 +919,13 @@ impl TaskGraph {
                     .ok_or_else(|| invalid(format!("unknown worker {worker}")))?
             };
             let agent = world.get::<ReactAgent>(entity).expect("indexed worker");
+            if owners.get(&entity).is_some_and(|owner| *owner != id_scope) {
+                wake |= !matches!(
+                    agent.status(),
+                    AgentStatus::Working | AgentStatus::AwaitingApproval
+                );
+                continue;
+            }
             if matches!(
                 agent.status(),
                 AgentStatus::Working | AgentStatus::AwaitingApproval
@@ -854,10 +952,7 @@ impl TaskGraph {
                 observer.note("task_graph", format!("{id} assigned to {worker}"));
             }
         }
-        index.by_name = agents;
-        self.workers = index;
-        Work::ensure(world).set_owned("task_graph", wake, "task_graph");
-        Ok(())
+        Ok(wake)
     }
 }
 
@@ -889,12 +984,7 @@ impl GraphDriver {
             .world
             .with_access(&probe, |world| {
                 world.resource::<TaskGraph>().map(|graph| {
-                    if !distributed
-                        && graph.frontier.as_ref().map_or_else(
-                            || graph.nodes.values().any(|n| n.remote.is_some()),
-                            |f| f.remote,
-                        )
-                    {
+                    if !distributed && graph.contains_remote() {
                         Err(invalid("remote tasks require ClusterDriver"))
                     } else {
                         Ok(graph.dispatch_shards(world))

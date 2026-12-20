@@ -43,6 +43,17 @@ impl Deref for WorldView {
 }
 
 impl World {
+    // 仅返回当前视图已借入的分片。按实体写日志消费时无需订阅整个组件列。
+    pub(crate) fn projected_shard<T: Component>(&self, shard: Shard) -> Option<&SparseSet<T>> {
+        self.storages
+            .projections
+            .get(&TypeId::of::<T>())?
+            .parts
+            .get(&shard)?
+            .as_any()
+            .downcast_ref()
+    }
+
     pub(crate) fn tracks_component<T: Component>(&self) -> bool {
         self.storages
             .projections

@@ -1,4 +1,4 @@
-//! # xihe::ecs_schedule
+//! # xihe_ecs_agent::ecs_schedule
 //!
 //! Xihe ECS 的异步执行：[`System`] trait、声明的 [`Access`]、
 //! 带并发阶段的 [`Schedule`]、延迟的 [`Command`] 以及类型化的
@@ -24,7 +24,7 @@
 //!   需要等待全部旧视图归还。并行成员的延迟命令在阶段结束时按注册顺序合并。
 //!
 //! ```
-//! use xihe::{Access, Schedule, Shard, SystemContext, SystemSpec, World, WorldHandle};
+//! use xihe_ecs_agent::{Access, Schedule, Shard, SystemContext, SystemSpec, World, WorldHandle};
 //!
 //! #[derive(Debug)]
 //! struct Position(i32);
@@ -96,7 +96,7 @@ pub use work::Work;
 /// 为一个系统声明世界访问权限。
 ///
 /// ```
-/// use xihe::access;
+/// use xihe_ecs_agent::access;
 ///
 /// #[derive(Default)]
 /// struct Conversation;
@@ -136,8 +136,8 @@ macro_rules! access {
 /// 构建一个命名的异步系统，可选地带有声明的访问权限与节奏。
 ///
 /// ```
-/// use xihe::ecs_schedule::{SysResult, SystemContext};
-/// use xihe::system;
+/// use xihe_ecs_agent::ecs_schedule::{SysResult, SystemContext};
+/// use xihe_ecs_agent::system;
 ///
 /// #[derive(Default)]
 /// struct Steps(u32);
@@ -153,7 +153,7 @@ macro_rules! access {
 ///     }
 /// );
 /// assert_eq!(plan.name(), "plan");
-/// assert_eq!(plan.period(), Some(xihe::ecs_schedule::Period::Frames(2)));
+/// assert_eq!(plan.period(), Some(xihe_ecs_agent::ecs_schedule::Period::Frames(2)));
 /// ```
 #[macro_export]
 macro_rules! system {

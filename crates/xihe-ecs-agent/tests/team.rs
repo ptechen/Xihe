@@ -1,5 +1,5 @@
 //! 成本规划、动态组队和重规划的边界。
-use xihe::*;
+use xihe_ecs_agent::*;
 
 fn add(world: &mut World, worker: &str, cap: &str, cost: u32, deps: &[&str]) -> Entity {
     world.spawn_with((
@@ -354,13 +354,23 @@ async fn team_formation_adapts_to_load_and_respects_capability_scope() {
     }
     world.insert_resource(TeamExchange::new(1, 2));
     let ctx = SystemContext::new(WorldHandle::new(world));
-    let mut formation = TeamFormation::new(["read"]);
+    let mut formation = TeamFormation::new(["read", "write"]);
     formation.run(ctx.clone()).await.unwrap();
     ctx.with_world_mut(|w| {
         assert_eq!(
             w.resource::<TeamExchange>().unwrap().preferred("read"),
             Some("north")
         );
+        w.get_mut::<ReactAgent>(a).unwrap().push_question("busy");
+    })
+    .await;
+    formation.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        assert_eq!(
+            w.resource::<TeamExchange>().unwrap().preferred("read"),
+            Some("south")
+        );
+        *w.get_mut::<ReactAgent>(a).unwrap() = ReactAgent::new("north", "");
         w.get_mut::<WorkerProfile>(a).unwrap().set_load(100);
     })
     .await;
@@ -376,6 +386,18 @@ async fn team_formation_adapts_to_load_and_respects_capability_scope() {
                 .preferred("write")
                 .is_none()
         );
+    })
+    .await;
+    ctx.with_world_mut(|w| {
+        *w.get_mut::<WorkerProfile>(a).unwrap() =
+            WorkerProfile::default().offer("write", 1, &[], "report");
+    })
+    .await;
+    formation.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        let team = w.resource::<TeamExchange>().unwrap();
+        assert_eq!(team.preferred("write"), Some("north"));
+        assert_eq!(team.preferred("read"), Some("south"));
     })
     .await;
 }
@@ -424,4 +446,36 @@ async fn agenda_restores_remediation_and_consumes_a_rejection_once() {
     assert_eq!(q.state(1), Some(&GoalState::Done(Ok(()))));
     assert!(q.state(2).is_none());
     assert_eq!(model.call_count(), 1);
+}
+
+#[tokio::test]
+async fn flexible_formation_reassigns_after_review_without_profile_changes() {
+    let mut w = World::new();
+    let id = w.spawn_with((
+        ReactAgent::new("flex", ""),
+        Learning::new(),
+        WorkerProfile::default()
+            .offer("read", 1, &[], "look")
+            .offer("write", 2, &[], "draft")
+            .offer("private", 0, &[], "deny"),
+    ));
+    w.insert_resource(TeamExchange::new(1, 2));
+    let ctx = SystemContext::new(WorldHandle::new(w));
+    let mut formation = TeamFormation::new(["read", "write"]).flexible();
+    for (chosen, other) in [("read", "write"), ("write", "read")] {
+        formation.run(ctx.clone()).await.unwrap();
+        ctx.with_world_mut(|w| {
+            let team = w.resource::<TeamExchange>().unwrap();
+            assert_eq!(team.preferred(chosen), Some("flex"));
+            assert!(team.preferred(other).is_none());
+            assert!(team.preferred("private").is_none());
+            assert!(w.get_mut::<WorkerProfile>(id).unwrap().record(
+                "read",
+                false,
+                5,
+                std::time::Duration::ZERO
+            ));
+        })
+        .await;
+    }
 }

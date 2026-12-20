@@ -73,6 +73,42 @@ impl Coordinator {
         Ok(None)
     }
 
+    /// 自动竞选、续期并在失去任期时取消本轮工作。宿主必须使用传入的带任期句柄。
+    /// 可重试错误重回竞选，正常结束或不可重试错误退出。宿主任务应可安全取消。
+    pub async fn supervise<F: std::future::Future<Output = SysResult>>(
+        &self,
+        node: &str,
+        ttl: Duration,
+        stop: &StopToken,
+        mut serve: impl FnMut(Self) -> F,
+    ) -> SysResult {
+        while let Some(primary) = self.wait_primary(node, ttl, stop).await? {
+            let work = serve(primary.clone());
+            tokio::pin!(work);
+            let heartbeat = async {
+                loop {
+                    tokio::time::sleep(ttl / 3).await;
+                    match tokio::time::timeout(ttl / 3, primary.renew_primary()).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => return Err(e),
+                        Err(_) => {
+                            return Err(SystemError::retryable(
+                                "cluster",
+                                "primary renewal timeout",
+                            ));
+                        }
+                    }
+                }
+            };
+            let result =
+                tokio::select! {biased; _=stop.wait()=>return Ok(()),r=heartbeat=>r,r=&mut work=>r};
+            match result {
+                Err(e) if e.retryable => tracing::warn!(%e,"rejoining election"),
+                other => return other,
+            }
+        }
+        Ok(())
+    }
     /// 已获取的任期编号。任期是否仍有效由每个事务重新核实。
     pub fn epoch(&self) -> Option<i64> {
         self.term.map(|(term, _)| term)

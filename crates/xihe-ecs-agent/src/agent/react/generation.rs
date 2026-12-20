@@ -98,6 +98,39 @@ impl Generation {
         } else {
             None
         };
+        // 截断的参数不能执行，只有用量可以进入账目。
+        use crate::agent_llm::FinishReason;
+        let failure = match response.finish_reason {
+            Some(FinishReason::Length) => Some("model output truncated"),
+            Some(FinishReason::ContentFilter) => Some("model output filtered"),
+            Some(FinishReason::Aborted) => Some("model output aborted"),
+            Some(FinishReason::ToolCalls) if response.tool_calls.is_empty() => {
+                Some("missing tool calls")
+            }
+            _ if self.format.is_text()
+                && response.tool_calls.is_empty()
+                && response.content.trim().is_empty() =>
+            {
+                Some("empty model answer")
+            }
+            _ => None,
+        };
+        if let Some(reason) = failure {
+            let billed = GenerationResponse {
+                model: if response.model.is_empty() {
+                    model_name(&self.request, &self.client)
+                } else {
+                    response.model
+                },
+                usage: response.usage,
+                ..Default::default()
+            };
+            *progress = Some(BatchProgress::new(self.turn, Some(Box::new(billed)), 0));
+            return Outcome::Failed {
+                entity: self.entity,
+                error: AgentError::output(reason, String::new()),
+            };
+        }
         if response.tool_calls.is_empty() {
             return self.settle(response);
         }
