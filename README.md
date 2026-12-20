@@ -48,78 +48,6 @@ cargo run -p xihe-demo
 
 The demo routes a question to a researcher, lets it call a tool, then hands the answer to a scribe. The model is scripted, so it needs no network and no key.
 
-## Run the desktop terminal
-
-From the project directory you want the agent to inspect, run
-
-```bash
-cargo run -p xihe-desktop
-```
-
-Open **Agent → Settings** while idle to select a model.
-
-| Mode | Configuration |
-| --- | --- |
-| Demo | Offline script that proposes `ls` for each question. |
-| Local | An OpenAI-compatible service on localhost or a loopback IP. Enter the server’s model ID and base URL, e.g. `http://127.0.0.1:8000/v1`. The API key is optional. |
-| Remote | An HTTPS base URL, model ID and API key. |
-
-Xihe appends `/chat/completions` and requests a streaming response. A service
-must support tool calling to run commands. Local mode bypasses system proxies.
-Desktop model requests do not follow HTTP redirects.
-
-**Apply** changes the current session. **Save & apply** also replaces
-`~/.xihe-desktop.json` with the mode, base URL and model ID. The key is omitted,
-including any key previously saved by older versions. Changing the base URL
-clears the key in the editor. Switching configuration starts a new conversation.
-Earlier messages remain visible in the panel.
-
-Without a settings file, Xihe reads `OPENAI_API_KEY`, `OPENAI_BASE_URL` and
-`OPENAI_MODEL`. A missing key defaults to Demo. Choose Local explicitly for
-a keyless server. A saved local or remote configuration can reuse the environment
-key only when its base URL matches the environment URL (default
-`https://api.openai.com/v1`). Legacy settings files with an `api_key` still load.
-
-### Session learning
-
-Enable **Learn this session** while the agent is idle. Review the last answer
-with **Helpful** or **Incorrect**. A tool approval allows one command to run.
-Only a separate answer review supplies positive training evidence. The panel
-shows review and skill reuse counts and offers **Roll back** for active
-guidance. **Adapt skill thresholds** opts into 16-review windows and displays
-the current revision, discovery threshold and candidate evidence. Changing model configuration, disabling learning or closing the
-app clears the learning component. Existing conversation text can still be
-visible. Each command continues to require approval.
-
-**Save**, **Restore** and **Delete snapshot** act on the current launch directory,
-resolved model mode, endpoint and model. Restore replaces in-memory reviews.
-Saved learning survives session resets until explicitly deleted. Snapshots
-live in `$HOME/.xihe-learning-<digest>.json` and contain the learning component,
-excluding the terminal transcript, raw command arguments and API key. Treat
-these files as trusted local data. The frame chart shows the last frame of
-each of the previous 48 tasks, including time spent waiting for providers.
-
-### Terminal tools
-
-- `read_file` and `list_dir` can inspect the launch directory without approval.
-  Changing directories in the shell leaves this boundary in place. The tools
-  reject absolute paths and links that lead outside the directory. File previews
-  are limited to 16,000 bytes and directory listings to 8,000 bytes.
-- **Approve** runs the proposed single-line command in your interactive shell
-  with your shell's permissions. **Reject** skips it. Command tracking requires
-  shell integration and a fresh prompt. Once you type or paste into a prompt,
-  submit or cancel the line before approving an agent command. Moving the cursor
-  or deleting the visible text leaves the prompt reserved for your input.
-  Resizing the terminal preserves this protection. For single-line commands up
-  to 128 KiB without control characters, the zsh integration reports the command
-  before execution so line wrapping does not affect matching. Without that
-  information Xihe uses the terminal echo.
-- **Cancel** stops the current turn and expires pending approvals. On cancellation
-  or a 30-second command timeout, Xihe sends Ctrl+C only if the current running
-  block matches the approved command and block ID and the PTY still belongs to
-  that command. User input, command completion or a new prompt disables the
-  interrupt. Programs can ignore interrupts and background jobs can continue.
-
 ## A minimal agent
 
 ```rust
@@ -999,8 +927,8 @@ assigned graph node while holding shared access to the graph. Graph snapshots
 copy the current flags.
 
 The caller sets the concurrency policy for ReAct. With no `ExecutionPool` in
-the world, every ready agent can proceed. The desktop app installs
-`ExecutionPool::default()` for 32 active steps, 8 model requests and 8 tool
+the world, every ready agent can proceed. Install
+`ExecutionPool::default()` to allow 32 active steps, 8 model requests and 8 tool
 calls. These settings leave ECS queries and other systems unchanged.
 
 ```rust
@@ -1268,7 +1196,7 @@ the database. Encrypted payloads use AES-256-GCM with a fresh nonce and
 authenticated slot name. To rotate a key, restore with the old handle and
 save to a fresh slot under the new key. Protect old snapshots separately.
 Queue prompts, results, effect markers, agent names in those markers,
-desktop learning files and other database metadata remain outside this
+and other database metadata remain outside this
 payload encryption. Use a trusted store and enforce access control.
 
 Enable `persist` and register the checkpoint as the last system for automatic
@@ -1645,12 +1573,10 @@ cargo run --offline -p xihe --features persist --example soak -- 100000
 
 Call `RuntimeMonitor::observe` after each task with an observer snapshot,
 elapsed time and success flag. The last 128 tasks determine P95 latency
-and failure rate. The Desktop timing panel shows this window, token counts
-and tool refusals. It warns when P95 exceeds 60 seconds or unsuccessful
-tasks exceed 10%. Cancellations count as unsuccessful.
+and failure rate.
 
 To opt into file export, set `XIHE_METRICS_DIR` to a private existing
-directory, one writer per directory. Desktop and the soak example publish
+directory, one writer per directory. The soak example publishes
 numeric `xihe.json` and Prometheus textfile `xihe.prom` snapshots. Each
 file is replaced atomically. Check `xihe_last_update_seconds` for staleness.
 The following command exercises the offline workload for at least 24 hours
@@ -1714,7 +1640,7 @@ tokens. Blank final text is a failure. Each process has one isolated agent with
 only the echo tool, a six-turn limit and a 60-second task deadline.
 The stdio client can read answers and provide feedback. Grant access only
 to a trusted client. Calls are synchronous and cancellation occurs between
-calls. The client cannot choose a service URL or control the desktop terminal.
+calls. The client cannot choose a service URL.
 
 ```python
 from xihe import Xihe
@@ -1739,10 +1665,7 @@ and `allow_submit=True`. Call `capacity()`, `job(id)` or `dispatch(id, prompt)`.
 Job IDs are scoped to this interface and capability. The combined JSON key
 must fit 128 bytes. Status excludes prompts and outputs.
 
-Desktop exposes the same operations when launched with `XIHE_CLUSTER_DB`
-and `XIHE_CLUSTER_CAPABILITY`. Set `XIHE_CLUSTER_SUBMIT=1` to enable its
-submit button. These file-based entry points use existing single-coordinator
-SQLite queues. Status reads can expire leases. For elected SQLite or
+The file-based interface uses an existing single-coordinator SQLite queue. Status reads can expire leases. For elected SQLite or
 PostgreSQL, construct `ClusterControl::new` in the current leader process.
 
 The control interface also supports `--remote-cluster CONFIG CAPABILITY`
@@ -1753,12 +1676,10 @@ vote. The server checks both identity and capability for every operation.
 The host JSON config includes `address`, `server`, `ca`, `certificate`,
 `key` and an optional list of `standby` addresses. Use a matching server
 DNS name and DER credentials. The Python client takes
-`remote_cluster=(config, capability)`. Desktop accepts `XIHE_CLUSTER_REMOTE`
-and can poll the selected job or capacity every three seconds.
+`remote_cluster=(config, capability)`.
 
-Management requires `--allow-manage`, `allow_manage=True` or
-`XIHE_CLUSTER_MANAGE=1` on the client and explicit management permission
-on a remote server. `cancel_job(id)` marks queued or running work as failed
+Management requires `--allow-manage` or `allow_manage=True` on the client
+and explicit management permission on a remote server. `cancel_job(id)` marks queued or running work as failed
 and blocks stale completions. External effects can still finish.
 `retry_job(id, new_id)` copies a failed job to a fresh key. Check that the
 operation tolerates repeated execution before retrying.
@@ -1768,12 +1689,12 @@ submit, cancel, retry and monitor independently. The legacy manage grant
 includes cancel and retry. On the client side, enable only the actions
 needed by the operator.
 
-| Action | MCP flag | Python keyword | Desktop variable |
-| --- | --- | --- | --- |
-| Submit | `--allow-submit` | `allow_submit=True` | `XIHE_CLUSTER_SUBMIT=1` |
-| Cancel | `--allow-cancel` | `allow_cancel=True` | `XIHE_CLUSTER_CANCEL=1` |
-| Retry | `--allow-retry` | `allow_retry=True` | `XIHE_CLUSTER_RETRY=1` |
-| Monitor | `--allow-monitor` | `allow_monitor=True` | `XIHE_CLUSTER_MONITOR=1` |
+| Action | MCP flag | Python keyword |
+| --- | --- | --- |
+| Submit | `--allow-submit` | `allow_submit=True` |
+| Cancel | `--allow-cancel` | `allow_cancel=True` |
+| Retry | `--allow-retry` | `allow_retry=True` |
+| Monitor | `--allow-monitor` | `allow_monitor=True` |
 
 `monitor(after=0)` starts retention for this capability on first use.
 SQLite and PostgreSQL triggers keep the latest 4,096 state transitions.
@@ -1782,9 +1703,7 @@ contains at most 64 events, a cursor, a gap flag and up to 256 workers
 seen within 60 seconds. `workers_more` indicates a truncated worker list. Worker names and running counts are visible.
 Prompts and outputs are excluded. On a gap, refresh the current state
 before resuming from the returned cursor. Python `events(after=cursor)`
-polls and raises on gaps. Desktop watch polls once per second and shows
-the latest 12 transitions. The learning chart tracks the last 48 changes
-in the session's review statistics.
+polls and raises on gaps.
 
 ## Features
 
