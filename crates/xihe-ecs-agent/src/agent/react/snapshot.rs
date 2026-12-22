@@ -589,6 +589,8 @@ impl RuntimeCheckpoint {
 
         if (state.journal.is_some() && world.resource::<Journal>().is_some())
             || (state.memory.is_some() && world.resource::<MemoryService>().is_some())
+            || (state.router.is_some() && world.resource::<MetaRouter>().is_some())
+            || (state.releases.is_some() && world.resource::<EvolutionManifest>().is_some())
         {
             return Err(error("restore would overwrite existing state"));
         }

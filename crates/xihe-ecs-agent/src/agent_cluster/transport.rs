@@ -157,6 +157,13 @@ pub struct RemoteWorker {
     tls: TlsConnector,
 }
 
+// 失去单个任务的租约不影响工作节点继续领取其他任务。
+enum Attempt {
+    Idle,
+    Completed(String),
+    Lost(&'static str),
+}
+
 impl RemoteWorker {
     /// 信任指定服务端证书，并核对该证书中的服务器名称。
     pub fn new(
@@ -351,7 +358,7 @@ impl RemoteWorker {
             return Err(error("idle delay must be positive"));
         }
         while !stop.is_stopped() {
-            if self.run_once(&execute).await?.is_none() {
+            if matches!(self.attempt(&execute).await?, Attempt::Idle) {
                 tokio::select! {
                     _=stop.wait()=>break,
                     _=tokio::time::sleep(idle)=>{},
@@ -390,15 +397,15 @@ impl RemoteWorker {
             }
             if !stopping && !pause {
                 while tasks.len() < desired {
-                    tasks.push(self.run_once(&run));
+                    tasks.push(self.attempt(&run));
                 }
             }
             tokio::select! {
                 _=stop.wait(),if !stopping=>{},
                 Some(_)=started.recv(),if !stopping=>{desired=desired.saturating_add(1).min(max);pause=false;},
                 Some(r)=tasks.next(),if !tasks.is_empty()=>match r{
-                    Ok(Some(_))=>{},
-                    Ok(None)=>{desired=desired.saturating_sub(1).max(min);pause=true;},
+                    Ok(Attempt::Completed(_) | Attempt::Lost(_))=>{},
+                    Ok(Attempt::Idle)=>{desired=desired.saturating_sub(1).max(min);pause=true;},
                     Err(e) if e.retryable=>{desired=min;pause=true;},
                     Err(e)=>{failure.get_or_insert(e);}
                 },
@@ -406,11 +413,37 @@ impl RemoteWorker {
             }
         }
     }
-    /// 领取一个任务，执行期间自动续租。无任务返回 None。失联时停止等待处理器并报告错误。
+    /// 领取一个任务，执行期间自动续租。无任务返回 None。失联、取消或租约失效时报告错误。
     pub async fn run_once<F: Future<Output = Result<String, String>>>(
         &self,
         execute: impl FnOnce(Job) -> F,
     ) -> SysResult<Option<String>> {
+        match self.attempt(execute).await? {
+            Attempt::Idle => Ok(None),
+            Attempt::Completed(id) => Ok(Some(id)),
+            Attempt::Lost(reason) => Err(error(reason)),
+        }
+    }
+
+    async fn lease_ack(
+        &self,
+        request: Request,
+        preferred: &mut usize,
+        deadline: Instant,
+    ) -> SysResult<Option<Instant>> {
+        match self.rpc(request, preferred, Some(deadline)).await {
+            Ok((sent, Response::Ack(true))) => Ok(Some(sent)),
+            Ok((_, Response::Ack(false))) => Ok(None),
+            Ok(_) => Err(error("invalid lease acknowledgement")),
+            Err(_) if Instant::now() >= deadline => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn attempt<F: Future<Output = Result<String, String>>>(
+        &self,
+        execute: impl FnOnce(Job) -> F,
+    ) -> SysResult<Attempt> {
         // 每份租约独立记住签发或最近续租的入口，不影响同一工作节点上并发的其他任务。
         let mut preferred = 0;
         let (mut since, Response::Claimed(next)) =
@@ -424,9 +457,11 @@ impl RemoteWorker {
             duration_ms,
         }) = next
         else {
-            return Ok(None);
+            return Ok(Attempt::Idle);
         };
-        let ttl = checked_lease(duration_ms, since.elapsed())?;
+        let Some(ttl) = checked_lease(duration_ms, since.elapsed())? else {
+            return Ok(Attempt::Lost("lease expired before execution"));
+        };
         let id = job.id.clone();
         let work = execute(job);
         tokio::pin!(work);
@@ -434,15 +469,14 @@ impl RemoteWorker {
             let deadline = since + ttl;
             tokio::select! {
                 biased;
-                _ = sleep_until(deadline) => return Err(error("lease expired")),
+                _ = sleep_until(deadline) => return Ok(Attempt::Lost("lease expired")),
                 result = &mut work => break result,
                 _ = sleep_until(since + ttl / 3) => {
                     let request = Request::Renew { id: id.clone(), attempt };
                     // 续租得到确认前，连接和请求仍受旧租约的截止时间约束。
-                    let (sent_at, response) = self.rpc(request, &mut preferred, Some(deadline)).await?;
-                    if !matches!(response, Response::Ack(true)) {
-                        return Err(error("lease lost"));
-                    }
+                    let Some(sent_at) = self.lease_ack(request, &mut preferred, deadline).await? else {
+                        return Ok(Attempt::Lost("lease lost"));
+                    };
                     since = sent_at;
                 }
             }
@@ -451,19 +485,19 @@ impl RemoteWorker {
             result = Err("result too large".into());
         }
         match self
-            .rpc(
+            .lease_ack(
                 Request::Complete {
                     id: id.clone(),
                     attempt,
                     result,
                 },
                 &mut preferred,
-                Some(since + ttl),
+                since + ttl,
             )
             .await?
         {
-            (_, Response::Ack(true)) => Ok(Some(id)),
-            _ => Err(error("late result rejected")),
+            Some(_) => Ok(Attempt::Completed(id)),
+            None => Ok(Attempt::Lost("late result rejected")),
         }
     }
 
@@ -516,15 +550,12 @@ async fn connect_before<T, F: Future<Output = SysResult<Option<T>>>>(
     Err(SystemError::retryable("cluster", "coordinator unavailable"))
 }
 
-fn checked_lease(duration_ms: i64, elapsed: Duration) -> SysResult<Duration> {
+fn checked_lease(duration_ms: i64, elapsed: Duration) -> SysResult<Option<Duration>> {
     if !LEASE_MS.contains(&(duration_ms as u128)) {
         return Err(error("invalid lease duration"));
     }
     let ttl = Duration::from_millis(duration_ms as u64);
-    if elapsed >= ttl {
-        return Err(error("lease expired before execution"));
-    }
-    Ok(ttl)
+    Ok((elapsed < ttl).then_some(ttl))
 }
 
 #[cfg(test)]
@@ -559,7 +590,13 @@ mod tests {
     fn reject_delayed_or_invalid_leases_before_starting_work() {
         assert!(checked_lease(-1, Duration::ZERO).is_err());
         assert!(checked_lease(0, Duration::ZERO).is_err());
-        assert!(checked_lease(300, Duration::from_millis(300)).is_err());
-        assert!(checked_lease(300, Duration::from_millis(299)).is_ok());
+        assert_eq!(
+            checked_lease(300, Duration::from_millis(300)).unwrap(),
+            None
+        );
+        assert_eq!(
+            checked_lease(300, Duration::from_millis(299)).unwrap(),
+            Some(Duration::from_millis(300))
+        );
     }
 }

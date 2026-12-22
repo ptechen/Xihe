@@ -84,6 +84,11 @@ pub trait System: Send + Sync {
         false
     }
 
+    /// 常驻模式收到事件时，即使时间周期未到也需要检查当前状态。不会主动唤醒驱动器。
+    fn run_on_event(&self) -> bool {
+        false
+    }
+
     /// 供调度器使用的可选节奏覆盖。
     fn period(&self) -> Option<Period> {
         None

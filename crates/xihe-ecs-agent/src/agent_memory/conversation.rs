@@ -174,6 +174,9 @@ pub struct ConversationWindow {
     #[serde(default)]
     system: Option<String>,
     turns: Vec<Turn>,
+    // 从末尾定位任务原问。裁剪和折叠只移除前缀，原问消失后不能把修复指令当作原问。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question_from_end: Option<usize>,
     max_turns: usize,
     max_tokens: usize,
     summary_max_chars: usize,
@@ -189,6 +192,7 @@ impl ConversationWindow {
         Self {
             system: None,
             turns: Vec::new(),
+            question_from_end: None,
             max_turns: 20,
             max_tokens: 4_096,
             summary_max_chars: 400,
@@ -224,7 +228,27 @@ impl ConversationWindow {
     /// 追加一轮，返回较旧的轮发生了什么。
     pub fn push(&mut self, turn: Turn) -> TrimReason {
         self.turns.push(turn);
+        self.question_from_end = self.question_from_end.and_then(|n| n.checked_add(1));
         self.enforce_budget()
+    }
+
+    pub(crate) fn push_task_question(&mut self, question: impl Into<String>) {
+        self.push_user(question);
+        self.question_from_end = Some(0);
+    }
+
+    pub(crate) fn task_question(&self) -> Option<&str> {
+        let turn = self.turns.iter().rev().nth(self.question_from_end?)?;
+        (turn.speaker == Speaker::User).then_some(turn.content.as_str())
+    }
+
+    // 切换策略时仅保留本任务尚在窗口内的输入。旧快照没有标记时仍只转交末条消息。
+    pub(crate) fn retain_task_inputs(&mut self) {
+        let keep = self.question_from_end.unwrap_or(0).saturating_add(1);
+        self.turns.drain(..self.turns.len().saturating_sub(keep));
+        self.system = None;
+        self.folded_summary = None;
+        self.fold_count = 0;
     }
 
     /// 追加一个用户轮。
@@ -401,6 +425,7 @@ impl ConversationWindow {
     /// 忘记除系统提示词外的一切。
     pub fn clear(&mut self) {
         self.turns.clear();
+        self.question_from_end = None;
         self.folded_summary = None;
         self.fold_count = 0;
     }
@@ -478,6 +503,28 @@ mod tests {
             window.push_user(format!("question {index} with some padding words"));
             window.push_assistant(format!("answer {index} with some padding words"));
         }
+    }
+
+    #[test]
+    fn task_question_survives_serialization_but_never_falls_back_to_a_repair() {
+        let mut window = ConversationWindow::new().with_max_turns(3);
+        window.push_task_question("original");
+        window.push_assistant("invalid");
+        window.push_user("repair");
+        let mut data = serde_json::to_value(&window).unwrap();
+        let mut restored: ConversationWindow = serde_json::from_value(data.clone()).unwrap();
+        assert_eq!(restored.task_question(), Some("original"));
+        restored.push_assistant("fixed");
+        assert_eq!(restored.task_question(), None);
+        restored.push_task_question("next");
+        assert_eq!(restored.task_question(), Some("next"));
+        restored.clear();
+        restored.push_user("observation");
+        assert_eq!(restored.task_question(), None);
+
+        data.as_object_mut().unwrap().remove("question_from_end");
+        let legacy: ConversationWindow = serde_json::from_value(data).unwrap();
+        assert_eq!(legacy.task_question(), None);
     }
 
     #[test]

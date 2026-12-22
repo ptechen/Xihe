@@ -432,8 +432,11 @@ string. The content version covers these inputs, the dataset and fixtures.
 `Experiment::into_evolution` carries the version into continuous evaluation.
 The running agent keeps its existing model. For opt-in automatic collection,
 `LearningSystem::with_training_corpus` calls the host redactor only for
-synchronously accepted, error-free training samples. Return `None` to discard
-a pair. Keep independent evaluation prompts out of online learning.
+synchronously accepted, error-free training samples. It checks the original
+task question before redaction and the redacted question afterward. JSON
+repair prompts never replace the question. Collection skips a task if the
+window has dropped the question or an older checkpoint lacks its position.
+Return `None` to discard a pair. Keep independent evaluation prompts out of online learning.
 `export_holdout` emits a distinct question/expected format for final evaluation.
 
 The [offline trainer](sdk/python/xihe_train.py) uses NumPy. The following
@@ -498,14 +501,17 @@ and an optional review ticket. Call `review(ticket, accepted)` with an
 independent result. Each completed review window can promote or revert
 the adapter. `rollback()` returns to the frozen model. Traffic state is
 process-local and resets to canary on restart. Tickets are opaque and
-single-use. They expire on restart and on rollout transitions.
+single-use. They expire on restart and on rollout transitions. A successful
+review window for an already active adapter preserves outstanding tickets.
 
 For CPU data parallelism, start the trainer with `torchrun` on an isolated
 host-provisioned Gloo network. All ranks require identical immutable models,
 tokenizers and training files. Each rank computes gradients for disjoint
 examples. The final batch uses only the remaining examples, without padding
-or duplicating samples. Ranks compare fingerprints before training and
-after synchronization. Rank zero alone evaluates and publishes the adapter.
+or duplicating samples. Before training, ranks compare the data, model
+weights and configurations, including chat templates and special tokens.
+They check the adapter weights again after synchronization. Rank zero alone
+evaluates and publishes the adapter.
 
 ```sh
 torchrun --standalone --nproc-per-node 2 sdk/python/xihe_transformer.py target/samples target/dist-v1 /models/teacher /models/student --distributed --rank 4 --epochs 2
@@ -557,7 +563,11 @@ finally:
     pipeline.close()
 ```
 
-`solve` schedules background training after review. Direct callers can
+`solve` schedules background training after review. If a rollout change
+expires the ticket during verification, `solve` keeps the verified result
+and applies the usual capture policy without scoring the new release.
+Calling `review` directly with an expired ticket raises `StaleReviewTicket`,
+a subclass of `ValueError`. Direct callers can
 inspect the future returned by `schedule()`. A single worker coalesces
 requests. It copies a training snapshot under the lock and trains outside
 the serving lock. A failed job can be retried. `close()` waits for this
@@ -790,7 +800,9 @@ Run a frame after the final review before taking a SQLite checkpoint.
 It saves router scores automatically. Install an `EvolutionManifest`
 resource with `bind_model(domain, version)` and any saved skill histories
 to include their approved IDs and chains. Hosts resolve and reauthorize
-artifacts, models, strategies and transfer directions on restore. Use
+artifacts, models, strategies and transfer directions on restore. Restore
+fails before replacing an existing `MetaRouter` or `EvolutionManifest` if
+the checkpoint contains the same resource. Use
 `MetaRouter::resume` on an idle or completed agent to track new trials.
 The routing system watches changes per shard and rebuilds its view after
 structural changes. To measure a sparse team run
@@ -1103,9 +1115,9 @@ Priority leaves running steps and per-model capacity limits unchanged.
 In the default sequential schedule, child creation and cleanup commit with
 their graph assignments at frame end or before a dependent system such as
 ReAct. Standalone, parallel and error-isolated graph drivers commit directly.
-Child agents inherit the parent's role, model, guardrails and output format,
-start fresh conversations and are
-removed when their tasks finish. Each child has its own budget. Use
+Child agents inherit the parent's role, model, guardrails, output format
+and per-request output limit. Each child starts a fresh conversation, tracks
+its own spending and is removed when its task finishes. Use
 `.retries(n)` and `.fallback(name)` only for work that is safe to repeat.
 The fallback gets one attempt, even if the primary worker disappears with
 retries left.
@@ -1397,6 +1409,8 @@ from the current worker and attempt before expiry. By default, an expired
 lease fails the job. `Job::idempotent(n)`
 allows up to `n` attempts including the first when a lease expires. External
 effects can outlive the lease, so use the job ID for downstream deduplication.
+If a task is cancelled or loses its lease, `run_once` reports the loss.
+`serve` and `serve_scaled` continue polling for other jobs.
 
 `with_standby` adds a fallback for connection failures, including a
 disconnect during the TLS handshake. Each job tries the
@@ -1429,7 +1443,9 @@ Late votes cannot alter a completed decision. A premature consensus query
 returns no decision. Set the window long enough to accommodate network delay.
 
 `TeamFormation::flexible()` selects the lowest estimated cost among permitted
-roles for workers with several offers. `StrategyCouncil` starts a negotiation
+roles for workers with several offers. After a role change, delayed feedback
+still counts toward the role that started the task if the worker retains
+that capability. `StrategyCouncil` starts a negotiation
 after a host-defined number of local observations. Chain `then(reviews,
 session)` with distinct topics to require additional local evidence for
 each subsequent negotiation. Only authorized
@@ -1466,6 +1482,8 @@ capability)` binds one existing deployment to a replica policy. Use
 `follow` with an elected coordinator, a policy and a stop token. The adapter
 uses the host's configured kubectl context. It checks resource versions
 and writes the leader epoch and replica count in a single JSON Patch.
+On takeover, the scale-down window starts from the Deployment's
+`spec.replicas` even when pod metrics are disabled, empty or incomplete.
 Every interval it checks actual replicas and skips writes when the epoch
 and count already match. `Coordinator::reconcile_capacity` also accepts
 host-sampled `Utilization`. The larger of resource and queue demand sets

@@ -5,6 +5,21 @@ from xihe import Xihe
 
 
 class TestXihe(unittest.TestCase):
+    def test_only_expired_reviews_are_skipped(self):
+        from unittest.mock import Mock
+        from xihe import StaleReviewTicket
+        client = Xihe.__new__(Xihe)
+        pipeline = Mock()
+        pipeline.predict.return_value = "answer", "ticket"
+        pipeline.review.side_effect = [StaleReviewTicket(), ValueError("write failed")]
+        pipeline.capture.return_value = True
+        result = client.solve("q", session="s", pipeline=pipeline, verify=lambda q, a: True)
+        self.assertTrue(result["accepted"] and result["captured"])
+        with self.assertRaisesRegex(ValueError, "write failed"):
+            client.solve("q", session="s", pipeline=pipeline, verify=lambda q, a: True)
+        pipeline.capture.assert_called_once_with("q", "answer", accepted=True, online=True)
+        pipeline.schedule.assert_called_once()
+
     def test_closed_server_fails_clearly(self):
         from unittest.mock import Mock
         client = Xihe.__new__(Xihe)

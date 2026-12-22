@@ -111,30 +111,67 @@ impl WorkerProfile {
         instruction: impl Into<String>,
         attempts: u32,
     ) -> Self {
-        let mut profile = self.offer(cap, cost, needs, instruction);
-        profile.offers.get_mut(cap).unwrap().remote_attempts = Some(attempts.max(1));
-        profile
+        self.register_offer(
+            cap.into(),
+            cost,
+            needs,
+            instruction.into(),
+            Some(attempts.max(1)),
+        )
     }
 
     /// 一个能力在本工作者上的成本、前置能力和具体指令。成本最小为一。
     pub fn offer(
-        mut self,
+        self,
         capability: impl Into<String>,
         cost: u32,
         needs: &[&str],
         instruction: impl Into<String>,
     ) -> Self {
+        self.register_offer(capability.into(), cost, needs, instruction.into(), None)
+    }
+
+    fn register_offer(
+        mut self,
+        capability: String,
+        cost: u32,
+        needs: &[&str],
+        instruction: String,
+        remote_attempts: Option<u32>,
+    ) -> Self {
+        if remote_attempts.is_none() {
+            self.remote_load.remove(&capability);
+        }
         self.offers.insert(
-            capability.into(),
+            capability,
             Offer {
-                remote_attempts: None,
+                remote_attempts,
                 cost: cost.max(1),
                 needs: needs.iter().map(|s| s.to_string()).collect(),
-                instruction: instruction.into(),
+                instruction,
             },
         );
         self
     }
+}
+
+#[cfg(all(test, feature = "cluster"))]
+#[test]
+fn local_offer_drops_only_the_replaced_remote_pressure() {
+    let mut profile = WorkerProfile::default()
+        .remote_offer("read", 1, &[], "read", 1)
+        .remote_offer("write", 2, &[], "write", 1);
+    profile.set_load(3);
+    profile.set_remote_pressure("read", 100);
+    profile.set_remote_pressure("write", 10);
+    assert_eq!(profile.estimate("read"), Some(104));
+    let profile = profile.remote_offer("read", 2, &[], "updated", 1);
+    assert_eq!(profile.estimate("read"), Some(105));
+    let local = profile.offer("read", 4, &[], "local");
+    assert_eq!(local.estimate("read"), Some(7));
+    assert_eq!(local.estimate("write"), Some(15));
+    let remote = local.remote_offer("read", 2, &[], "remote", 1);
+    assert_eq!(remote.estimate("read"), Some(5));
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

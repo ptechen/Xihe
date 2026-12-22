@@ -298,7 +298,16 @@ class Transformer(unittest.TestCase):
                         with self.assertRaises(OperationalError):
                             pipeline.review(ticket, True)
                     self.assertEqual(pipeline.current.state, "canary")
-                    self.assertEqual(pipeline.review(ticket, True), "active")
+
+                    def promote_during_verification(q, a):
+                        self.assertEqual(pipeline.review(ticket, True), "active")
+                        return a == answer
+
+                    result = client.solve(question, session="trial", pipeline=pipeline, learn=False,
+                                          verify=promote_during_verification)
+                    self.assertTrue(result["accepted"])
+                    self.assertEqual(pipeline.current.reviewed, 0)
+                    self.assertFalse(pipeline.current.pending)
                     study.revoke("color")
                     self.assertIsNone(study.recall("color"))
                     self.assertFalse(pipeline.capture(question, answer, accepted=True))
@@ -370,6 +379,7 @@ class Transformer(unittest.TestCase):
             policy = Canary(version, percent=99, minimum=2)
             previous = Canary(version, percent=99, minimum=2)
             _, stale = previous.predict("trial", "sample 161 color red")
+            _, pending_canary = policy.predict("trial", "sample 161 color red")
             for i in range(2):
                 answer, ticket = policy.predict("trial", "sample 161 color red")
                 self.assertEqual(answer, "R")
@@ -379,9 +389,16 @@ class Transformer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     policy.review(ticket, True)
             self.assertEqual(policy.state, "active")
-            for i in range(2):
-                _, ticket = policy.predict("other", "sample 162 color blue")
-                policy.review(ticket, False)
+            with self.assertRaises(ValueError):
+                policy.review(pending_canary, True)
+            # Reviews may arrive after a successful window for the same active version.
+            tickets = [policy.predict(str(i), "sample 162 color blue")[1] for i in range(5)]
+            self.assertEqual(policy.review(tickets[0], True), "active")
+            self.assertEqual(policy.review(tickets[1], True), "active")
+            self.assertEqual(policy.review(tickets[2], False), "active")
+            self.assertEqual(policy.review(tickets[3], False), "rollback")
+            with self.assertRaises(ValueError):
+                policy.review(tickets[4], True)
             self.assertEqual(policy.state, "rollback")
             self.assertIsNone(policy.predict("trial", "sample 161 color red")[1])
 

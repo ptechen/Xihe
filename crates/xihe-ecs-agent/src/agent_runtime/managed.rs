@@ -70,17 +70,29 @@ impl AgentRuntime {
     pub fn app_mut(&mut self) -> &mut App {
         &mut self.app
     }
-    /// 提交新任务。拒绝覆盖正在执行或等待授权的任务。
-    pub fn submit(&mut self, id: Entity, question: &str) -> SysResult {
-        let a = self
-            .app
-            .world_mut()
-            .get_mut::<ReactAgent>(id)
+    pub(crate) fn check_submit(&self, id: Entity, question: &str) -> SysResult {
+        let world = self.app.world();
+        let a = world
+            .get::<ReactAgent>(id)
             .ok_or_else(|| err("unknown agent"))?;
-        if question.trim().is_empty() || (a.status().is_open() && a.status() != AgentStatus::Idle) {
+        if question.trim().is_empty()
+            || (a.status().is_open() && a.status() != AgentStatus::Idle)
+            || world
+                .resource::<TaskGraph>()
+                .is_some_and(|g| g.dispatch_order(id, a).is_some())
+        {
             return Err(err("empty task or agent busy"));
         }
-        a.push_question(question);
+        Ok(())
+    }
+    /// 提交新任务。拒绝覆盖正在执行、等待授权或尚未被任务图回收的任务。
+    pub fn submit(&mut self, id: Entity, question: &str) -> SysResult {
+        self.check_submit(id, question)?;
+        self.app
+            .world_mut()
+            .get_mut::<ReactAgent>(id)
+            .expect("checked agent")
+            .push_question(question);
         Ok(())
     }
     /// 在帧边界取消当前任务。已提交的外部副作用无法撤销。

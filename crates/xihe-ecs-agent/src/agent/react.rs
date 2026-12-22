@@ -417,6 +417,7 @@ impl ReactAgent {
         child.model = self.model.clone();
         child.guardrails = self.guardrails.clone();
         child.format = self.format.clone();
+        child.output_limit = self.output_limit;
         child
     }
 
@@ -448,7 +449,11 @@ impl ReactAgent {
     }
 
     pub(crate) fn switch_strategy(&mut self, model: &str, instructions: &str, guard: Guardrails) {
-        self.conversation = ConversationWindow::new();
+        if self.awaits_model() && self.turns() == 0 {
+            self.conversation.retain_task_inputs();
+        } else {
+            self.conversation = ConversationWindow::new();
+        }
         self.instructions = instructions.into();
         self.model = Some(model.into());
         self.guardrails = guard;
@@ -536,8 +541,12 @@ impl ReactAgent {
     /// 追加问题。审批期间保留原调用和决定，整批工具结束后按顺序提交新输入。
     pub fn push_question(&mut self, question: impl Into<String>) {
         if self.awaiting.is_none() {
-            self.begin();
+            let fresh = self.begin();
             self.status = AgentStatus::Working;
+            if fresh {
+                self.conversation.push_task_question(question);
+                return;
+            }
         }
         self.observe(question);
     }
@@ -558,7 +567,7 @@ impl ReactAgent {
     }
 
     /// 清零计数器并启动时钟，除非一个任务仍未结。
-    fn begin(&mut self) {
+    fn begin(&mut self) -> bool {
         let fresh = self.status.is_terminal() || self.status == AgentStatus::Idle;
         if fresh {
             self.task_id = next_task_id();
@@ -583,6 +592,7 @@ impl ReactAgent {
         } else if self.started.is_none() {
             self.started = Some(Instant::now());
         }
+        fresh
     }
 
     pub(crate) fn task_id(&self) -> u64 {

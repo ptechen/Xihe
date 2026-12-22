@@ -178,7 +178,7 @@ impl Agenda {
         }
     }
     /// 按未处理的负反馈触发规划。模型只读取宿主提供的目标描述。
-    /// 同一队列最多生成 limit 个补救任务，执行前再由宿主核准输入。
+    /// 同一队列最多尝试 limit 次规划。模型失败或宿主拒绝也会消耗本条反馈和预算。
     /// 容量不足时返回 None，已核准的计划留在 awaiting_capacity 队列。
     pub async fn discover_goal(
         &mut self,
@@ -214,11 +214,11 @@ impl Agenda {
         else {
             return Ok(None);
         };
+        self.discoveries.insert((worker.to_owned(), record));
         let proposal = planner.start(0).await?;
         if !accept(&proposal.goal.first) {
             return Err(invalid("goal not authorized"));
         }
-        self.discoveries.insert((worker.to_owned(), record));
         self.backlog.push_back(proposal.into());
         self.flush_backlog();
         Ok(self.backlog.is_empty().then_some(self.next))

@@ -3071,6 +3071,19 @@ fn independent_agent_writebacks_share_no_exclusive_resources() {
     );
 }
 
+#[test]
+fn child_inherits_the_output_limit_without_sharing_the_session() {
+    let parent = ReactAgent::new("parent", "")
+        .with_output_limit(64.try_into().unwrap())
+        .ask("private");
+    let child = parent.child("child");
+    assert!(child.conversation().is_empty());
+    assert_eq!(
+        child.build_request(vec![]).params.max_output_tokens,
+        Some(64)
+    );
+}
+
 #[tokio::test]
 async fn incomplete_generation_never_dispatches_or_creates_a_success() {
     use crate::agent_llm::FinishReason;

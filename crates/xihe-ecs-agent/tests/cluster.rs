@@ -14,6 +14,108 @@ fn identity(name: &str) -> (Identity, Vec<u8>) {
 }
 
 #[tokio::test]
+async fn cancelled_jobs_do_not_stop_workers() {
+    let broker = Coordinator::open(":memory:", Duration::from_millis(900)).unwrap();
+    let control = ClusterControl::new(broker.clone(), "text")
+        .unwrap()
+        .allow_submit()
+        .allow_cancel();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (server_key, server_cert) = identity("localhost");
+    let (key, certificate) = identity("worker");
+    let worker = RemoteWorker::new(addr, "localhost".into(), server_cert, key).unwrap();
+    let stop = StopToken::new();
+    let shutdown = stop.clone();
+    let server = tokio::spawn(async move {
+        broker
+            .serve(
+                listener,
+                server_key,
+                vec![Enrollment {
+                    worker: "worker".into(),
+                    capability: "text".into(),
+                    certificate,
+                }],
+                shutdown,
+            )
+            .await
+    });
+
+    control
+        .execute(ClusterAction::Submit {
+            id: "single".into(),
+            prompt: "single".into(),
+        })
+        .await
+        .unwrap();
+    let lost = worker
+        .run_once(|job| async {
+            let result = control
+                .execute(ClusterAction::Cancel { id: job.prompt })
+                .await
+                .unwrap();
+            assert_eq!(result["cancelled"], true);
+            Ok("late".into())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(lost.reason, "late result rejected");
+
+    for scaled in [false, true] {
+        let ids = ["renew", "complete", "next"].map(|phase| format!("{scaled}-{phase}"));
+        for id in &ids {
+            control
+                .execute(ClusterAction::Submit {
+                    id: id.clone(),
+                    prompt: id.clone(),
+                })
+                .await
+                .unwrap();
+        }
+        let done = StopToken::new();
+        let execute = |job: Job| {
+            let (control, done, ids) = (&control, &done, &ids);
+            async move {
+                if job.prompt == ids[2] {
+                    done.stop("finished next job");
+                    return Ok("done".into());
+                }
+                let result = control
+                    .execute(ClusterAction::Cancel {
+                        id: job.prompt.clone(),
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(result["cancelled"], true);
+                if job.prompt == ids[0] {
+                    // 等续租被拒后由节点丢弃该处理器。
+                    std::future::pending::<()>().await;
+                }
+                Ok("late".into())
+            }
+        };
+        let idle = Duration::from_millis(10);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            if scaled {
+                worker.serve_scaled(done.clone(), idle, 1, 1, execute).await
+            } else {
+                worker.serve(done.clone(), idle, execute).await
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        for (id, expected) in ids.into_iter().zip(["failed", "failed", "finished"]) {
+            let status = control.execute(ClusterAction::Status { id }).await.unwrap();
+            assert_eq!(status["state"], expected);
+        }
+    }
+    stop.stop("done");
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn encrypted_workers_are_scoped_and_renew_while_running() {
     let rounds = Negotiation::new("format-v2", 2, 2, Duration::from_millis(150)).unwrap();
     let followup = Negotiation::new("advice-next", 1, 2, Duration::from_millis(250)).unwrap();
@@ -1158,6 +1260,67 @@ async fn supervised_standby_takes_over_and_keeps_renewing() {
     .unwrap()
     .unwrap();
     assert!(old.status("after").await.is_err());
+}
+
+#[tokio::test]
+async fn checkpoint_dispatch_isolates_invalid_jobs_after_dependency_expansion() {
+    use xihe_ecs_agent::{
+        AgentRuntime, GraphTask, Learning, ReactAgent, SqliteCheckpoint, TaskGraph, TaskState,
+        ToolRegistry, WorkerProfile,
+    };
+    let db = Coordinator::open(":memory:", Duration::from_secs(10)).unwrap();
+    let cp = SqliteCheckpoint::open(":memory:", "dispatch").unwrap();
+    let mut builder = AgentRuntime::configure(
+        LlmService::from_provider(MockProvider::echo("ok")),
+        ToolRegistry::new(),
+    );
+    builder
+        .register(
+            ReactAgent::new("worker", ""),
+            Learning::new(),
+            WorkerProfile::default(),
+        )
+        .unwrap();
+    let mut graph = TaskGraph::default();
+    graph
+        .add(GraphTask::new("source", "worker", "answer"))
+        .unwrap();
+    // 拼接前均合法，拼接后第一个超过 32 KiB，第二个恰好达到上限。
+    let limit = 32 * 1024;
+    for (id, len) in [("large", limit), ("valid", limit - "\n[source] ok".len())] {
+        graph
+            .add(GraphTask::remote(id, "qa", "x".repeat(len)).after("source"))
+            .unwrap();
+    }
+    graph
+        .add(GraphTask::remote("child", "qa", "read").after("large"))
+        .unwrap();
+    let mut rt = builder
+        .task_graph(graph)
+        .cluster(db.clone(), "batch", Duration::from_millis(5))
+        .unwrap()
+        .checkpoint(cp.clone())
+        .build()
+        .await
+        .unwrap();
+    rt.run(5).await.unwrap();
+    let mut restored = xihe_ecs_agent::App::new();
+    cp.restore(restored.world_mut()).await.unwrap();
+    for world in [rt.app().world(), restored.world()] {
+        let graph = world.resource::<TaskGraph>().unwrap();
+        assert!(matches!(graph.state("large"), Some(TaskState::Failed(_))));
+        assert!(matches!(graph.state("child"), Some(TaskState::Failed(_))));
+        assert_eq!(graph.state("valid"), Some(&TaskState::Running));
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while db.status(r#"["batch",0,"valid",0]"#).await.unwrap() != Some(JobState::Queued) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(db.status(r#"["batch",0,"large",0]"#).await.unwrap(), None);
+    assert!(db.reservations(Duration::ZERO).await.unwrap().is_empty());
 }
 
 #[tokio::test]

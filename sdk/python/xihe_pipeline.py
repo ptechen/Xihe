@@ -10,6 +10,7 @@ import time
 from itertools import islice
 from tempfile import TemporaryDirectory
 
+from xihe import StaleReviewTicket
 from xihe_transformer import Canary, train
 
 
@@ -318,7 +319,7 @@ class EvolutionPipeline:
     def review(self, ticket, accepted):
         with self.lock:
             if not self.current:
-                raise ValueError("no release")
+                raise StaleReviewTicket("no release")
             model = self.current
             # Keep the ticket usable if SQLite cannot commit this decision.
             pending = model.pending.copy() if model.reviewed + 1 >= model.minimum else None

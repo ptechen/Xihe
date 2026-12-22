@@ -48,8 +48,15 @@ impl Coordinator {
         stop: &StopToken,
         apply: impl FnMut(i64, String, u32) -> F,
     ) -> SysResult {
-        self.scale_loop(policy, stop, || std::future::ready(Ok(None)), false, apply)
-            .await
+        self.scale_loop(
+            policy,
+            stop,
+            None,
+            || std::future::ready(Ok(None)),
+            false,
+            apply,
+        )
+        .await
     }
     /// 每次采样都对账。以积压与资源需求的较大值为目标，缩容仍受观察窗口限制。
     pub async fn reconcile_capacity<F: std::future::Future<Output = SysResult>>(
@@ -59,20 +66,17 @@ impl Coordinator {
         mut sample: impl FnMut() -> SysResult<Option<Utilization>>,
         check: impl FnMut(i64, String, u32) -> F,
     ) -> SysResult {
-        self.scale_loop(policy, stop, || std::future::ready(sample()), true, check)
-            .await
+        self.scale_loop(
+            policy,
+            stop,
+            None,
+            || std::future::ready(sample()),
+            true,
+            check,
+        )
+        .await
     }
-    async fn scale_loop<
-        F: std::future::Future<Output = SysResult>,
-        S: std::future::Future<Output = SysResult<Option<Utilization>>>,
-    >(
-        &self,
-        policy: ReplicaPolicy,
-        stop: &StopToken,
-        mut sample: impl FnMut() -> S,
-        reconcile: bool,
-        mut apply: impl FnMut(i64, String, u32) -> F,
-    ) -> SysResult {
+    fn scale_epoch(&self, policy: &ReplicaPolicy) -> SysResult<i64> {
         let epoch = self
             .epoch()
             .ok_or_else(|| error("autoscaling requires an elected coordinator"))?;
@@ -85,7 +89,22 @@ impl Coordinator {
         {
             return Err(error("invalid replica policy"));
         }
-        let mut previous = None;
+        Ok(epoch)
+    }
+    async fn scale_loop<
+        F: std::future::Future<Output = SysResult>,
+        S: std::future::Future<Output = SysResult<Option<Utilization>>>,
+    >(
+        &self,
+        policy: ReplicaPolicy,
+        stop: &StopToken,
+        initial_replicas: Option<u32>,
+        mut sample: impl FnMut() -> S,
+        reconcile: bool,
+        mut apply: impl FnMut(i64, String, u32) -> F,
+    ) -> SysResult {
+        let epoch = self.scale_epoch(&policy)?;
+        let mut previous = initial_replicas.map(|n| n.clamp(policy.min, policy.max));
         let (mut low, mut peak) = (0u32, 0u32);
         while !stop.is_stopped() {
             let usage = tokio::select! {_=stop.wait()=>break,r=sample()=>r?};
@@ -95,6 +114,10 @@ impl Coordinator {
                 .div_ceil(policy.jobs_per_replica)
                 .max(usage.map(Utilization::desired).transpose()?.unwrap_or(0))
                 .clamp(policy.min, policy.max);
+            // 接管时从实际副本数开始计低负载窗口，后续以已下发的目标为准。
+            if previous.is_none() {
+                previous = usage.map(|u| u.replicas.clamp(policy.min, policy.max));
+            }
             let decrease = previous.is_some_and(|n| target < n);
             if decrease {
                 low += 1;
@@ -390,12 +413,20 @@ impl KubernetesDeployment {
         if epoch <= 0 || capability != self.capability {
             return Err(error("wrong deployment target"));
         }
+        self.apply_current(&self.current().await?, epoch, replicas)
+            .await
+    }
+    async fn current(&self) -> SysResult<serde_json::Value> {
         let data = self.command("get", &["-o", "json"]).await?;
-        let patch = Self::patch(
-            &serde_json::from_slice(&data).map_err(error)?,
-            epoch,
-            replicas,
-        )?;
+        serde_json::from_slice(&data).map_err(error)
+    }
+    async fn apply_current(
+        &self,
+        current: &serde_json::Value,
+        epoch: i64,
+        replicas: u32,
+    ) -> SysResult {
+        let patch = Self::patch(current, epoch, replicas)?;
         if patch.as_array().is_some_and(Vec::is_empty) {
             return Ok(());
         }
@@ -410,13 +441,38 @@ impl KubernetesDeployment {
         policy: ReplicaPolicy,
         stop: &StopToken,
     ) -> SysResult {
+        coordinator.scale_epoch(&policy)?;
+        if policy.capability != self.capability {
+            return Err(error("wrong deployment target"));
+        }
+        // top 可能仅覆盖部分 Pod。接管基线和第一次条件更新使用同一份 Deployment。
+        let current = tokio::select! {
+            biased;
+            _ = stop.wait() => return Ok(()),
+            result = self.current() => result?,
+        };
+        let replicas = current
+            .pointer("/spec/replicas")
+            .and_then(|n| n.as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| error("invalid deployment replica count"))?;
+        let mut initial = Some(current);
         coordinator
             .scale_loop(
                 policy,
                 stop,
+                Some(replicas),
                 || self.sample(),
                 true,
-                |epoch, cap, n| async move { self.apply(epoch, &cap, n).await },
+                |epoch, cap, n| {
+                    let snapshot = initial.take();
+                    async move {
+                        match snapshot {
+                            Some(current) => self.apply_current(&current, epoch, n).await,
+                            None => self.apply(epoch, &cap, n).await,
+                        }
+                    }
+                },
             )
             .await
     }
@@ -473,6 +529,121 @@ esac
         serde_json::from_slice(&std::fs::read(bin.with_extension("out")).unwrap()).unwrap();
     assert_eq!(patch[0]["value"], "12");
     assert_eq!(patch[3]["value"], 4);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deployment_takeover_uses_spec_when_pod_metrics_are_missing_or_partial() {
+    use std::os::unix::fs::PermissionsExt;
+    let ttl = Duration::from_secs(30);
+    let db = Coordinator::open(":memory:", ttl)
+        .unwrap()
+        .campaign("new-leader", ttl)
+        .await
+        .unwrap()
+        .unwrap();
+    for (metrics, expected) in [(None, 1), (Some(""), 1), (Some("one 1000m 10Mi"), 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("kubectl");
+        std::fs::write(
+            &bin,
+            r#"#!/bin/sh
+set -eu
+case "$3" in
+    top) cat "$0.metrics" ;;
+    get) echo '{"metadata":{"resourceVersion":"12"},"spec":{"replicas":8}}' ;;
+    patch) echo "$8" >> "$0.out" ;;
+    *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut deployment = KubernetesDeployment::new(&bin, "probe", "workers", "qa").unwrap();
+        if let Some(metrics) = metrics {
+            std::fs::write(bin.with_extension("metrics"), metrics).unwrap();
+            deployment = deployment
+                .with_metrics("app=worker", 1000, 500, 50)
+                .unwrap();
+        }
+        let policy = ReplicaPolicy {
+            capability: "qa".into(),
+            min: 1,
+            max: 10,
+            jobs_per_replica: 1,
+            down_after: 3,
+            interval: Duration::from_millis(5),
+        };
+        let stop = StopToken::new();
+        let observe = async {
+            loop {
+                let log = std::fs::read_to_string(bin.with_extension("out")).unwrap_or_default();
+                if log.lines().count() >= 3 {
+                    stop.stop("three samples");
+                    let targets: Vec<_> = log
+                        .lines()
+                        .take(3)
+                        .map(|line| {
+                            let patch: Vec<serde_json::Value> = serde_json::from_str(line).unwrap();
+                            patch.last().unwrap()["value"].as_u64().unwrap()
+                        })
+                        .collect();
+                    assert_eq!(targets, [8, 8, expected]);
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::try_join!(deployment.follow(&db, policy, &stop), observe)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn new_leader_waits_for_the_full_downscale_window() {
+    let ttl = Duration::from_secs(10);
+    let db = Coordinator::open(":memory:", ttl)
+        .unwrap()
+        .campaign("new-leader", ttl)
+        .await
+        .unwrap()
+        .unwrap();
+    let policy = ReplicaPolicy {
+        capability: "qa".into(),
+        min: 1,
+        max: 10,
+        jobs_per_replica: 1,
+        down_after: 3,
+        interval: Duration::from_millis(1),
+    };
+    let stop = StopToken::new();
+    let mut targets = vec![];
+    let mut samples = [5, 25, 5].into_iter();
+    db.reconcile_capacity(
+        policy,
+        &stop,
+        || {
+            Ok(Some(Utilization {
+                replicas: 8,
+                percent: samples.next().unwrap(),
+                target: 50,
+            }))
+        },
+        |_, _, n| {
+            targets.push(n);
+            if targets.len() == 3 {
+                stop.stop("done");
+            }
+            std::future::ready(Ok(()))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(targets, [8, 8, 4]);
 }
 
 #[tokio::test]

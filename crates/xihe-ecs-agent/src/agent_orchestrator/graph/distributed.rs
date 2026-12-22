@@ -293,15 +293,13 @@ impl System for ClusterDriver {
                     if self.watching.iter().any(|w| w.ids.contains(&job.id)) {
                         continue;
                     }
-                    let remote = graph
-                        .job_owner(&node, &job)
-                        .unwrap()
-                        .nodes
-                        .get_mut(&node)
-                        .unwrap()
-                        .remote
-                        .as_mut()
-                        .unwrap();
+                    let owner = graph.job_owner(&node, &job).unwrap();
+                    // 依赖输出和运行标识拼接后才知道最终长度。无效节点不能阻塞整批预留。
+                    if let Err(err) = job.validate() {
+                        owner.receive_remote(&node, &job, Err(err.to_string()));
+                        continue;
+                    }
+                    let remote = owner.nodes.get_mut(&node).unwrap().remote.as_mut().unwrap();
                     batches[usize::from(remote.dispatched)].push((node, job));
                     if ctx.effect_barriers.is_empty() {
                         remote.dispatched = true;

@@ -442,7 +442,7 @@ impl Session<'_> {
                 Response::Ack(n.rows_affected() == 1)
             }
             Request::Consensus { topic, quorum } => {
-                if topic.starts_with(r#"["round","#) {
+                if is_round_topic(&topic) {
                     let end: Option<i64> = query_scalar("SELECT deadline FROM xihe_rounds WHERE capability=$1 AND topic=$2 FOR SHARE")
                         .bind(&cap).bind(&topic).fetch_optional(&mut *tx).await?;
                     let now = clock(&mut tx).await?;
@@ -635,6 +635,7 @@ mod tests {
             .unwrap()
             .with_topics(["format", round])
             .unwrap();
+        crate::agent_cluster::tests::check_round_team(&first).await;
         first
             .store_jobs(vec![Job::new("abandoned", "deferred", "x")], true)
             .await

@@ -227,15 +227,17 @@ impl MetaRouter {
             .filter(|l| Arc::ptr_eq(&trial.member, &l.member))
             .ok_or_else(err)?;
         let next = l.started.checked_add(1).ok_or_else(err)?;
-        let agent = world.get::<ReactAgent>(trial.entity).ok_or_else(err)?;
-        if !Arc::ptr_eq(&trial.router, &self.identity)
-            || question.trim().is_empty()
-            || (agent.status().is_open() && agent.status() != AgentStatus::Idle)
-        {
+        if !Arc::ptr_eq(&trial.router, &self.identity) {
             return Err(err());
         }
-        self.observe(trial, rt);
+        rt.check_submit(trial.entity, question)?;
+        self.observe_learning(trial, l);
         let arm = self.select(&trial.domain).ok_or_else(err)?;
+        let agent = rt
+            .app_mut()
+            .world_mut()
+            .get_mut::<ReactAgent>(trial.entity)
+            .ok_or_else(err)?;
         if arm.id != trial.strategy {
             let tools = arm
                 .tools
@@ -243,11 +245,6 @@ impl MetaRouter {
                 .filter(|t| trial.guard.is_tool_allowed(t))
                 .cloned()
                 .collect();
-            let agent = rt
-                .app_mut()
-                .world_mut()
-                .get_mut::<ReactAgent>(trial.entity)
-                .ok_or_else(err)?;
             agent.switch_strategy(
                 &arm.model,
                 &arm.planning,
@@ -256,7 +253,8 @@ impl MetaRouter {
             trial.strategy.clone_from(&arm.id);
             trial.assignments.insert(next, arm.id.clone());
         }
-        rt.submit(trial.entity, question)
+        agent.push_question(question);
+        Ok(())
     }
     /// 收集所有尚未计分的明确验收或执行失败。回放、重复及其他运行时的反馈不计入。
     pub fn observe(&mut self, trial: &mut MetaTrial, rt: &AgentRuntime) -> bool {
@@ -473,14 +471,11 @@ impl System for Routing {
                         let arm = router.select(&trial.domain).ok_or_else(invalid)?;
                         if trial.strategy != arm.id {
                             let next = l.started.checked_add(1).ok_or_else(invalid)?;
-                            let question = a
-                                .conversation()
+                            a.conversation()
                                 .turns()
                                 .last()
                                 .filter(|t| t.speaker == crate::agent_memory::Speaker::User)
-                                .ok_or_else(invalid)?
-                                .content
-                                .clone();
+                                .ok_or_else(invalid)?;
                             let tools = arm
                                 .tools
                                 .iter()
@@ -493,7 +488,6 @@ impl System for Routing {
                                 &arm.planning,
                                 trial.guard.clone().allowing(tools),
                             );
-                            a.observe(question);
                             trial.strategy.clone_from(&arm.id);
                             trial.assignments.insert(next, arm.id.clone());
                         }
@@ -587,7 +581,8 @@ async fn transfers_only_scores_and_requires_local_authorization() {
 
 #[tokio::test]
 async fn ordinary_submit_switches_and_restores_reviewed_scores() {
-    let service = || crate::LlmService::from_provider(crate::MockProvider::echo("ok"));
+    let model = crate::MockProvider::echo("ok");
+    let service = || crate::LlmService::from_provider(model.clone());
     let arm = |id: &str| Strategy {
         id: id.into(),
         model: "local".into(),
@@ -619,9 +614,23 @@ async fn ordinary_submit_switches_and_restores_reviewed_scores() {
     let key = rt.app().world().get::<Learning>(id).unwrap().experiences()[0].key();
     assert!(rt.review(id, key, Feedback::Rejected));
     rt.submit(id, "second").unwrap();
+    let agent = rt.app_mut().world_mut().get_mut::<ReactAgent>(id).unwrap();
+    agent.observe("constraint 1");
+    agent.observe("constraint 2");
     rt.run(3).await.unwrap();
     let w = rt.app().world();
     let a = w.get::<ReactAgent>(id).unwrap();
+    assert_eq!(a.conversation().task_question(), Some("second"));
+    let request = model.last_request().unwrap();
+    assert_eq!(
+        request
+            .messages
+            .iter()
+            .filter(|m| m.role == crate::agent_llm::Role::User)
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>(),
+        ["second", "constraint 1", "constraint 2"]
+    );
     assert!(
         a.conversation()
             .turns()

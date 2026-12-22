@@ -3,6 +3,10 @@ import json
 import subprocess
 
 
+class StaleReviewTicket(ValueError):
+    """The rollout no longer accepts feedback for this prediction."""
+
+
 class Xihe:
     def __init__(self, binary="xihe-mcp", *, demo=False, local=None, cluster=None, remote_cluster=None,
                  allow_submit=False, allow_manage=False, allow_monitor=False,
@@ -205,7 +209,11 @@ class Xihe:
             if strategies is not None and learn:
                 strategies.observe(question, arm, accepted)
         if ticket is not None:
-            pipeline.review(ticket, accepted)
+            try:
+                pipeline.review(ticket, accepted)
+            except StaleReviewTicket:
+                # Verification may span a rollout change. Keep the result without scoring a new release.
+                pass
         captured = False
         if not practice and learn and not accepted and study is not None:
             study.learn_from_failure(question)

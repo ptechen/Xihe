@@ -1183,15 +1183,11 @@ impl System for LearningSystem {
                         && self.evaluator.is_some()
                         && let Some(answer) = agent.answer()
                     {
-                        let question = self.training.as_ref().and_then(|_| {
-                            agent
-                                .conversation()
-                                .turns()
-                                .iter()
-                                .rev()
-                                .find(|t| t.speaker == crate::agent_memory::Speaker::User)
-                                .map(|t| t.content.clone())
-                        });
+                        let question = self
+                            .training
+                            .as_ref()
+                            .and_then(|_| agent.conversation().task_question())
+                            .map(str::to_owned);
                         checks.push((entity, sample.clone(), answer.to_owned(), question));
                     }
                 });

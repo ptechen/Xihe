@@ -391,6 +391,55 @@ async fn automatic_frame_save_resumes_without_repeating_a_completed_tool() {
 }
 
 #[tokio::test]
+async fn restore_refuses_to_replace_local_routing_or_releases() {
+    use xihe_ecs_agent::agent_learning::{EvolutionManifest, MetaRouter, Strategy};
+
+    let db = SqliteCheckpoint::open(":memory:", "routing").unwrap();
+    let mut saved = World::new();
+    saved.spawn_with((ReactAgent::new("worker", ""),));
+    saved.insert_resource(MetaRouter::default());
+    saved.insert_resource(EvolutionManifest::default());
+    db.save(&saved).await.unwrap();
+
+    let mut local = World::new();
+    let mut router = MetaRouter::default();
+    assert!(router.allow(
+        "qa",
+        Strategy {
+            id: "local".into(),
+            model: "model".into(),
+            tools: vec![],
+            planning: "system".into(),
+        }
+    ));
+    local.insert_resource(router);
+    assert!(db.restore(&mut local).await.is_err());
+    assert!(
+        local
+            .resource::<MetaRouter>()
+            .unwrap()
+            .select("qa")
+            .is_some()
+    );
+    assert!(local.resource::<EvolutionManifest>().is_none());
+    assert_eq!(local.query::<&ReactAgent>().count(), 0);
+
+    let mut local = World::new();
+    let mut releases = EvolutionManifest::default();
+    releases.bind_model("qa", "v1").unwrap();
+    local.insert_resource(releases);
+    assert!(db.restore(&mut local).await.is_err());
+    assert_eq!(
+        local.resource::<EvolutionManifest>().unwrap().model("qa"),
+        Some("v1")
+    );
+    assert!(local.resource::<MetaRouter>().is_none());
+    assert_eq!(local.query::<&ReactAgent>().count(), 0);
+
+    assert!(db.restore(&mut World::new()).await.is_ok());
+}
+
+#[tokio::test]
 async fn restore_is_atomic_and_downtime_counts_against_the_deadline() {
     let mut db = SqliteCheckpoint::open(":memory:", "work").unwrap();
     let mut world = World::new();
