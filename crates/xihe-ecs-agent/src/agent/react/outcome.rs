@@ -184,13 +184,12 @@ pub(super) async fn apply(
                             failed: true,
                         });
                     }
-                    agent.discard_pending(journal.as_ref());
                     if let Some(batch) = partial {
                         // 参数或文本不完整时仍按实结算，本轮模型调用记为失败。
                         let failed = provider_failed || matches!(error, AgentError::Output { .. });
                         record_partial(agent, &mut events, &provider, batch, failed);
                     }
-                    agent.fail(&error);
+                    agent.fail_pending(error, journal.as_ref());
                 }
             }
             // 失败和取消不解除任务图的保护，组件可能在下一次采集前已被回收。

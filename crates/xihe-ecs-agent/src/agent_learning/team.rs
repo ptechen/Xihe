@@ -1,4 +1,8 @@
 //! 一份注册表对应一个宿主信任域。只交换工具名和汇总票数。
+#[cfg(test)]
+use super::FeedbackReceiver;
+#[cfg(test)]
+use super::experience::ExperienceRecorder;
 use super::{ExperienceId, Feedback, Learning, Skill};
 use std::{
     collections::{BTreeMap, VecDeque},

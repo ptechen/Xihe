@@ -11,22 +11,85 @@ use crate::{
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Published {
     history: WorkflowHistory,
+    // 只有发布和撤回定义证据边界。扫描过一次不能屏蔽迟到的验收。
     through: u64,
+    #[cfg_attr(feature = "persist", serde(default))]
+    scanned: bool,
     #[cfg_attr(feature = "persist", serde(default))]
     attempts: usize,
     #[cfg_attr(feature = "persist", serde(default))]
     repair: Option<Repair>,
 }
 impl Published {
+    pub(super) fn accept_evidence(&mut self, task: u64) {
+        if task > self.through {
+            self.scanned = false;
+        }
+    }
+
+    fn needs_scan(&self, last: u64) -> bool {
+        !self.scanned && last > self.through
+    }
+
+    /// 由三种来源共享。只有成功发布或确认同一版本才能结束修复。
+    fn install(
+        &mut self,
+        flow: SkillWorkflow,
+        registry: &ToolRegistry,
+        cases: &[WorkflowCase],
+        keep: usize,
+        through: u64,
+    ) -> Result<Option<u64>, WorkflowRejection> {
+        let version = if self.history.matches(&flow) {
+            None
+        } else {
+            Some(
+                self.history
+                    .validate_and_publish(flow, registry, cases, keep)?,
+            )
+        };
+        self.through = through;
+        self.scanned = true;
+        self.repair = None;
+        Ok(version)
+    }
+
     pub(super) fn withdraw(&mut self, version: u64, now: u64) {
         if self.history.active_version() == Some(version) {
             self.history.rollback();
             self.through = now;
+            self.scanned = true;
             self.repair = None;
         }
     }
 }
 impl Learning {
+    fn discover_workflow(
+        &mut self,
+        registry: &ToolRegistry,
+        minimum: usize,
+        cases: &[WorkflowCase],
+    ) {
+        let Some(last) = self
+            .records
+            .iter()
+            .rev()
+            .find(|e| e.feedback == Some(Feedback::Accepted) && e.workflow_version.is_none())
+            .map(|e| e.id)
+        else {
+            return;
+        };
+        let saved = self.workflows.get_or_insert_with(Default::default);
+        if !saved.needs_scan(last) {
+            return;
+        }
+        saved.scanned = true;
+        if let Some(flow) = self.mine_workflow(registry, minimum) {
+            let saved = self.workflows.get_or_insert_with(Default::default);
+            let _ = saved.install(flow, registry, cases, self.policy.max_versions, last);
+        }
+    }
+
     pub(super) fn checked_program(&self) -> Option<&SkillWorkflow> {
         self.workflows.as_ref()?.history.checked_flow()
     }
@@ -45,13 +108,16 @@ impl Learning {
         if saved.history.matches(&flow) {
             return None;
         }
-        let version =
-            saved
-                .history
-                .publish_checked(flow, registry, cases, self.policy.max_versions)?;
-        saved.through = self.started;
-        saved.repair = None;
-        Some(version)
+        saved
+            .install(
+                flow,
+                registry,
+                cases,
+                self.policy.max_versions,
+                self.started,
+            )
+            .ok()
+            .flatten()
     }
     /// 手动撤回当前工作流，等待新证据。
     pub fn withdraw_workflow(&mut self) -> bool {
@@ -121,7 +187,7 @@ impl WorkflowSystem {
                 if self.cases.len() < 2
                     || l.workflows.as_ref().is_some_and(|saved| {
                         saved.attempts >= author.attempts
-                            || (last <= saved.through && saved.repair.is_none())
+                            || (!saved.needs_scan(last) && saved.repair.is_none())
                     })
                     || author.attempts == 0
                 {
@@ -160,30 +226,23 @@ impl WorkflowSystem {
                     .get_mut::<Learning>(self.entity)
                     .filter(|l| Arc::ptr_eq(&l.identity, &stamp))?;
                 let saved = l.workflows.as_mut()?;
-                let result = match &program {
-                    Some(flow) if saved.history.matches(flow) => Ok(()),
-                    Some(flow) => saved
-                        .history
-                        .validate_and_publish(
+                let result = program
+                    .as_ref()
+                    .ok_or(WorkflowRejection::InvalidProgram)
+                    .and_then(|flow| {
+                        saved.install(
                             flow.clone(),
                             &registry,
                             &self.cases,
                             l.policy.max_versions,
+                            l.started,
                         )
-                        .map(|_| ()),
-                    None => Err(WorkflowRejection::InvalidProgram),
-                };
-                saved.repair = match result {
-                    Ok(()) => {
-                        saved.through = l.started;
-                        None
-                    }
-                    Err(WorkflowRejection::InvalidFixtures) => None,
-                    Err(reason) if saved.attempts < author.attempts => {
-                        Some(Repair::new(reason, program.as_ref()))
-                    }
-                    Err(_) => None,
-                };
+                    });
+                if let Err(reason) = result {
+                    saved.repair = (!matches!(reason, WorkflowRejection::InvalidFixtures)
+                        && saved.attempts < author.attempts)
+                        .then(|| Repair::new(reason, program.as_ref()));
+                }
                 Some(())
             })
             .await;
@@ -217,26 +276,13 @@ impl System for WorkflowSystem {
                 let Some(l) = world.get_mut::<Learning>(self.entity) else {
                     return;
                 };
-                let mut saved = l.workflows.take().unwrap_or_default();
-                if let Some(last) = l.experiences().iter().rev().find(|e| {
-                    e.feedback == Some(Feedback::Accepted) && e.workflow_version.is_none()
-                }) && last.id > saved.through
-                {
-                    saved.through = last.id;
-                    if let Some(flow) = l.mine_workflow(&registry, self.minimum)
-                        && !saved.history.matches(&flow)
-                        && saved
-                            .history
-                            .publish_checked(flow, &registry, &self.cases, l.policy.max_versions)
-                            .is_some()
-                    {
-                        saved.repair = None;
-                    }
-                }
-                let run = input
-                    .as_ref()
-                    .and_then(|data| saved.history.start(&task.to_string(), data, &registry));
-                l.workflows = Some(saved);
+                l.discover_workflow(&registry, self.minimum, &self.cases);
+                let run = input.as_ref().and_then(|data| {
+                    l.workflows
+                        .as_ref()?
+                        .history
+                        .start(&task.to_string(), data, &registry)
+                });
                 if input.is_some()
                     && let Some(a) = world.get_mut::<ReactAgent>(self.entity)
                 {

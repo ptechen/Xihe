@@ -4,7 +4,8 @@ use std::sync::Arc;
 use xihe_ecs_agent::{
     agent_llm::LlmError,
     agent_memory::{
-        Embedder, Embedding, MemoryQuery, MemoryRecord, MemoryResult, MemoryStore, SearchOptions,
+        Embedder, Embedding, MemoryQuery, MemoryReader, MemoryRecord, MemoryResult, MemoryWriter,
+        SearchOptions,
     },
     *,
 };

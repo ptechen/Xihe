@@ -16,15 +16,9 @@ use crate::agent_memory::record::{
     now_ms,
 };
 
-/// 存储接缝：任何能记忆与召回之物。
-///
-/// 实现必须是 `Send + Sync`，使多个智能体实体能通过一个 `Arc`
-/// 共享一份长期记忆。
+/// 存储与编码新记录。
 #[async_trait]
-pub trait MemoryStore: Send + Sync + std::any::Any {
-    /// 存储标识符，在 [`MemoryStats`] 中报告。
-    fn id(&self) -> &str;
-
+pub trait MemoryWriter: Send + Sync {
     /// 当记录不带向量被存储时所用的嵌入器。
     fn embedder(&self) -> Option<&dyn Embedder> {
         None
@@ -42,21 +36,19 @@ pub trait MemoryStore: Send + Sync + std::any::Any {
         self.insert(MemoryRecord::new(kind, text, Embedding::default()))
             .await
     }
+}
+
+/// 只读检索、快照与统计。
+#[async_trait]
+pub trait MemoryReader: Send + Sync {
+    /// 存储标识符，在 [`MemoryStats`] 中报告。
+    fn id(&self) -> &str;
 
     /// 检索最佳匹配，评分最高者优先。
     async fn search(&self, query: &MemoryQuery) -> MemoryResult<Vec<ScoredRecord>>;
 
     /// 按 id 取一条记录。
     async fn get(&self, id: MemoryId) -> MemoryResult<Option<MemoryRecord>>;
-
-    /// 忘记一条记录。
-    async fn remove(&self, id: MemoryId) -> MemoryResult<bool>;
-
-    /// 丢弃此实体记住的一切。
-    async fn forget_entity(&self, owner: Entity) -> MemoryResult<usize>;
-
-    /// 应用保留策略，返回丢弃了多少记录。
-    async fn consolidate(&self, policy: &RetentionPolicy) -> MemoryResult<usize>;
 
     /// 存储中的一切，按插入顺序。
     async fn snapshot(&self) -> Vec<MemoryRecord>;
@@ -85,6 +77,23 @@ pub trait MemoryStore: Send + Sync + std::any::Any {
             .next())
     }
 }
+
+/// 移除记录和执行保留策略。
+#[async_trait]
+pub trait MemoryRetention: Send + Sync {
+    /// 忘记一条记录。
+    async fn remove(&self, id: MemoryId) -> MemoryResult<bool>;
+
+    /// 丢弃此实体记住的一切。
+    async fn forget_entity(&self, owner: Entity) -> MemoryResult<usize>;
+
+    /// 应用保留策略，返回丢弃了多少记录。
+    async fn consolidate(&self, policy: &RetentionPolicy) -> MemoryResult<usize>;
+}
+
+/// 可由多个实体共享的完整记忆后端。
+pub trait MemoryStore: MemoryReader + MemoryWriter + MemoryRetention + std::any::Any {}
+impl<T> MemoryStore for T where T: MemoryReader + MemoryWriter + MemoryRetention + std::any::Any {}
 
 /// 描述一个存储的计数器。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -416,11 +425,7 @@ enum Counter {
 }
 
 #[async_trait]
-impl MemoryStore for InMemoryStore {
-    fn id(&self) -> &str {
-        &self.name
-    }
-
+impl MemoryWriter for InMemoryStore {
     fn embedder(&self) -> Option<&dyn Embedder> {
         self.embedder.as_deref()
     }
@@ -467,6 +472,13 @@ impl MemoryStore for InMemoryStore {
             .wrapping_add(1);
         records.put(record, version);
         Ok(id)
+    }
+}
+
+#[async_trait]
+impl MemoryReader for InMemoryStore {
+    fn id(&self) -> &str {
+        &self.name
     }
 
     async fn search(&self, query: &MemoryQuery) -> MemoryResult<Vec<ScoredRecord>> {
@@ -564,6 +576,24 @@ impl MemoryStore for InMemoryStore {
         Ok(record.map(|r| (*r).clone()))
     }
 
+    async fn snapshot(&self) -> Vec<MemoryRecord> {
+        let snapshot = self.records.read().await.rows.clone();
+        snapshot.iter().map(|r| (*r.record).clone()).collect()
+    }
+
+    async fn stats(&self) -> MemoryStats {
+        MemoryStats {
+            records: self.records.read().await.rows.len(),
+            inserts: self.counters.inserts.load(Ordering::Relaxed),
+            hits: self.counters.hits.load(Ordering::Relaxed),
+            evictions: self.counters.evictions.load(Ordering::Relaxed),
+            queries: self.counters.queries.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[async_trait]
+impl MemoryRetention for InMemoryStore {
     async fn remove(&self, id: MemoryId) -> MemoryResult<bool> {
         let mut records = self.records.write().await;
         let removed = records.positions.contains_key(&id) && records.retain(|r| r.id != id) > 0;
@@ -603,21 +633,6 @@ impl MemoryStore for InMemoryStore {
         drop(records);
         self.bump_by(Counter::Evictions, count);
         Ok(count)
-    }
-
-    async fn snapshot(&self) -> Vec<MemoryRecord> {
-        let snapshot = self.records.read().await.rows.clone();
-        snapshot.iter().map(|r| (*r.record).clone()).collect()
-    }
-
-    async fn stats(&self) -> MemoryStats {
-        MemoryStats {
-            records: self.records.read().await.rows.len(),
-            inserts: self.counters.inserts.load(Ordering::Relaxed),
-            hits: self.counters.hits.load(Ordering::Relaxed),
-            evictions: self.counters.evictions.load(Ordering::Relaxed),
-            queries: self.counters.queries.load(Ordering::Relaxed),
-        }
     }
 }
 

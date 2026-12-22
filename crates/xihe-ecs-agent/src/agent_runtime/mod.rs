@@ -280,10 +280,19 @@ impl Driver {
 
     /// 驱动 `app` 直到一个 [`StopReason`]。
     pub async fn drive(&self, app: &mut App) -> Result<StopReason, SystemError> {
+        let (_, result) = self.drive_counted(app).await;
+        result
+    }
+
+    /// 并行执行槽按实际推进的帧数计时，包括提前落定和出错前的帧。
+    pub(crate) async fn drive_counted(
+        &self,
+        app: &mut App,
+    ) -> (u64, Result<StopReason, SystemError>) {
         app.recover_world().await;
-        app.schedule
-            .validate()
-            .map_err(|error| SystemError::new("schedule", error.to_string()))?;
+        if let Err(error) = app.schedule.validate() {
+            return (0, Err(SystemError::new("schedule", error.to_string())));
+        }
         // 在移交列之前注册运行时资源，首帧无需为创建资源中断其他系统。
         if self.observe {
             Observer::ensure(&mut app.world);
@@ -304,12 +313,12 @@ impl Driver {
             owner: Some(owner),
         };
         let mut ctx = SystemContext::new(handle).with_stop_token(app.stop.clone());
+        let mut frames = 0u64;
         let result = lease
             .owner
             .as_mut()
             .unwrap()
             .drive(async {
-                let mut frames = 0u64;
                 let mut busy = self.events
                     && ctx
                         .with_resource::<Work, _>(|work| work.is_some_and(Work::is_busy))
@@ -412,7 +421,7 @@ impl Driver {
             })
             .await;
         lease.restore().await;
-        result
+        (frames, result)
     }
 }
 

@@ -1578,6 +1578,91 @@ async fn semantic_deltas_preserve_age_conflicts_and_expiration() {
 
 #[cfg(feature = "persist")]
 #[tokio::test]
+async fn disk_cognition_skips_empty_embeddings_and_keeps_keyword_recall() {
+    use xihe_ecs_agent::agent_learning::{Claim, Scope};
+    use xihe_ecs_agent::agent_memory::{Embedder, Embedding, HashingEmbedder, MemoryResult};
+
+    struct Encoder(HashingEmbedder);
+    #[async_trait::async_trait]
+    impl Embedder for Encoder {
+        fn dimensions(&self) -> usize {
+            self.0.dimensions()
+        }
+        fn id(&self) -> &str {
+            "test-partial-vocabulary"
+        }
+        async fn embed(&self, text: &str) -> MemoryResult<Embedding> {
+            match text {
+                "capital?" => Ok(Embedding::zeros(self.dimensions())),
+                "synonym" => self.0.embed("capital").await,
+                _ => self.0.embed(text).await,
+            }
+        }
+    }
+
+    let model = MockProvider::echo("42");
+    let mut builder = AgentRuntime::configure(
+        LlmService::from_provider(model.clone()),
+        ToolRegistry::new(),
+    );
+    let id = builder
+        .register(
+            ReactAgent::new("reader", ""),
+            Learning::new().with_knowledge([Scope::Personal], 8, 10),
+            WorkerProfile::default(),
+        )
+        .unwrap();
+    let recall = CognitionSystem::new(
+        id,
+        Scope::Personal,
+        std::sync::Arc::new(Encoder(HashingEmbedder::new(128))),
+        0.9,
+    )
+    .persistent(":memory:", "reader", 10.try_into().unwrap())
+    .unwrap();
+    let mut rt = builder
+        .cognition(recall)
+        .learning(check())
+        .build()
+        .await
+        .unwrap();
+    for i in 0..2 {
+        rt.submit(id, "seed").unwrap();
+        rt.run(4).await.unwrap();
+        let l = learner(rt.app_mut(), id);
+        let task = l.experiences().back().unwrap().key();
+        for (key, value) in [("!!!", "punctuation"), ("capital", "Paris")] {
+            assert!(l.learn_fact(
+                task,
+                Claim {
+                    scope: Scope::Personal,
+                    key: key.into(),
+                    value: value.into(),
+                    source: i.to_string(),
+                    importance: 1,
+                }
+            ));
+        }
+    }
+    for (question, found) in [("🙂", false), ("capital?", true), ("synonym", true)] {
+        rt.submit(id, question).unwrap();
+        rt.run(4).await.unwrap();
+        let request = model.last_request().unwrap();
+        assert_eq!(
+            request.messages.iter().any(|m| m.content.contains("Paris")),
+            found
+        );
+        assert!(
+            request
+                .messages
+                .iter()
+                .all(|m| !m.content.contains("punctuation"))
+        );
+    }
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
 async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
     use xihe_ecs_agent::agent_learning::{Claim, Scope};
     let dir = tempfile::tempdir().unwrap();

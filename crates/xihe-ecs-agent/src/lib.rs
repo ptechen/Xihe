@@ -104,10 +104,10 @@ pub use crate::agent_evaluation::{
 pub use crate::agent_evolution::{Candidate, EvolutionHistory, Strategy};
 pub use crate::agent_learning::{
     AnswerStyle, AnswerVerifier, CognitionSystem, Diagnosis, EvolutionSystem, Experience,
-    ExperienceId, Fact, Feedback, Learning, LearningPolicy, LearningStats, LearningSystem,
-    MigrationReport, MigrationVerifier, PriorEvidence, Procedure, Reflection, ReflectionSystem,
-    TeamExchange, TeamFormation, TeamLibrary, TeamReport, TeamSystem, WorkflowSystem,
-    WorkingMemory,
+    ExperienceId, Fact, Feedback, FeedbackReceiver, Learning, LearningPolicy, LearningStats,
+    LearningSystem, MigrationReport, MigrationVerifier, PriorEvidence, Procedure, Reflection,
+    ReflectionSystem, SkillDiscovery, StrategyPromotion, StrategyRollback, TeamExchange,
+    TeamFormation, TeamLibrary, TeamReport, TeamSystem, WorkflowSystem, WorkingMemory,
 };
 pub use crate::agent_llm::{ChatClient, MockProvider, Reply, StreamChunk};
 pub use crate::agent_memory::{ConversationWindow, InMemoryStore, MemoryKind};
@@ -129,9 +129,10 @@ pub use crate::model_evolution::{TrainingSample, TrainingSink};
 /// demo 或二进制通常希望引入作用域的名字。
 pub mod prelude {
     pub use crate::{
-        Access, App, CommandBuffer, Driver, EchoTool, Entity, Feedback, Learning, LearningPolicy,
-        LearningSystem, LlmPlugin, LlmService, Observer, ObserverPlugin, React, ReactAgent,
-        ReactPlugin, Shard, StopReason, StreamChunk, System, SystemContext, SystemSpec,
-        ToolContext, ToolRegistry, ToolsPlugin, Work, World, WorldSnapshot, WorldView,
+        Access, App, CommandBuffer, Driver, EchoTool, Entity, Feedback, FeedbackReceiver, Learning,
+        LearningPolicy, LearningSystem, LlmPlugin, LlmService, Observer, ObserverPlugin, React,
+        ReactAgent, ReactPlugin, Shard, SkillDiscovery, StopReason, StrategyPromotion,
+        StrategyRollback, StreamChunk, System, SystemContext, SystemSpec, ToolContext,
+        ToolRegistry, ToolsPlugin, Work, World, WorldSnapshot, WorldView,
     };
 }

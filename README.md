@@ -9,6 +9,8 @@ Agent 进化层通过独立验收积累经验、改进技能和协作策略。�
 切换模型时，目标端复验知识和技能。策略与只读工作流通过独立用例后才能发布。
 多验证器无法达成结论时保留待复核状态。路由结合任务难度、验收记录、延迟和费用选择模型。
 
+[Rust 重构记录](docs/rust-refactor.md)列出 R0～R8 的模块边界、调用方式变化和验证结果。
+
 Xihe runs agents on Tokio and an entity-component system (ECS). Each agent
 is a component on an entity. The ReAct loop releases ECS guards before
 model and tool calls, then borrows the columns needed to write results back.
@@ -32,7 +34,7 @@ demonstrates the same loop with a scripted provider.
 When switching models, start a fresh evaluation with a new version ID.
 Between tasks call `target.migrate_from(&source, &allowed_tools, &mut verifier, &cases)`
 on the receiving `Learning`. The host supplies a destination-only registry,
-an implementation of [MigrationVerifier](crates/xihe-ecs-agent/src/agent_learning/layers.rs)
+an implementation of [MigrationVerifier](crates/xihe-ecs-agent/src/agent_learning/layers/migration.rs)
 and independent workflow fixtures. The method scans available evidence and
 returns a `MigrationReport`. It leaves existing local entries and active versions in place.
 
@@ -167,7 +169,7 @@ is ignored. A finished answer alone earns no credit.
   budgets, permissions and approvals still apply. No tool runs automatically from a recorded sequence.
 - **Rollback** restores the previous version after two consecutive failures of
   the active sequence. Rejected answers and tool errors on that sequence
-  count as failures. Call `Learning::rollback` to revert immediately for future
+  count as failures. Call `StrategyRollback::rollback` to revert immediately for future
   tasks. Each task keeps the guidance it started with.
 
 Use `Learning::with_policy` to change retention, discovery,
@@ -200,7 +202,7 @@ A real provider can incur charges for every baseline and candidate run.
 The per-case timeout defaults to 60 seconds.
 
 `Benchmark::run` records scores, tool traces, errors, elapsed time, calls and
-tokens. `Learning::compete` deduplicates discovered and supplied sequences,
+tokens. `StrategyPromotion::compete` deduplicates discovered and supplied sequences,
 including longer alternatives. A competition needs at least two cases and
 at least `validation_successes` cases. Each candidate must use its declared
 sequence and pass every case without tool errors or denials.
@@ -233,7 +235,7 @@ not repeat the experiment. Checkpoints preserve which evidence has already
 been evaluated.
 
 For manual control, run the competition outside ECS guards and pass its
-result to `Learning::promote`. A new trial, feedback, rollback or restore
+result to `StrategyPromotion::promote`. A new trial, feedback, rollback or restore
 invalidates outstanding comparisons. Reinstall the benchmark, model factory
 and systems after restore. Use `SkillPlan::Choose` and `SkillPlan::Chain`
 with `resolve` to build a candidate from named branches and host parameters.
@@ -287,7 +289,7 @@ shows the opt-in configuration.
 
 ### Versioned workflows
 
-Use [SkillWorkflow](crates/xihe-ecs-agent/src/agent_skill/workflow.rs) for
+Use [SkillWorkflow](crates/xihe-ecs-agent/src/agent_skill/workflow/mod.rs) for
 host-defined procedures. Bind typed JSON values with `Argument::Input`,
 check preconditions with `requires` and compose forward-only steps with
 `then`. `WorkflowHistory::start` freezes the selected version and checks
@@ -353,7 +355,7 @@ the host's tests on every release before replacing the history.
 
 ### Connecting the learning loop
 
-[AgentRuntime](crates/xihe-ecs-agent/src/agent_runtime/managed.rs) owns an
+[AgentRuntime](crates/xihe-ecs-agent/src/agent_runtime/managed/mod.rs) owns an
 App and installs the selected systems in frame order. Start with
 `AgentRuntime::configure(service, tools)` or use `AgentRuntime::builder(app)`
 after restoring a world. Register workers before calling `build`.
@@ -378,6 +380,9 @@ assert!(runtime.review(id, key, Feedback::Accepted));
 ```
 
 Use `cancel` at frame boundaries and `listen` for an event-driven application.
+Cancellation records the current learning trial and its spend before returning,
+so a new submission can safely reuse the worker. A task graph must still
+collect its cancelled assignment before the worker can take a direct submission.
 The [managed tests](crates/xihe-ecs-agent/tests/managed.rs) exercise generated
 goals, multi-round reflection, training capture and supervised workflows.
 
@@ -587,8 +592,14 @@ the two partitions separate. Duplicate prompts carry no extra weight and
 conflicting labels raise an error.
 
 With an explicit `pipeline` and nonempty `session`, `Xihe.solve` tries the
-serving model first. When no adapter serves the request, the agent runs
-the task in the configured MCP session. Model-only answers receive no
+serving model first. The agent runs the task in the configured MCP session
+only when no local release was selected. If a selected release produces
+an incomplete answer, the question stays local even for sessions outside
+the canary. An immediate end-of-sequence token or a decoded answer containing
+only whitespace or special tokens counts as incomplete.
+`EvolutionPipeline.predict_routed(session, question)` returns
+the answer, review ticket and an explicit routing flag. Direct callers of
+`predict` still receive the original pair. Model-only answers receive no
 agent feedback. Supply an independent verifier
 returning a boolean. Failed or incomplete MCP work cannot enter training.
 Online prompts are excluded from the holdout before and after sanitization.
@@ -658,7 +669,8 @@ A failed SQLite commit during review leaves the ticket available for retry.
 due topics by failed checks and freshness. With a dedicated MCP client,
 it resets the session and tests the current answer first. A correct answer
 defers study until the next review. A failed check triggers retrieval.
-Unavailable inference defers the topic without spending a network request.
+Unavailable inference defers the topic without fetching evidence. Interrupted
+practice and transport errors leave the topic's failure count unchanged.
 Practice has no authority to approve a release, reward the runtime or add
 a training pair. With no client the loop goes straight to retrieval.
 
@@ -716,7 +728,8 @@ project, so this checks transport and parsing only.
 Pass `study=study` to `Xihe.solve` and provide a `discover(question)`
 function to `StudyLoop`. This local approval function may return `None`
 or a pair of an existing template name and a sanitized public question.
-Only independently rejected non-practice tasks trigger discovery. The loop
+Only an explicit negative verdict on a non-practice answer triggers discovery.
+Missing answers and tool failures alone cannot open a new topic. The loop
 deduplicates the public question, prioritizes it, persists the new topic
 and inherits the template's fixed URLs, expiry and training permission.
 Use `max_discovered` to bound additions. Never derive a URL from task text.
@@ -726,6 +739,11 @@ for the MCP baseline. Supply a private directory and approved prompt hints.
 The search records a fingerprint of each live question before returning
 the prompt. Pending reviews and feedback for older strategies keep those
 questions out of future validation sets.
+The SDK sends the approved prefix separately from the question. The MCP
+runtime renders it in the original user turn for that task and discards
+it at completion or cancellation. Subsequent tasks and restored sessions
+retain the original question. Upgrade the SDK and MCP binary together.
+Earlier checkpoints may already contain hints embedded in user text.
 After a rejected answer the search can combine hints, compare candidates
 with the serving prompt on fresh cases, reject regressions, promote gains
 and roll back after poor live reviews. Automatic experiments require both
@@ -845,7 +863,9 @@ To use disk recall before inference, configure
 `CognitionSystem::new(...).persistent(path, owner, budget)?` with a stable
 owner unique in the database and a nonzero candidate budget. The system
 reconciles changes to eligible evidence before new tasks, including
-withdrawals and expiry. It checks current scope and support before sending
+withdrawals and expiry. Zero-vector topics remain available to keyword
+lookup, and zero-vector questions skip semantic matching. Invalid dimensions
+and non-finite embeddings still raise errors. The system checks current scope and support before sending
 retrieved context. Rebind the owner, encoder and index after restore.
 
 `agent_learning::MetaRouter` chooses a host-approved model, planning
@@ -867,7 +887,9 @@ domain with `set_difficulty` before dispatch. Use separate domains for
 concurrent difficulty classes. Only priced, authorized models participate.
 The score subtracts normalized latency and cost divided by difficulty.
 Local usage and latency averages give the latest task 20% weight after
-initialization. Prices and difficulty must be supplied again after restore.
+initialization. When both token counts are zero, the router updates latency
+only. It uses the host estimate until it receives the first usage report.
+Prices and difficulty must be supplied again after restore.
 
 For ordinary submissions and graph dispatch, pass the router and registered
 trials to `RuntimeBuilder::routing`. The system reads feedback on the next
@@ -1323,6 +1345,8 @@ slot with `RuntimeBuilder::lane(verify)`. Call
 `agenda.run_parallel(&mut lanes, frames).await` repeatedly. The host chooses
 the number of slots. Keep the queue and the same ordered lane checkpoints
 together when restoring. A dropped or reordered active lane fails validation.
+Waiting goals and approved backlog entries age by the largest number of
+frames actually run by any lane in that call. Unused frame budget is free.
 Use separate queues for the external lanes and the in-world driver.
 
 `RuntimeBuilder::discovery(GoalDiscovery::new(id, planner, limit, accept))`
@@ -1641,7 +1665,7 @@ Keep SQLite on local storage.
 
 ### PostgreSQL failover
 
-Enable `postgres` for the [shared coordinator](crates/xihe-ecs-agent/src/agent_cluster/postgres.rs).
+Enable `postgres` for the [shared coordinator](crates/xihe-ecs-agent/src/agent_cluster/postgres/mod.rs).
 Run one PostgreSQL write endpoint per trust domain. Protect the database
 and its backups as they contain task prompts, results and checkpoint data.
 The database operator controls replication, backup, promotion and fencing of
@@ -1720,8 +1744,10 @@ planning, attach a `WorkerProfile::remote_offer` to an idle proxy agent.
 The proxy represents the queue for a capability. The coordinator grants
 leases to authenticated workers. `Coordinator::discover(window)` reports
 recently active workers and outstanding jobs by capability. Convert a
-sample to a profile with `Availability::profile`, then refresh the load
-before planning. A recent observation cannot guarantee a worker is online.
+sample to a profile with `Availability::profile`. Each `CapacityWatcher`
+refresh replaces that capability's queue cost. `WorkerProfile::set_load`
+sets a separate host cost shared by all offers on the worker.
+A recent observation cannot guarantee a worker is online.
 
 Install `ClusterDriver::new(&app, coordinator, run_id, poll_interval)` in
 place of `GraphDriver`. Use a fresh run ID for each distinct graph. Restore
@@ -1879,7 +1905,7 @@ HTML export without controls.
 
 ## Local MCP and Python SDK
 
-Build the [stdio server](crates/xihe-ecs-agent/src/bin/xihe-mcp.rs) and
+Build the [stdio server](crates/xihe-ecs-agent/src/bin/xihe-mcp/main.rs) and
 run the [Python client](sdk/python/xihe.py) test from the repository root.
 
 ```sh

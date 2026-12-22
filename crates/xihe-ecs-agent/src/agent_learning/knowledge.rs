@@ -126,7 +126,15 @@ impl Knowledge {
         self.changes = None;
         Arc::make_mut(&mut self.epoch);
     }
-    pub(super) fn expire(&mut self, now: u64) {
+}
+
+pub(super) trait KnowledgeRetention {
+    fn expire(&mut self, now: u64);
+    fn prune_vectors(&mut self);
+}
+
+impl KnowledgeRetention for Knowledge {
+    fn expire(&mut self, now: u64) {
         let before = (self.entries.len(), self.archive.len());
         // 证据和摘要均按任务序号倒序存放。只裁掉过期的尾部，旧快照也保留该顺序。
         self.entries.truncate(self.capacity);
@@ -150,7 +158,7 @@ impl Knowledge {
         self.invalidate();
         self.prune_vectors();
     }
-    pub(super) fn prune_vectors(&mut self) {
+    fn prune_vectors(&mut self) {
         if let Some(v) = &mut self.vectors {
             let active: BTreeSet<_> = self
                 .entries
@@ -167,10 +175,23 @@ impl Knowledge {
             v.topics.retain(|name, _| active.contains(name));
         }
     }
-    pub(super) fn search(&self, query: &str, now: u64, limit: usize) -> Vec<Recall> {
+}
+
+pub(super) trait KnowledgeRecall {
+    fn search(&self, query: &str, now: u64, limit: usize) -> Vec<Recall> {
         self.filtered(query, now, limit, None)
     }
-    pub(super) fn filtered(
+    fn filtered(
+        &self,
+        query: &str,
+        now: u64,
+        limit: usize,
+        only: Option<(&Scope, &BTreeSet<String>)>,
+    ) -> Vec<Recall>;
+}
+
+impl KnowledgeRecall for Knowledge {
+    fn filtered(
         &self,
         query: &str,
         now: u64,
@@ -271,6 +292,9 @@ impl Knowledge {
         found.truncate(limit);
         found
     }
+}
+
+impl Knowledge {
     pub(super) fn begin(&mut self, now: u64, query: &str) {
         self.expire(now);
         self.recent = self.search(query, now, 4);
@@ -556,6 +580,7 @@ pub struct SemanticIndex<'a> {
     pub(super) revision: Option<(Arc<()>, u64)>,
     scope: Scope,
     embedder: &'a dyn crate::agent_memory::Embedder,
+    minimum_support: usize,
     pub(super) approximate: Option<(usize, super::RecallIndex)>,
     pub(super) cache: BTreeMap<String, Arc<crate::agent_memory::Embedding>>,
 }
@@ -563,9 +588,18 @@ pub struct SemanticIndex<'a> {
 impl<'a> SemanticIndex<'a> {
     /// 新建隔离索引。更换模型时创建新实例。
     pub fn new(scope: Scope, embedder: &'a dyn crate::agent_memory::Embedder) -> Self {
+        Self::for_context(scope, embedder, 1)
+    }
+
+    pub(super) fn for_context(
+        scope: Scope,
+        embedder: &'a dyn crate::agent_memory::Embedder,
+        minimum_support: usize,
+    ) -> Self {
         Self {
             scope,
             embedder,
+            minimum_support,
             revision: None,
             approximate: None,
             cache: BTreeMap::new(),
@@ -644,7 +678,8 @@ impl<'a> SemanticIndex<'a> {
                 delta.map(|keys| (scope, keys)),
             )
             .into_iter()
-            .filter(|r| r.scope == *scope)
+            // 在嵌入和精排前过滤，避免未达门槛的主题挤占召回预算。
+            .filter(|r| r.scope == *scope && r.support >= self.minimum_support)
             .collect();
         let names: BTreeSet<_> = items.iter().map(|r| r.key.clone()).collect();
         if let Some(keys) = delta {

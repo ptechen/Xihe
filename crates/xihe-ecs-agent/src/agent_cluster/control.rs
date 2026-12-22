@@ -313,16 +313,6 @@ impl ClusterControl {
         }
         json!({"name":"xihe_cluster","description":"Check worker capacity, query a job or monitor activity, submit, cancel or retry if enabled. Retry needs a fresh new_id.","inputSchema":{"type":"object","properties":{"action":{"enum":actions},"after":{"type":"integer","minimum":0},"id":{"type":"string","maxLength":128},"new_id":{"type":"string","maxLength":128},"prompt":{"type":"string","maxLength":32768}},"required":["action"],"additionalProperties":false}})
     }
-    fn key(&self, id: &str) -> SysResult<String> {
-        if !valid_key(id) {
-            return Err(error("invalid job id"));
-        }
-        let key = json!(["control", self.capability, id]).to_string();
-        if !valid_key(&key) {
-            return Err(error("scoped job id too long"));
-        }
-        Ok(key)
-    }
     /// 检查授权并按能力隔离业务键，接口仅返回进度，不返回任务内容。
     pub async fn execute(&self, action: ClusterAction) -> SysResult<Value> {
         let cap = &self.capability;
@@ -336,14 +326,35 @@ impl ClusterControl {
         if !allowed {
             return Err(error("control action not authorized"));
         }
-        let broker = match &self.target {
+        self.target.dispatch(cap, action).await
+    }
+}
+
+fn scoped_key(cap: &str, id: &str) -> SysResult<String> {
+    if !valid_key(id) {
+        return Err(error("invalid job id"));
+    }
+    let key = json!(["control", cap, id]).to_string();
+    if !valid_key(&key) {
+        return Err(error("scoped job id too long"));
+    }
+    Ok(key)
+}
+
+trait ControlBackend {
+    async fn dispatch(&self, cap: &str, action: ClusterAction) -> SysResult<Value>;
+}
+
+impl ControlBackend for Target {
+    async fn dispatch(&self, cap: &str, action: ClusterAction) -> SysResult<Value> {
+        let broker = match self {
             Target::Remote(worker) => return worker.control(cap, action).await,
             Target::Local(broker) => broker,
         };
         match action {
             ClusterAction::Monitor { after } => broker.monitor(cap, after).await,
             ClusterAction::Cancel { id } => {
-                let cancelled = broker.manage(cap, self.key(&id)?, None).await?;
+                let cancelled = broker.manage(cap, scoped_key(cap, &id)?, None).await?;
                 Ok(json!({"id":id,"cancelled":cancelled}))
             }
             ClusterAction::Retry { id, new_id } => {
@@ -351,7 +362,7 @@ impl ClusterControl {
                     return Err(error("retry requires a new id"));
                 }
                 let inserted = broker
-                    .manage(cap, self.key(&id)?, Some(self.key(&new_id)?))
+                    .manage(cap, scoped_key(cap, &id)?, Some(scoped_key(cap, &new_id)?))
                     .await?;
                 Ok(json!({"id":new_id,"inserted":inserted}))
             }
@@ -360,7 +371,7 @@ impl ClusterControl {
                     .discover(Duration::from_secs(60))
                     .await?
                     .into_iter()
-                    .find(|a| &a.capability == cap);
+                    .find(|a| a.capability == cap);
                 let (workers, pending) = match available {
                     Some(a) => (a.workers, a.pending),
                     None => (0, broker.backlog(cap).await?),
@@ -368,7 +379,7 @@ impl ClusterControl {
                 Ok(json!({"capability":cap,"workers":workers,"pending":pending}))
             }
             ClusterAction::Status { id } => {
-                let state = match broker.status(&self.key(&id)?).await? {
+                let state = match broker.status(&scoped_key(cap, &id)?).await? {
                     None => "unknown",
                     Some(JobState::Queued) => "queued",
                     Some(JobState::Running { .. }) => "running",
@@ -378,11 +389,11 @@ impl ClusterControl {
                 Ok(json!({"id":id,"state":state}))
             }
             ClusterAction::Submit { id, prompt } => {
-                if !self.permissions.submit || prompt.trim().is_empty() {
+                if prompt.trim().is_empty() {
                     return Err(error("submission disabled or empty prompt"));
                 }
                 let inserted = broker
-                    .submit(Job::new(&self.key(&id)?, cap, &prompt))
+                    .submit(Job::new(&scoped_key(cap, &id)?, cap, &prompt))
                     .await?;
                 Ok(json!({"id":id,"inserted":inserted}))
             }
@@ -450,7 +461,7 @@ async fn cancelled_lease_cannot_overwrite_retry() {
     let Response::Claimed(Some(next)) = rpc(Request::Claim).await.unwrap() else {
         panic!()
     };
-    assert_eq!(next.job.id, c.key("two").unwrap());
+    assert_eq!(next.job.id, scoped_key(&c.capability, "two").unwrap());
     assert_eq!(next.job.prompt, "work");
 }
 

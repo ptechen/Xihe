@@ -138,6 +138,38 @@ async fn external_discovery_counts_failed_planning_attempts() {
 }
 
 #[tokio::test]
+async fn immediate_resubmission_keeps_cancelled_task_spend() {
+    let provider = MockProvider::with_script([
+        Reply::tool("echo", json!({"text": "first"})),
+        Reply::text("second"),
+    ]);
+    let mut builder = AgentRuntime::configure(LlmService::from_provider(provider), tools())
+        .react(React::new().with_steps(1));
+    let id = builder
+        .register(ReactAgent::new("worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = builder.build().await.unwrap();
+    rt.submit(id, "first").unwrap();
+    rt.run(1).await.unwrap();
+    let spend = rt.app().world().get::<ReactAgent>(id).unwrap().spend();
+    assert_eq!(spend.tool_calls, 1);
+    assert!(rt.cancel(id));
+    rt.submit(id, "next").unwrap();
+    rt.run(3).await.unwrap();
+
+    let records = rt.app().world().get::<Learning>(id).unwrap().experiences();
+    assert_eq!(records.len(), 2);
+    assert!(!records[0].finished);
+    assert_eq!(records[0].spend, spend);
+    assert!(records[1].finished);
+    assert_eq!(records[1].spend.tool_calls, 0);
+    assert_eq!(
+        rt.app().world().get::<ReactAgent>(id).unwrap().answer(),
+        Some("second")
+    );
+}
+
+#[tokio::test]
 async fn submit_waits_for_graph_to_collect_a_finished_answer() {
     let mut b = AgentRuntime::configure(model("answer"), tools());
     let id = b
@@ -174,6 +206,63 @@ async fn lane(name: &str) -> AgentRuntime {
         .await
         .unwrap()
 }
+#[tokio::test]
+async fn parallel_wait_expires_during_a_multi_frame_run() {
+    let provider = MockProvider::with_script(
+        (0..4)
+            .map(|_| Reply::tool("echo", json!({"text":"work"})))
+            .chain([Reply::text("done")]),
+    );
+    let mut builder = AgentRuntime::configure(LlmService::from_provider(provider), tools())
+        .react(React::new().with_steps(1));
+    builder
+        .register(ReactAgent::new("slow", ""), Learning::new(), profile())
+        .unwrap();
+    let mut lanes = [builder
+        .lane(GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap()];
+    let mut agenda = Agenda::default();
+    let goal = || Goal {
+        first: SubGoal::new("qa", "work"),
+        revisions: 0,
+    };
+    let running = agenda.enqueue(goal(), 1, &[]).unwrap();
+    let waiting = agenda.enqueue(goal(), 0, &[]).unwrap();
+    let dependent = agenda.enqueue(goal(), 0, &[waiting]).unwrap();
+    assert!(agenda.limit_wait(running, 1));
+    assert!(agenda.limit_wait(waiting, 2));
+    assert_eq!(agenda.run_parallel(&mut lanes, 8).await.unwrap(), 1);
+    assert_eq!(agenda.state(running), Some(&GoalState::Done(Ok(()))));
+    assert_eq!(
+        agenda.state(waiting),
+        Some(&GoalState::Done(Err("goal expired".into())))
+    );
+    assert_eq!(
+        agenda.state(dependent),
+        Some(&GoalState::Done(Err("prerequisite failed".into())))
+    );
+}
+
+#[tokio::test]
+async fn parallel_wait_counts_only_elapsed_frames_across_lanes() {
+    let mut lanes = [lane("a").await, lane("b").await];
+    let mut agenda = Agenda::default();
+    let goal = || Goal {
+        first: SubGoal::new("qa", "work"),
+        revisions: 0,
+    };
+    let a = agenda.enqueue(goal(), 1, &[]).unwrap();
+    let b = agenda.enqueue(goal(), 1, &[]).unwrap();
+    let waiting = agenda.enqueue(goal(), 0, &[a, b]).unwrap();
+    assert!(agenda.limit_wait(waiting, 3));
+    // 两个槽各在两帧内落定。剩余一帧允许下一次派发。
+    assert_eq!(agenda.run_parallel(&mut lanes, 8).await.unwrap(), 2);
+    assert_eq!(agenda.run_parallel(&mut lanes, 8).await.unwrap(), 1);
+    assert_eq!(agenda.state(waiting), Some(&GoalState::Done(Ok(()))));
+}
+
 #[tokio::test]
 async fn isolated_parallel_goals_wait_for_both_dependencies() {
     let mut lanes = [lane("a").await, lane("b").await];
@@ -836,4 +925,140 @@ async fn milestone_protocol_does_not_change_for_the_last_free_slot() {
         rt.app().world().resource::<Agenda>().unwrap().state(1),
         Some(GoalState::Done(Ok(_)))
     ));
+}
+
+#[tokio::test]
+async fn submission_wakes_idle_listener_and_releases_custom_work_owner() {
+    let mut b = AgentRuntime::configure(model("ok"), tools()).react(React::new().named("managed"));
+    let id = b
+        .register(ReactAgent::new("worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = b.build().await.unwrap();
+    for prefix in ["", "hint"] {
+        rt.submit_with_prefix(id, "hello", prefix).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), rt.listen(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            rt.app().world().get::<ReactAgent>(id).unwrap().answer(),
+            Some("ok")
+        );
+        assert!(!rt.app().busy());
+    }
+}
+
+#[tokio::test]
+async fn manual_review_wakes_reflection_only_once() {
+    let critic = MockProvider::echo(r#"{"cause":"verification","steps":["echo"]}"#);
+    let mut builder =
+        AgentRuntime::configure(model("wrong"), tools()).react(React::new().named("listener"));
+    let id = builder
+        .register(
+            ReactAgent::new("alice", ""),
+            Learning::new().require_benchmark(),
+            profile(),
+        )
+        .unwrap();
+    let mut rt = builder
+        .reflection(ReflectionSystem::new(
+            id,
+            LlmService::from_provider(critic.clone()),
+            ["echo"],
+        ))
+        .build()
+        .await
+        .unwrap();
+    rt.submit(id, "question").unwrap();
+    rt.run(3).await.unwrap();
+    assert!(!rt.app().busy());
+    let key = rt
+        .app()
+        .world()
+        .get::<Learning>(id)
+        .unwrap()
+        .experiences()
+        .back()
+        .unwrap()
+        .key();
+    assert!(rt.review(id, key, Feedback::Rejected));
+    assert!(rt.app().busy(), "a newly reviewed task needs a frame");
+    tokio::time::timeout(std::time::Duration::from_secs(2), rt.listen(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(critic.call_count(), 1);
+    assert!(
+        rt.app()
+            .world()
+            .get::<Learning>(id)
+            .unwrap()
+            .diagnosis()
+            .is_some()
+    );
+    assert!(!rt.review(id, key, Feedback::Rejected));
+    assert!(!rt.rollback(id));
+    assert!(!rt.app().busy());
+}
+
+#[tokio::test]
+async fn delayed_acceptance_completes_workflow_evidence() {
+    let author = MockProvider::echo(r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#);
+    let cases = ["a", "b"].map(|k| WorkflowCase {
+        id: k.into(),
+        inputs: json!({"value":k}),
+        expected: vec![("echo".into(), json!({"text":k}), ToolOutcome::text(k))],
+    });
+    let mut b = AgentRuntime::configure(model("good"), tools());
+    let id = b
+        .register(ReactAgent::new("qa-worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = b
+        .workflow(WorkflowSystem::new(id, 2, cases.into()).with_author(
+            LlmService::from_provider(author.clone()),
+            "echo value",
+            ["echo"],
+            3,
+        ))
+        .build()
+        .await
+        .unwrap();
+    for question in ["one", "two", "three"] {
+        rt.submit(id, question).unwrap();
+        rt.run(2).await.unwrap();
+    }
+    let keys: Vec<_> = rt
+        .app()
+        .world()
+        .get::<Learning>(id)
+        .unwrap()
+        .experiences()
+        .iter()
+        .map(Experience::key)
+        .collect();
+    assert!(rt.review(id, keys[2], Feedback::Accepted));
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 0);
+    assert!(rt.review(id, keys[1], Feedback::Accepted));
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    // 撤回之前启动的任务即使迟到也不能复活已撤回版本。
+    assert!(
+        rt.app_mut()
+            .world_mut()
+            .get_mut::<Learning>(id)
+            .unwrap()
+            .withdraw_workflow()
+    );
+    assert!(rt.review(id, keys[0], Feedback::Accepted));
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    assert!(
+        rt.app()
+            .world()
+            .get::<Learning>(id)
+            .unwrap()
+            .workflow_version()
+            .is_none()
+    );
 }

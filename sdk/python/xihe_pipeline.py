@@ -300,12 +300,18 @@ class EvolutionPipeline:
         return self.current
 
     def predict(self, session, question):
-        """Before the first release the host serves its existing baseline."""
+        """Retain the (answer, review ticket) interface for direct callers."""
+        answer, ticket, _ = self.predict_routed(session, question)
+        return answer, ticket
+
+    def predict_routed(self, session, question):
+        """Return answer, review ticket and whether a local release handled the request."""
         with self.lock:
             model = self._serving(session)
             if model is None:
-                return None, None
-            return model.predict(session, question, reviewable=model is self.current)
+                return None, None, False
+            answer, ticket = model.predict(session, question, reviewable=model is self.current)
+            return answer, ticket, True
 
     def probe(self, session, question):
         """Practice without issuing or expiring any rollout tickets."""

@@ -5,6 +5,89 @@ from xihe import Xihe
 
 
 class TestXihe(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("XIHE_TEST_INFERENCE"), "requires openai and persist features")
+    def test_rolled_back_prompt_does_not_survive_practice_or_restore(self):
+        import json
+        import threading
+        from contextlib import closing
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from xihe_strategy import StrategySearch
+
+        requests = []
+
+        class Provider(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append(data["messages"])
+                body = json.dumps(dict(model=data["model"], choices=[
+                    dict(message=dict(role="assistant", content="ok"), finish_reason="stop")])).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Provider) as server, \
+                patch.dict(os.environ, XIHE_LOCAL_TOKEN="offline-test"), \
+                closing(StrategySearch(tmp, ["withdrawn hint"], minimum=1)) as search:
+            search.observe("seed", "[]", False)
+            self.assertEqual(search.experiment([("held", "yes")],
+                             lambda p: "yes" if p.startswith("withdrawn hint\n") else "no"), "promoted")
+            def session():
+                return Xihe(os.environ.get("XIHE_MCP", "target/debug/xihe-mcp"),
+                            local=(server.server_port, "fixed"), session_db=Path(tmp)/"world.db")
+
+            thread = threading.Thread(target=server.serve_forever, args=(0.01,))
+            thread.start()
+            try:
+                with session() as client:
+                    with self.assertRaises(ValueError):
+                        client.submit("x" * 8192, prefix="y")
+                    client.solve("original", verify=lambda q,a: False, strategies=search)
+                    self.assertEqual(search.apply("baseline")[0], "baseline")
+                    slot = "b" * 32
+                    saved = client.runtime("save", slot=slot)
+                    client.solve("baseline", verify=lambda q,a: True, strategies=search)
+                    client.solve("practice", verify=lambda q,a: True, strategies=search, practice=True)
+                with session() as client:
+                    client.runtime("restore", slot=slot, sequence=saved["sequence"])
+                    client.solve("restored", verify=lambda q,a: True, strategies=search)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(len(requests), 4)
+        self.assertEqual(requests[0][-1]["role"], "user")
+        self.assertEqual(requests[0][-1]["content"], "withdrawn hint\noriginal")
+        for messages in requests[1:]:
+            self.assertNotIn("withdrawn hint", repr(messages))
+            self.assertIn("original", [m["content"] for m in messages if m["role"] == "user"])
+
+    def test_topic_discovery_requires_an_explicit_rejection(self):
+        from unittest.mock import Mock
+        client = Xihe.__new__(Xihe)
+        pipeline, study, verify = Mock(), Mock(), Mock(return_value=True)
+        pipeline.predict.return_value = None, "ticket"
+        result = client.solve("truncated", session="s", pipeline=pipeline, verify=verify, study=study)
+        self.assertFalse(result["accepted"])
+        verify.assert_not_called()
+        pipeline.review.assert_called_once_with("ticket", False)
+        study.learn_from_failure.assert_not_called()
+        client.submit, client.feedback = Mock(return_value=1), Mock()
+        client.run = Mock(return_value=dict(status="finished", task=1, answer="ok", clean=False))
+        client.solve("tool denied", verify=verify, study=study)
+        client.feedback.assert_called_once_with(1, False)
+        study.learn_from_failure.assert_not_called()
+        client.run.return_value["clean"] = True
+        verify.return_value = False
+        client.solve("incorrect", verify=verify, study=study)
+        study.learn_from_failure.assert_called_once_with("incorrect")
+
     def test_agent_evolves_without_a_model_pipeline(self):
         from tempfile import TemporaryDirectory
         from contextlib import closing

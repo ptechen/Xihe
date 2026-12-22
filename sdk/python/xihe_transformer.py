@@ -188,7 +188,7 @@ def generate(model, tokenizer, question, max_tokens=64):
     result = output[0, len(ids):].tolist()
     if not result or result[-1] != tokenizer.eos_token_id:
         return None
-    return tokenizer.decode(result[:-1], skip_special_tokens=True).strip()
+    return tokenizer.decode(result[:-1], skip_special_tokens=True).strip() or None
 
 
 def restore_weights(modules, version, tag):

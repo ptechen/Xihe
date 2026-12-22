@@ -749,7 +749,10 @@ impl crate::System for CapacityWatcher {
         }
         let pressure: std::collections::HashMap<_, _> = live
             .into_iter()
-            .map(|a| (a.capability, a.pending.div_ceil(a.workers.max(1))))
+            .map(|a| {
+                let pressure = a.pressure();
+                (a.capability, pressure)
+            })
             .collect();
         ctx.world
             .with_existing(&self.access(), |world| {
@@ -770,6 +773,57 @@ impl crate::System for CapacityWatcher {
             .await;
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn refreshing_discovered_pressure_replaces_it_without_changing_host_load() {
+    use crate::{System, SystemContext, WorkerProfile, World, WorldHandle};
+    let ttl = Duration::from_secs(30);
+    let db = Coordinator::open(":memory:", ttl).unwrap();
+    db.submit(Job::new("one", "qa", "work")).await.unwrap();
+    let Response::Claimed(Some(lease)) = db
+        .handle("worker".into(), "qa".into(), Request::Claim)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a claimed job");
+    };
+    let profile = db.discover(ttl).await.unwrap()[0]
+        .profile(1, &[], "test", 1)
+        .offer("local", 2, &[], "local");
+    assert_eq!(profile.estimate("qa"), Some(2));
+    let mut world = World::new();
+    let id = world.spawn_with((profile,));
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let (_tx, rx) = tokio::sync::watch::channel(db.clone());
+    let mut watcher = CapacityWatcher::new(rx, vec![(id, "qa".into())], ttl, ttl, 99).unwrap();
+    watcher.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|world| {
+        let profile = world.get_mut::<WorkerProfile>(id).unwrap();
+        assert_eq!(profile.estimate("qa"), Some(2));
+        assert_eq!(profile.estimate("local"), Some(2));
+        profile.set_load(3);
+        assert_eq!(profile.estimate("qa"), Some(5));
+    })
+    .await;
+    db.handle(
+        "worker".into(),
+        "qa".into(),
+        Request::Complete {
+            id: lease.job.id,
+            attempt: lease.attempt,
+            result: Ok("done".into()),
+        },
+    )
+    .await
+    .unwrap();
+    watcher.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|world| {
+        let profile = world.get::<WorkerProfile>(id).unwrap();
+        assert_eq!(profile.estimate("qa"), Some(4));
+        assert_eq!(profile.estimate("local"), Some(5));
+    })
+    .await;
 }
 
 #[tokio::test]

@@ -2,7 +2,9 @@
 #![cfg(feature = "cluster")]
 use std::time::Duration;
 use tokio::net::TcpListener;
-use xihe_ecs_agent::{LlmService, MockProvider, agent_cluster::*, ecs_schedule::StopToken};
+use xihe_ecs_agent::{
+    LlmService, MockProvider, StrategyRollback, agent_cluster::*, ecs_schedule::StopToken,
+};
 
 fn identity(name: &str) -> (Identity, Vec<u8>) {
     let pair = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();

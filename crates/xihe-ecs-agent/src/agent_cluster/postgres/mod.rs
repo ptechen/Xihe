@@ -526,9 +526,8 @@ impl Session<'_> {
     }
 }
 
-#[path = "postgres_checkpoint.rs"]
 mod checkpoint;
-pub(crate) use checkpoint::RemoteSlot;
+pub(crate) use checkpoint::{ReadVersion, RemoteSlot};
 
 #[cfg(all(test, unix))]
 mod tests {

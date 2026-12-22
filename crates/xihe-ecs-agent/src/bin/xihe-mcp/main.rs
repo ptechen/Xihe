@@ -1,5 +1,4 @@
 //! Xihe 的本地 MCP stdio 服务。隔离规划、模拟执行和读取宿主授权的数值监控。
-#[path = "xihe-mcp/live.rs"]
 mod live;
 use serde::Deserialize;
 use serde_json::{Value, json};

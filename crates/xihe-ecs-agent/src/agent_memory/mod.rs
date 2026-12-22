@@ -67,7 +67,10 @@ pub use record::{
     now_ms,
 };
 pub use reflection::{HeuristicSummariser, ReflectionBudget, ReflectionStep, Summariser, reflect};
-pub use store::{InMemoryStore, MemoryStats, MemoryStore, SearchOptions};
+pub use store::{
+    InMemoryStore, MemoryReader, MemoryRetention, MemoryStats, MemoryStore, MemoryWriter,
+    SearchOptions,
+};
 
 #[cfg(feature = "persist")]
 pub use persist::{MemoryFile, append_journal, read_records, restore_snapshot, save_snapshot};
@@ -84,5 +87,7 @@ pub mod prelude {
     pub use crate::agent_memory::reflection::{
         HeuristicSummariser, ReflectionBudget, ReflectionStep, Summariser,
     };
-    pub use crate::agent_memory::store::{InMemoryStore, MemoryStore, SearchOptions};
+    pub use crate::agent_memory::store::{
+        InMemoryStore, MemoryReader, MemoryRetention, MemoryStore, MemoryWriter, SearchOptions,
+    };
 }

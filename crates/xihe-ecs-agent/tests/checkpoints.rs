@@ -10,7 +10,7 @@ use std::{
 };
 use xihe_ecs_agent::{
     agent_llm::ToolCall,
-    agent_memory::{Embedding, MemoryRecord, MemoryStore},
+    agent_memory::{Embedding, MemoryRecord, MemoryWriter},
     *,
 };
 

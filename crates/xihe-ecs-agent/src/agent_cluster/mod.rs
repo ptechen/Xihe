@@ -4,7 +4,7 @@
 #[cfg(feature = "postgres")]
 mod postgres;
 #[cfg(feature = "postgres")]
-pub(crate) use postgres::RemoteSlot;
+pub(crate) use postgres::{ReadVersion, RemoteSlot};
 mod primary;
 mod scaling;
 pub use scaling::{CapacityWatcher, KubernetesDeployment, ReplicaPolicy, Utilization};
@@ -169,6 +169,10 @@ pub struct Availability {
 }
 
 impl Availability {
+    fn pressure(&self) -> u32 {
+        self.pending.div_ceil(self.workers.max(1))
+    }
+
     /// 将当前每个工作者的积压量作为远程报价的附加代价。
     pub fn profile(
         &self,
@@ -184,7 +188,7 @@ impl Availability {
             instruction,
             attempts,
         );
-        profile.set_load(self.pending.div_ceil(self.workers.max(1)));
+        profile.set_remote_pressure(&self.capability, self.pressure());
         profile
     }
 }

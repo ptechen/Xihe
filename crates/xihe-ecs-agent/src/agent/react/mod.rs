@@ -49,6 +49,10 @@
 //! #     .enable_all().build().unwrap().block_on(async { run().await.unwrap(); });
 //! ```
 
+mod approval;
+mod lifecycle;
+use approval::ParkedApproval;
+use lifecycle::TaskLifecycle;
 mod execution;
 mod folding;
 mod generation;
@@ -233,73 +237,6 @@ struct TaskKey {
     id: u64,
 }
 
-// 弱引用只标识发起审批的实现，不延长已注销工具的生命周期。
-// 检查点只保存原始请求，恢复时重新绑定本进程的工具并要求重新审批。
-#[derive(Clone, Debug)]
-#[cfg_attr(
-    feature = "persist",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(transparent)
-)]
-struct ParkedApproval {
-    request: ApprovalRequest,
-    #[cfg_attr(feature = "persist", serde(skip))]
-    // 缺少键表示恢复后尚待安装。显式 None 表示原始规划中工具就不存在。
-    tools: Arc<HashMap<String, Option<Weak<dyn Tool>>>>,
-}
-
-impl ParkedApproval {
-    fn new(request: ApprovalRequest, registry: &ToolRegistry, prior: Option<&Self>) -> Self {
-        // 后续审批沿用同一批工具的原始身份。初次挂起时也记录尚未注册的名称。
-        let tools = match prior {
-            Some(prior) => prior.tools.clone(),
-            None => Arc::new(
-                std::iter::once(&request.call)
-                    .chain(&request.remaining)
-                    .map(|call| {
-                        (
-                            call.name.clone(),
-                            registry.get(&call.name).map(Arc::downgrade),
-                        )
-                    })
-                    .collect(),
-            ),
-        };
-        Self { request, tools }
-    }
-
-    fn tool(&self) -> Option<&Weak<dyn Tool>> {
-        self.tools.get(self.request.tool())?.as_ref()
-    }
-
-    fn needs_binding(&self) -> bool {
-        std::iter::once(&self.request.call)
-            .chain(&self.request.remaining)
-            .any(|call| !self.tools.contains_key(&call.name))
-    }
-
-    fn bind_if_missing(&mut self, registry: Option<&ToolRegistry>) {
-        let Some(registry) = registry else { return };
-        // 检查点恢复后允许分批安装，已绑定、被撤销和原本不存在的工具均不可替换。
-        for call in std::iter::once(&self.request.call).chain(&self.request.remaining) {
-            if !self.tools.contains_key(&call.name)
-                && let Some(tool) = registry.get(&call.name)
-            {
-                Arc::make_mut(&mut self.tools)
-                    .insert(call.name.clone(), Some(Arc::downgrade(tool)));
-            }
-        }
-    }
-
-    fn matches_tool(&self, registry: &ToolRegistry, name: &str) -> bool {
-        self.tools
-            .get(name)
-            .and_then(Option::as_ref)
-            .zip(registry.get(name))
-            .is_some_and(|(original, live)| original.ptr_eq(&Arc::downgrade(live)))
-    }
-}
-
 /// 一个 ReAct 智能体携带的一切。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
@@ -366,6 +303,8 @@ pub struct ReactAgent {
     // 失败时仍有未确认的副作用。保留到任务图采集结果或启动新任务。
     #[cfg_attr(feature = "persist", serde(default))]
     effect_interrupted: bool,
+    #[cfg_attr(feature = "persist", serde(default))]
+    host_cancelled: bool,
 }
 
 impl ReactAgent {
@@ -407,6 +346,7 @@ impl ReactAgent {
             tool_errors: 0,
             effect_pending: false,
             effect_interrupted: false,
+            host_cancelled: false,
         }
     }
 
@@ -521,88 +461,6 @@ impl ReactAgent {
         self
     }
 
-    /// 问智能体某事，若上一个任务已结束则开始一个新任务。
-    #[must_use]
-    pub fn ask(mut self, question: impl Into<String>) -> Self {
-        self.push_question(question);
-        self
-    }
-
-    /// 只为本次新任务允许已独立验证的只读流程。参数不写入学习记录。
-    pub fn ask_workflow(&mut self, question: impl Into<String>, input: serde_json::Value) -> bool {
-        if self.status != AgentStatus::Idle && !self.status.is_terminal() {
-            return false;
-        }
-        self.push_question(question);
-        self.workflow_input = Some(input);
-        true
-    }
-
-    /// 追加问题。审批期间保留原调用和决定，整批工具结束后按顺序提交新输入。
-    pub fn push_question(&mut self, question: impl Into<String>) {
-        if self.awaiting.is_none() {
-            let fresh = self.begin();
-            self.status = AgentStatus::Working;
-            if fresh {
-                self.conversation.push_task_question(question);
-                return;
-            }
-        }
-        self.observe(question);
-    }
-
-    /// 追加模型在回答前应看到的内容。
-    pub fn observe(&mut self, content: impl Into<String>) {
-        if self.awaiting.is_some() {
-            self.deferred_input.push(content.into());
-        } else {
-            self.conversation.push_user(content);
-        }
-    }
-
-    fn flush_input(&mut self) {
-        for question in self.deferred_input.drain(..) {
-            self.conversation.push_user(question);
-        }
-    }
-
-    /// 清零计数器并启动时钟，除非一个任务仍未结。
-    fn begin(&mut self) -> bool {
-        let fresh = self.status.is_terminal() || self.status == AgentStatus::Idle;
-        if fresh {
-            self.task_id = next_task_id();
-            self.workflow = None;
-            self.workflow_input = None;
-            self.graph_node = None;
-            self.resident_session = None;
-            self.child_run = None;
-            self.attempt = 0;
-            self.spend = Spend::default();
-            self.previous_elapsed = Duration::ZERO;
-            self.answer = None;
-            self.parsed = None;
-            self.error = None;
-            self.awaiting = None;
-            self.decision = None;
-            self.tool_errors = 0;
-            self.effect_pending = false;
-            self.effect_interrupted = false;
-            self.repairs_left = self.format.repairs();
-            self.started = Some(Instant::now());
-        } else if self.started.is_none() {
-            self.started = Some(Instant::now());
-        }
-        fresh
-    }
-
-    pub(crate) fn task_id(&self) -> u64 {
-        self.task_id
-    }
-
-    pub(crate) fn interrupted_effect(&self) -> bool {
-        self.effect_interrupted
-    }
-
     /// 智能体的名字。
     pub fn name(&self) -> &str {
         &self.name
@@ -658,16 +516,6 @@ impl ReactAgent {
         &mut self.conversation
     }
 
-    /// 循环挂起时，正在等待人的请求。
-    pub fn awaiting(&self) -> Option<&ApprovalRequest> {
-        self.awaiting.as_ref().map(|pending| &pending.request)
-    }
-
-    /// 模型做出、正在等待人的那次调用。
-    pub fn pending_call(&self) -> Option<&ToolCall> {
-        self.awaiting().map(|request| &request.call)
-    }
-
     /// 当前任务花费的墙钟时间。
     pub fn elapsed(&self) -> Duration {
         self.started
@@ -713,30 +561,6 @@ impl ReactAgent {
             .turns()
             .last()
             .is_some_and(|turn| matches!(turn.speaker, Speaker::User | Speaker::Tool))
-    }
-
-    /// 循环是否挂起在一个人类此后已回答的调用上。
-    pub fn has_decision(&self) -> bool {
-        self.status == AgentStatus::AwaitingApproval && self.decision.is_some()
-    }
-
-    /// 批准挂起的调用；无挂起或已开始执行时为 `false`。
-    /// 恢复后若工具尚未绑定，首次绑定时需要重新确认，旧决定不会放行新实现。
-    pub fn approve(&mut self) -> bool {
-        self.decide(Decision::Approved)
-    }
-
-    /// 以 `reason` 拒绝挂起的调用；无挂起或已开始执行时为 `false`。
-    pub fn reject(&mut self, reason: impl Into<String>) -> bool {
-        self.decide(Decision::reject(reason))
-    }
-
-    fn decide(&mut self, decision: Decision) -> bool {
-        if self.awaiting.is_none() || self.effect_pending {
-            return false;
-        }
-        self.decision = Some(decision);
-        true
     }
 
     /// 给定提供的工具，下一次模型调用的请求。
@@ -794,82 +618,6 @@ impl ReactAgent {
             self.guardrails.max_tool_output_chars,
         );
         self.conversation.push(Turn::tool(call.id.clone(), text));
-    }
-
-    /// 接受一个模型回答为最终答案，当格式要求时解析它。
-    pub fn finish(&mut self, answer: impl Into<String>) {
-        self.finish_text(answer.into());
-    }
-
-    fn finish_text(&mut self, answer: String) {
-        self.status = AgentStatus::Finished;
-        self.parsed = match &self.format {
-            ResponseFormat::Text => None,
-            ResponseFormat::Json { .. } => serde_json::from_str(&answer).ok(),
-        };
-        self.answer = Some(answer);
-        self.close_pending();
-    }
-
-    /// 接受一个已被解析的模型回答。
-    fn finish_parsed(&mut self, answer: String, value: Value) {
-        self.status = AgentStatus::Finished;
-        self.answer = Some(answer);
-        self.parsed = Some(value);
-        self.close_pending();
-    }
-
-    /// 以调用者可读的原因停止任务。
-    pub fn fail(&mut self, error: &AgentError) {
-        self.fail_with(error.to_string());
-    }
-
-    /// 以一条不是 [`AgentError`] 的消息停止任务。
-    pub fn fail_with(&mut self, message: impl Into<String>) {
-        self.status = AgentStatus::Failed;
-        self.effect_interrupted |= std::mem::take(&mut self.effect_pending);
-        self.error = Some(message.into());
-        self.close_pending();
-    }
-
-    fn close_pending(&mut self) {
-        // 终态时间只计算到本任务结束，不包含同帧内其他智能体的运行或等待。
-        self.previous_elapsed = self.elapsed();
-        self.started = None;
-        // 助手已宣告整批调用。只补齐缺少的结果，既不重复已完成的调用，
-        // 也不把中断当成执行成功或确认未执行。
-        if let Some(pending) = self.awaiting.take() {
-            let request = pending.request;
-            for call in std::iter::once(request.call).chain(request.remaining) {
-                self.record_missing_tool(call);
-            }
-        }
-        self.decision = None;
-        self.flush_input();
-    }
-
-    fn record_missing_tool(&mut self, call: ToolCall) {
-        self.conversation.push(Turn::tool(
-            call.id,
-            "error: task terminated before a tool result was available",
-        ));
-    }
-
-    fn discard_pending(&self, journal: Option<&Journal>) {
-        if let (Some(request), Some(journal)) = (self.awaiting(), journal) {
-            journal.take_pending(&approval_key(
-                &self.correlation_name(),
-                request.turn as usize,
-                &request.call.id,
-            ));
-        }
-    }
-
-    /// 把循环挂起在 `request` 上，记住该调用以便恢复。
-    fn park(&mut self, request: ParkedApproval) {
-        self.status = AgentStatus::AwaitingApproval;
-        self.awaiting = Some(request);
-        self.decision = None;
     }
 }
 
@@ -1342,8 +1090,7 @@ async fn stop_agents(ctx: &ReactFrame) {
             let journal = world.resource::<Journal>().cloned();
             for entity in busy {
                 if let Some(agent) = world.get_mut::<ReactAgent>(entity) {
-                    agent.discard_pending(journal.as_ref());
-                    agent.fail_with(format!("stopped: {reason}"));
+                    agent.fail_pending(format!("stopped: {reason}"), journal.as_ref());
                     events.push(EventKind::Agent {
                         name: agent.name().to_string(),
                         status: agent.status.as_str().to_string(),

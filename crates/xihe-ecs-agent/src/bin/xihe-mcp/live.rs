@@ -23,6 +23,8 @@ pub(super) struct Live {
 enum Action {
     Submit {
         question: String,
+        #[serde(default)]
+        prefix: String,
     },
     Run {
         frames: u64,
@@ -50,7 +52,7 @@ enum Action {
 impl Live {
     pub(super) fn descriptor(&self) -> Value {
         let descriptor = json!({"name":"xihe_runtime","description":"Control the isolated agent of this stdio session. Submit a question, run 1-32 frames, query status, cancel or review by task number, roll back a strategy or reset the session. Only the host-selected model and echo tool are available.",
-        "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","run","status","cancel","feedback","rollback","reset"]},"question":{"type":"string","minLength":1,"maxLength":8192},"frames":{"type":"integer","minimum":1,"maximum":32},"task":{"type":"integer","minimum":1},"accepted":{"type":"boolean"}},"required":["action"],"additionalProperties":false}});
+        "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","run","status","cancel","feedback","rollback","reset"]},"question":{"type":"string","minLength":1,"maxLength":8192},"prefix":{"type":"string","maxLength":8191,"description":"Optional user message prefix for this task only. Combined with the question, at most 8192 characters."},"frames":{"type":"integer","minimum":1,"maximum":32},"task":{"type":"integer","minimum":1},"accepted":{"type":"boolean"}},"required":["action"],"additionalProperties":false}});
         #[cfg(feature = "persist")]
         if self.session_db.is_some() {
             let mut descriptor = descriptor;
@@ -197,13 +199,15 @@ impl Live {
         let action: Action = serde_json::from_value(args).map_err(|_| "invalid runtime action")?;
         let id = self.id;
         match action {
-            Action::Submit { question } if question.chars().count() <= 8192 => {
+            Action::Submit { question, prefix }
+                if question.chars().count() + prefix.chars().count() <= 8192 =>
+            {
                 let next = self
                     .sequence
                     .checked_add(1)
                     .ok_or("task sequence exhausted")?;
                 self.runtime
-                    .submit(id, &question)
+                    .submit_with_prefix(id, &question, &prefix)
                     .map_err(|e| e.to_string())?;
                 self.sequence = next;
             }

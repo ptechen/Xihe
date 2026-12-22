@@ -247,7 +247,10 @@ class Xihe:
     def runtime(self, action="status", **params):
         return self.call("xihe_runtime", action=action, **params)
 
-    def submit(self, question):
+    def submit(self, question, *, prefix=""):
+        """Apply an optional user-message prefix for this task only."""
+        if prefix:
+            return self.runtime("submit", question=question, prefix=prefix)["task"]
         return self.runtime("submit", question=question)["task"]
 
     def run(self, frames=8):
@@ -276,15 +279,22 @@ class Xihe:
         if pipeline is not None:
             if practice:
                 answer, served = pipeline.probe(session, question)
+            elif callable(getattr(type(pipeline), "predict_routed", None)):
+                answer, ticket, served = pipeline.predict_routed(session, question)
             else:
+                # Legacy adapters use a pair and reserve (None, None) for a routing miss.
                 answer, ticket = pipeline.predict(session, question)
                 served = answer is not None or ticket is not None
         task = None
         clean = True
         if not served:
-            prompt, arm = (strategies.apply(question) if strategies is not None and not practice
-                           else (question, None))
-            task = self.submit(prompt)
+            prefix, arm = "", None
+            if strategies is not None and not practice:
+                prompt, arm = strategies.apply(question)
+                if not question or not prompt.endswith(question):
+                    raise ValueError("a strategy may only prefix the original question")
+                prefix = prompt[:-len(question)]
+            task = self.submit(question, prefix=prefix) if prefix else self.submit(question)
             try:
                 result = self.run(frames)
                 self.last_usage = result.get("usage", {})
@@ -300,14 +310,14 @@ class Xihe:
             answer = result["answer"]
             clean = result.get("clean") is True
         try:
-            accepted = False if answer is None else verify(question, answer)
-            if type(accepted) is not bool:
+            verdict = None if answer is None else verify(question, answer)
+            if answer is not None and type(verdict) is not bool:
                 raise ValueError("verification must return a boolean")
         except Exception:
             if ticket is not None and callable(getattr(pipeline, "discard_review", None)):
                 pipeline.discard_review(ticket)
             raise
-        accepted = accepted and clean
+        accepted = verdict is True and clean
         if not practice and task is not None:
             self.feedback(task, accepted)
             if strategies is not None and learn:
@@ -319,7 +329,7 @@ class Xihe:
                 # Verification may span a rollout change. Keep the result without scoring a new release.
                 pass
         captured = False
-        if learn and not accepted and study is not None:
+        if learn and verdict is False and study is not None:
             study.learn_from_failure(question)
         if learn and pipeline is not None:
             captured = pipeline.capture(question, answer, accepted=accepted, online=True)

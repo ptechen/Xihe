@@ -10,7 +10,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from xihe import InconclusiveReview
+from xihe import InconclusiveReview, InferenceError
 
 
 def _endpoint(url):
@@ -207,22 +207,26 @@ class StudyLoop:
             return None
 
     def practice(self, client, name, *, session, frames=8):
-        """Test a known goal without hints. Failures raise its study priority."""
+        """Test without hints. Only a completed review may change study priority."""
         if name not in self.topics:
             raise ValueError("unknown topic")
         with self.lock:
-            if self._blocked(name):
+            generation = self.generation
+        return self._practice(client, name, session, frames, generation)
+
+    def _practice(self, client, name, session, frames, generation):
+        with self.lock:
+            if generation != self.generation or self._blocked(name):
                 return None
-        try:
-            result = client.solve(self.topics[name].question, session=session, frames=frames,
-                                  pipeline=self.pipeline, verify=self.verify, learn=False, practice=True)
-        except InconclusiveReview:
-            raise
-        except (RuntimeError, OSError):
-            self.observe(name, False)
-            raise
-        self.observe(name, result["accepted"])
-        return result
+        result = client.solve(self.topics[name].question, session=session, frames=frames,
+                              pipeline=self.pipeline, verify=self.verify, learn=False, practice=True)
+        with self.lock:
+            if generation != self.generation or self._blocked(name):
+                return None
+            if result.get("answer") is None:
+                raise InferenceError("incomplete practice answer")
+            self.observe(name, result["accepted"])
+            return result
 
     def _reserve(self):
         with self.lock, self.db:
@@ -258,7 +262,7 @@ class StudyLoop:
             if client is not None:
                 try:
                     client.reset()
-                    result = self.practice(client, name, session=session, frames=frames)
+                    result = self._practice(client, name, session, frames, generation)
                 except InconclusiveReview:
                     return "inconclusive"
                 except (RuntimeError, OSError):
