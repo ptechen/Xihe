@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::command::{CommandQueue, Target};
 use super::publication::FrameRef;
 
-#[path = "incremental.rs"]
 mod incremental;
 pub(super) use incremental::Commit;
 use tokio::sync::Notify;

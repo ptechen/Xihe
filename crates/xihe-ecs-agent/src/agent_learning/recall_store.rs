@@ -105,10 +105,15 @@ impl RecallStore {
         } else {
             encoder.embed_all(&add).await.map_err(err)?
         };
-        if vectors.len() != add.len() || vectors.iter().any(|v| !self.valid(v)) {
+        if vectors.len() != add.len() {
             return Err(err("bad vector batch"));
         }
-        let additions: BTreeMap<_, _> = add.into_iter().zip(vectors).collect();
+        let mut additions = BTreeMap::new();
+        for (key, vector) in add.into_iter().zip(vectors) {
+            if self.indexable(&vector)? {
+                additions.insert(key, vector);
+            }
+        }
         let ns = self.namespace.clone();
         self.db
             .submit(move |db| {
@@ -125,7 +130,10 @@ impl RecallStore {
                         .map_err(err)?;
                         continue;
                     }
-                    let v = &additions[key];
+                    let Some(v) = additions.get(key) else {
+                        // 零向量主题保留在知识库供关键词查询，不加入余弦索引。
+                        continue;
+                    };
                     let bytes: Vec<_> = v.0.iter().flat_map(|x| x.to_le_bytes()).collect();
                     tx.execute(
                         "INSERT INTO recall_items VALUES(?1,?2,?3,?4)",
@@ -156,9 +164,12 @@ impl RecallStore {
             })
             .await
     }
-    fn valid(&self, v: &Embedding) -> bool {
+    fn indexable(&self, v: &Embedding) -> SysResult<bool> {
         let norm = v.norm();
-        v.dimensions() == self.dimensions && norm.is_finite() && norm > 0.
+        if v.dimensions() != self.dimensions || !norm.is_finite() {
+            return Err(err("invalid embedding"));
+        }
+        Ok(norm > 0.)
     }
     /// 提交已验收证据。传入 None 撤票，保留版本以拦截旧请求。平票或少于两票时撤销索引。
     /// 同一主题的首份有效向量固定到所有票撤回。向量不一致时拒绝整次更新。
@@ -174,7 +185,7 @@ impl RecallStore {
             || source.trim().is_empty()
             || revision <= 0
             || value.is_some_and(|v| v.trim().is_empty())
-            || !self.valid(&vector)
+            || !self.indexable(&vector)?
         {
             return Err(err("invalid evidence"));
         }
@@ -307,7 +318,7 @@ impl RecallStore {
             })
             .await
     }
-    /// 从相同和相邻桶读取至多 budget 个向量，按余弦相似度排序。
+    /// 从相同和相邻桶读取至多 budget 个向量，按余弦相似度排序。零向量无语义命中。
     pub async fn nearest(
         &self,
         q: Embedding,
@@ -315,10 +326,10 @@ impl RecallStore {
         limit: usize,
         budget: usize,
     ) -> SysResult<Vec<Recall>> {
-        if !self.valid(&q) || !threshold.is_finite() {
+        if !threshold.is_finite() {
             return Err(err("invalid query"));
         }
-        if limit == 0 || budget == 0 {
+        if !self.indexable(&q)? || limit == 0 || budget == 0 {
             return Ok(vec![]);
         }
         let ns = self.namespace.clone();
@@ -435,6 +446,33 @@ impl RecallStore {
             })
             .await
     }
+}
+
+#[tokio::test]
+async fn empty_queries_are_distinct_from_malformed_vectors_and_invalid_votes() {
+    let db = RecallStore::open(":memory:", Scope::Personal, "v1", 2).unwrap();
+    assert!(
+        db.nearest(Embedding::zeros(2), 0., 1, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(db.nearest(Embedding::zeros(1), 0., 1, 10).await.is_err());
+    assert!(
+        db.nearest(Embedding(vec![0., f64::NAN]), 0., 1, 10)
+            .await
+            .is_err()
+    );
+    assert!(
+        db.nearest(Embedding::zeros(2), f64::NAN, 1, 10)
+            .await
+            .is_err()
+    );
+    assert!(
+        db.vote("k", "a", 1, Some("v"), Embedding::zeros(2))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

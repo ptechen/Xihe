@@ -4,7 +4,7 @@
 #[cfg(feature = "postgres")]
 mod postgres;
 #[cfg(feature = "postgres")]
-pub(crate) use postgres::RemoteSlot;
+pub(crate) use postgres::{ReadVersion, RemoteSlot};
 mod primary;
 mod scaling;
 pub use scaling::{CapacityWatcher, KubernetesDeployment, ReplicaPolicy, Utilization};
@@ -38,6 +38,12 @@ fn valid_key(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)
 }
 
+// KnowledgeBridge 的二元主题允许团队名为 round，只有协商主题带轮次。
+fn is_round_topic(topic: &str) -> bool {
+    matches!(serde_json::from_str::<(String, String, u8)>(topic),
+        Ok((kind, session, round)) if kind == "round" && valid_key(&session) && round > 0)
+}
+
 /// 任务描述。只传数据，具体代码、模型和工具由工作节点提供。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Job {
@@ -69,6 +75,16 @@ impl Job {
     pub fn idempotent(mut self, max_attempts: u32) -> Self {
         self.max_attempts = max_attempts.max(1);
         self
+    }
+
+    pub(crate) fn validate(&self) -> SysResult {
+        if !valid_key(&self.id) || !valid_key(&self.capability) || self.max_attempts == 0 {
+            return Err(error("invalid job"));
+        }
+        if self.prompt.len() > MAX_TEXT {
+            return Err(error(format!("job prompt exceeds {MAX_TEXT} bytes")));
+        }
+        Ok(())
     }
 }
 
@@ -153,6 +169,10 @@ pub struct Availability {
 }
 
 impl Availability {
+    fn pressure(&self) -> u32 {
+        self.pending.div_ceil(self.workers.max(1))
+    }
+
     /// 将当前每个工作者的积压量作为远程报价的附加代价。
     pub fn profile(
         &self,
@@ -168,7 +188,7 @@ impl Availability {
             instruction,
             attempts,
         );
-        profile.set_load(self.pending.div_ceil(self.workers.max(1)));
+        profile.set_remote_pressure(&self.capability, self.pressure());
         profile
     }
 }
@@ -341,13 +361,8 @@ impl Coordinator {
     // 预留占用业务键，但不允许工作节点看见。只有保存了派发意图的图才能激活。
     pub(crate) async fn store_jobs(&self, jobs: Vec<Job>, staged: bool) -> SysResult<Vec<bool>> {
         let state = if staged { "staged" } else { "queued" };
-        if jobs.iter().any(|job| {
-            !valid_key(&job.id)
-                || !valid_key(&job.capability)
-                || job.prompt.len() > MAX_TEXT
-                || job.max_attempts == 0
-        }) {
-            return Err(error("invalid job"));
+        for job in &jobs {
+            job.validate()?;
         }
         if jobs.is_empty() {
             return Ok(Vec::new());
@@ -507,7 +522,7 @@ impl Coordinator {
             Request::Control { .. } => return Ok(Response::Ack(false)),
             Request::Round { topic, ms, value }
                 if !self.topics.contains(topic)
-                    || !topic.starts_with(r#"["round","#)
+                    || !is_round_topic(topic)
                     || !(1..=86400000).contains(ms)
                     || value.as_ref().is_some_and(|v| !valid_key(v)) =>
             {
@@ -520,7 +535,7 @@ impl Coordinator {
             } if !self.topics.contains(topic)
                 || !valid_key(value)
                 || *revision < 1
-                || topic.starts_with(r#"["round","#) =>
+                || is_round_topic(topic) =>
             {
                 return Ok(Response::Ack(false));
             }
@@ -556,7 +571,7 @@ impl Coordinator {
                     Ok(Response::Ack(n==1))
                 }
                 Request::Consensus{topic,quorum}=>{
-                    if topic.starts_with(r#"["round","#) {
+                    if is_round_topic(&topic) {
                         let done:bool=tx.query_row(
                             "SELECT EXISTS(SELECT 1 FROM xihe_rounds WHERE capability=?1 AND topic=?2 AND deadline<=?3)",
                             params![cap,topic,now],|r|r.get(0)
@@ -633,6 +648,51 @@ fn read_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) async fn check_round_team(db: &Coordinator) {
+        let topic = r#"["round","format"]"#;
+        let round = r#"["round","format",1]"#;
+        let db = db.clone().with_topics([topic, round]).unwrap();
+        let vote = |topic: &str| Request::Vote {
+            topic: topic.into(),
+            value: "csv".into(),
+            revision: 1,
+        };
+        let request = |worker: &str, req| db.handle(worker.into(), "read".into(), req);
+        assert!(matches!(
+            request(
+                "one",
+                Request::Round {
+                    topic: topic.into(),
+                    ms: 100,
+                    value: None
+                }
+            )
+            .await
+            .unwrap(),
+            Response::Ack(false)
+        ));
+        assert!(matches!(
+            request("one", vote(round)).await.unwrap(),
+            Response::Ack(false)
+        ));
+        for worker in ["one", "two"] {
+            assert!(matches!(
+                request(worker, vote(topic)).await.unwrap(),
+                Response::Ack(true)
+            ));
+        }
+        assert!(matches!(
+            request("one", Request::Consensus { topic: topic.into(), quorum: 2 }).await.unwrap(),
+            Response::Consensus(Some(v)) if v == "csv"
+        ));
+    }
+
+    #[tokio::test]
+    async fn team_named_round_can_vote_without_a_deadline() {
+        let db = Coordinator::open(":memory:", Duration::from_secs(5)).unwrap();
+        check_round_team(&db).await;
+    }
 
     #[tokio::test]
     async fn staged_job_requires_exact_durable_authorization() {

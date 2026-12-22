@@ -23,7 +23,7 @@ class Study(unittest.TestCase):
             pipeline.capture.return_value = True
             run = self.new(tmp, pipeline)
             client = Mock()
-            client.solve.return_value = {"accepted": False}
+            client.solve.return_value = {"accepted": False, "answer": "wrong"}
             run.practice(client, "a", session="s")
             self.assertFalse(client.solve.call_args.kwargs["learn"])
             run.practice(client, "b", session="s")
@@ -60,7 +60,7 @@ class Study(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run = self.new(tmp)
             client = Mock()
-            client.solve.side_effect = [{"accepted": True}, {"accepted": False}]
+            client.solve.side_effect = [{"accepted": True, "answer": "ok"}, {"accepted": False, "answer": "wrong"}]
             self.assertEqual(run.tick(client=client), "mastered")
             get.assert_not_called()
             run.run(threading.Event(), client=client)
@@ -72,6 +72,20 @@ class Study(unittest.TestCase):
             run.close()
 
     @patch("xihe_autonomy.fetch")
+    def test_incomplete_local_probe_never_fetches_or_scores(self, get):
+        from xihe import Xihe
+        with tempfile.TemporaryDirectory() as tmp:
+            pipeline = Mock()
+            pipeline.probe.return_value = None, True
+            run = self.new(tmp, pipeline)
+            client = Xihe.__new__(Xihe)
+            client.reset = Mock()
+            self.assertEqual(run.tick(client=client), "unavailable")
+            get.assert_not_called()
+            self.assertEqual(run.db.execute("SELECT SUM(misses) FROM agenda").fetchone()[0], 0)
+            run.close()
+
+    @patch("xihe_autonomy.fetch")
     def test_transport_failure_and_malformed_data(self, get):
         with tempfile.TemporaryDirectory() as tmp:
             run = self.new(tmp)
@@ -79,10 +93,28 @@ class Study(unittest.TestCase):
             client.solve.side_effect = RuntimeError("unavailable")
             self.assertEqual(run.tick(client=client), "unavailable")
             get.assert_not_called()
+            self.assertEqual(run.db.execute("SELECT SUM(misses) FROM agenda").fetchone()[0], 0)
             get.side_effect = ["[]", "{}"]
             self.assertEqual(run.tick(), "unverified")
             self.assertIsNone(run.recall("b"))
             run.close()
+
+    @patch("xihe_autonomy.fetch")
+    def test_cancelled_practice_does_not_change_study_priority(self, get):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self.new(tmp)
+            self.addCleanup(run.close)
+            client = Mock()
+
+            def pause(*args, **kwargs):
+                run.pause()
+                run.pause(False)
+                return {"accepted": False, "answer": "wrong"}
+
+            client.solve.side_effect = pause
+            self.assertEqual(run.tick(client=client), "paused")
+            self.assertEqual(run.db.execute("SELECT SUM(misses) FROM agenda").fetchone()[0], 0)
+            get.assert_not_called()
 
     @patch("xihe_autonomy.fetch")
     def test_inflight_cancellation_and_durable_revocation(self, get):
@@ -148,6 +180,36 @@ class Study(unittest.TestCase):
             self.assertEqual(search.observe("live","[]",False),["promoted"])
             self.assertEqual(search.apply("next")[0],"verify\nnext")
             search.close()
+
+    def test_live_prompt_is_reserved_before_feedback_and_survives_promotion(self):
+        from contextlib import closing
+        from xihe_strategy import StrategySearch
+        with tempfile.TemporaryDirectory() as root:
+            def open_search():
+                return closing(StrategySearch(root, ["check", "other"], minimum=1))
+
+            with open_search() as search:
+                _, old = search.apply("still pending")
+                search.observe("other request", old, False)
+                infer = Mock(return_value="incorrect")
+                with self.assertRaisesRegex(ValueError, "reused"):
+                    search.experiment([(" STILL  pending ", "ok")], infer)
+                infer.assert_not_called()
+                self.assertEqual(search.experiment([("fresh", "ok")],
+                                 lambda p: "ok" if p.startswith("check\n") else "bad"), "promoted")
+                search.observe("still pending", old, False)
+                search.observe("late direct review", old, False)
+                self.assertEqual(search.apply("next")[0], "check\nnext")
+            with open_search() as search:
+                search.observe("new failure", "[]", False)
+                # Only the active policy can trigger a new experiment.
+                self.assertEqual(search.experiment([("fresh again", "ok")], infer), "idle")
+                _, current = search.apply("trigger")
+                search.observe("trigger", current, False)
+                for question in ("still pending", "late direct review"):
+                    with self.assertRaisesRegex(ValueError, "reused"):
+                        search.experiment([(question, "ok")], infer)
+                infer.assert_not_called()
 
     def test_independent_strategy_search_rollback_and_recovery(self):
         from xihe_strategy import StrategySearch

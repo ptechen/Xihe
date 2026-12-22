@@ -126,7 +126,15 @@ impl Knowledge {
         self.changes = None;
         Arc::make_mut(&mut self.epoch);
     }
-    pub(super) fn expire(&mut self, now: u64) {
+}
+
+pub(super) trait KnowledgeRetention {
+    fn expire(&mut self, now: u64);
+    fn prune_vectors(&mut self);
+}
+
+impl KnowledgeRetention for Knowledge {
+    fn expire(&mut self, now: u64) {
         let before = (self.entries.len(), self.archive.len());
         // 证据和摘要均按任务序号倒序存放。只裁掉过期的尾部，旧快照也保留该顺序。
         self.entries.truncate(self.capacity);
@@ -150,7 +158,7 @@ impl Knowledge {
         self.invalidate();
         self.prune_vectors();
     }
-    pub(super) fn prune_vectors(&mut self) {
+    fn prune_vectors(&mut self) {
         if let Some(v) = &mut self.vectors {
             let active: BTreeSet<_> = self
                 .entries
@@ -167,10 +175,23 @@ impl Knowledge {
             v.topics.retain(|name, _| active.contains(name));
         }
     }
-    pub(super) fn search(&self, query: &str, now: u64, limit: usize) -> Vec<Recall> {
+}
+
+pub(super) trait KnowledgeRecall {
+    fn search(&self, query: &str, now: u64, limit: usize) -> Vec<Recall> {
         self.filtered(query, now, limit, None)
     }
-    pub(super) fn filtered(
+    fn filtered(
+        &self,
+        query: &str,
+        now: u64,
+        limit: usize,
+        only: Option<(&Scope, &BTreeSet<String>)>,
+    ) -> Vec<Recall>;
+}
+
+impl KnowledgeRecall for Knowledge {
+    fn filtered(
         &self,
         query: &str,
         now: u64,
@@ -271,6 +292,9 @@ impl Knowledge {
         found.truncate(limit);
         found
     }
+}
+
+impl Knowledge {
     pub(super) fn begin(&mut self, now: u64, query: &str) {
         self.expire(now);
         self.recent = self.search(query, now, 4);
@@ -278,6 +302,54 @@ impl Knowledge {
 }
 
 impl Learning {
+    pub(super) fn migrate_claims(
+        &mut self,
+        source: &Learning,
+        verifier: &mut dyn super::MigrationVerifier,
+    ) -> usize {
+        let (Some(origin), Some(target)) = (&source.knowledge, &self.knowledge) else {
+            return 0;
+        };
+        let space = target.capacity.saturating_sub(target.entries.len());
+        if space == 0 {
+            return 0;
+        }
+        // 每个候选主题只出现一次。预先筛选，避免每写入一条证据就重建目标索引。
+        let existing = target.positions();
+        let eligible: Vec<_> = origin
+            .search("", source.started, usize::MAX)
+            .into_iter()
+            .filter(|r| {
+                r.support >= 2
+                    && target.scopes.contains(&r.scope)
+                    && !existing
+                        .get(&r.scope)
+                        .is_some_and(|topics| topics.contains_key(&r.key))
+            })
+            .collect();
+        let mut added = 0;
+        for r in eligible {
+            if added >= space {
+                break;
+            }
+            if let Some((id, source)) = verifier.evidence(&r.scope, &r.key, &r.value)
+                && self.learn_fact(
+                    id,
+                    Claim {
+                        scope: r.scope,
+                        key: r.key,
+                        value: r.value,
+                        source,
+                        importance: 0,
+                    },
+                )
+            {
+                added += 1;
+            }
+        }
+        added
+    }
+
     /// 指定可用的知识域，收紧范围时立即移除域外证据。容量按证据条数计算。
     pub fn with_knowledge(
         mut self,
@@ -508,6 +580,7 @@ pub struct SemanticIndex<'a> {
     pub(super) revision: Option<(Arc<()>, u64)>,
     scope: Scope,
     embedder: &'a dyn crate::agent_memory::Embedder,
+    minimum_support: usize,
     pub(super) approximate: Option<(usize, super::RecallIndex)>,
     pub(super) cache: BTreeMap<String, Arc<crate::agent_memory::Embedding>>,
 }
@@ -515,9 +588,18 @@ pub struct SemanticIndex<'a> {
 impl<'a> SemanticIndex<'a> {
     /// 新建隔离索引。更换模型时创建新实例。
     pub fn new(scope: Scope, embedder: &'a dyn crate::agent_memory::Embedder) -> Self {
+        Self::for_context(scope, embedder, 1)
+    }
+
+    pub(super) fn for_context(
+        scope: Scope,
+        embedder: &'a dyn crate::agent_memory::Embedder,
+        minimum_support: usize,
+    ) -> Self {
         Self {
             scope,
             embedder,
+            minimum_support,
             revision: None,
             approximate: None,
             cache: BTreeMap::new(),
@@ -596,7 +678,8 @@ impl<'a> SemanticIndex<'a> {
                 delta.map(|keys| (scope, keys)),
             )
             .into_iter()
-            .filter(|r| r.scope == *scope)
+            // 在嵌入和精排前过滤，避免未达门槛的主题挤占召回预算。
+            .filter(|r| r.scope == *scope && r.support >= self.minimum_support)
             .collect();
         let names: BTreeSet<_> = items.iter().map(|r| r.key.clone()).collect();
         if let Some(keys) = delta {

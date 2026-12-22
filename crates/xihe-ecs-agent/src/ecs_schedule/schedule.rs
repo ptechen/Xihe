@@ -734,7 +734,10 @@ fn cadence(
                     .is_none_or(|previous| previous.elapsed() >= duration),
             };
             let Some(pending) = spec.system.deferred_wakes() else {
-                return due(frame);
+                return due(frame)
+                    || (event.is_some()
+                        && matches!(period, Period::Time(_))
+                        && spec.system.run_on_event());
             };
             let Some((event_frame, ids)) = event else {
                 return false;

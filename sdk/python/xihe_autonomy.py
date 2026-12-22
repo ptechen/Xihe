@@ -10,6 +10,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from xihe import InconclusiveReview, InferenceError
+
 
 def _endpoint(url):
     parsed = urlsplit(url)
@@ -197,25 +199,34 @@ class StudyLoop:
             row = self.db.execute("""SELECT answer,evidence,expires FROM agenda
                 WHERE id=? AND name=? AND answer IS NOT NULL AND expires>?""",
                                   (self.campaign, name, time.time())).fetchone()
-            if row and self.verify(self.topics[name].question, row[0]) is True:
-                return dict(answer=row[0], sources=json.loads(row[1]), expires=row[2])
+            try:
+                if row and self.verify(self.topics[name].question, row[0]) is True:
+                    return dict(answer=row[0], sources=json.loads(row[1]), expires=row[2])
+            except InconclusiveReview:
+                return None
             return None
 
     def practice(self, client, name, *, session, frames=8):
-        """Test a known goal without hints. Failures raise its study priority."""
+        """Test without hints. Only a completed review may change study priority."""
         if name not in self.topics:
             raise ValueError("unknown topic")
         with self.lock:
-            if self._blocked(name):
+            generation = self.generation
+        return self._practice(client, name, session, frames, generation)
+
+    def _practice(self, client, name, session, frames, generation):
+        with self.lock:
+            if generation != self.generation or self._blocked(name):
                 return None
-        try:
-            result = client.solve(self.topics[name].question, session=session, frames=frames,
-                                  pipeline=self.pipeline, verify=self.verify, learn=False, practice=True)
-        except (RuntimeError, OSError):
-            self.observe(name, False)
-            raise
-        self.observe(name, result["accepted"])
-        return result
+        result = client.solve(self.topics[name].question, session=session, frames=frames,
+                              pipeline=self.pipeline, verify=self.verify, learn=False, practice=True)
+        with self.lock:
+            if generation != self.generation or self._blocked(name):
+                return None
+            if result.get("answer") is None:
+                raise InferenceError("incomplete practice answer")
+            self.observe(name, result["accepted"])
+            return result
 
     def _reserve(self):
         with self.lock, self.db:
@@ -251,7 +262,9 @@ class StudyLoop:
             if client is not None:
                 try:
                     client.reset()
-                    result = self.practice(client, name, session=session, frames=frames)
+                    result = self._practice(client, name, session, frames, generation)
+                except InconclusiveReview:
+                    return "inconclusive"
                 except (RuntimeError, OSError):
                     return "unavailable"
                 with self.lock, self.db:
@@ -275,8 +288,11 @@ class StudyLoop:
                     continue
             # Disagreement invalidates previous advice. A single source cannot refresh it.
             pair = next(iter(votes.items()), None)
-            valid = (len(votes) == 1 and len(pair[1]) >= 2
-                     and self.verify(topic.question, pair[0]) is True)
+            try:
+                valid = (len(votes) == 1 and len(pair[1]) >= 2
+                         and self.verify(topic.question, pair[0]) is True)
+            except InconclusiveReview:
+                return "inconclusive"
             with self.lock:
                 if cancelled():
                     return "paused"

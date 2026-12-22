@@ -49,8 +49,9 @@ async fn managed_reflection_and_bounded_discovery() {
     assert_eq!(critic.call_count(), 2);
     assert_eq!(d.alternatives.len(), 1);
     assert!(!format!("{:?}", critic.last_request()).contains("redacted question"));
+    let planning = MockProvider::echo(r#"{"target":"qa","request":"check"}"#);
     let planner = Planner::new(
-        model(r#"{"target":"qa","request":"check"}"#),
+        LlmService::from_provider(planning.clone()),
         "verify response",
         ["qa"],
     );
@@ -61,13 +62,7 @@ async fn managed_reflection_and_bounded_discovery() {
             .await
             .is_err()
     );
-    assert_eq!(
-        agenda
-            .discover_goal(world, "alice", &planner, 1, |g| g.request == "check")
-            .await
-            .unwrap(),
-        Some(1)
-    );
+    let mut agenda: Agenda = serde_json::from_slice(&serde_json::to_vec(&agenda).unwrap()).unwrap();
     assert_eq!(
         agenda
             .discover_goal(world, "alice", &planner, 1, |_| true)
@@ -75,6 +70,132 @@ async fn managed_reflection_and_bounded_discovery() {
             .unwrap(),
         None
     );
+    assert_eq!(planning.call_count(), 1);
+    assert_eq!(
+        agenda
+            .discover_goal(world, "alice", &planner, 2, |_| true)
+            .await
+            .unwrap(),
+        None
+    );
+    rt.submit(id, "new feedback").unwrap();
+    rt.run(5).await.unwrap();
+    assert_eq!(
+        agenda
+            .discover_goal(rt.app().world(), "alice", &planner, 2, |g| g.request
+                == "check")
+            .await
+            .unwrap(),
+        Some(1)
+    );
+    assert_eq!(planning.call_count(), 2);
+}
+
+#[tokio::test]
+async fn external_discovery_counts_failed_planning_attempts() {
+    let mut b = AgentRuntime::configure(model("wrong"), tools());
+    let id = b
+        .register(ReactAgent::new("worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = b
+        .learning(LearningSystem::new().with_evaluator(|_, _, _| Some(Feedback::Rejected)))
+        .build()
+        .await
+        .unwrap();
+    for q in ["one", "two"] {
+        rt.submit(id, q).unwrap();
+        rt.run(3).await.unwrap();
+    }
+    let provider = MockProvider::with_script([
+        Reply::text("invalid plan"),
+        Reply::text(r#"{"target":"qa","request":"retry"}"#),
+    ]);
+    let planner = Planner::new(LlmService::from_provider(provider.clone()), "fix", ["qa"]);
+    let world = rt.app().world();
+    let mut agenda = Agenda::default();
+    assert!(
+        agenda
+            .discover_goal(world, "worker", &planner, 1, |_| true)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        agenda
+            .discover_goal(world, "worker", &planner, 1, |_| true)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(provider.call_count(), 1);
+    assert_eq!(
+        agenda
+            .discover_goal(world, "worker", &planner, 2, |_| true)
+            .await
+            .unwrap(),
+        Some(1)
+    );
+    assert_eq!(provider.call_count(), 2);
+}
+
+#[tokio::test]
+async fn immediate_resubmission_keeps_cancelled_task_spend() {
+    let provider = MockProvider::with_script([
+        Reply::tool("echo", json!({"text": "first"})),
+        Reply::text("second"),
+    ]);
+    let mut builder = AgentRuntime::configure(LlmService::from_provider(provider), tools())
+        .react(React::new().with_steps(1));
+    let id = builder
+        .register(ReactAgent::new("worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = builder.build().await.unwrap();
+    rt.submit(id, "first").unwrap();
+    rt.run(1).await.unwrap();
+    let spend = rt.app().world().get::<ReactAgent>(id).unwrap().spend();
+    assert_eq!(spend.tool_calls, 1);
+    assert!(rt.cancel(id));
+    rt.submit(id, "next").unwrap();
+    rt.run(3).await.unwrap();
+
+    let records = rt.app().world().get::<Learning>(id).unwrap().experiences();
+    assert_eq!(records.len(), 2);
+    assert!(!records[0].finished);
+    assert_eq!(records[0].spend, spend);
+    assert!(records[1].finished);
+    assert_eq!(records[1].spend.tool_calls, 0);
+    assert_eq!(
+        rt.app().world().get::<ReactAgent>(id).unwrap().answer(),
+        Some("second")
+    );
+}
+
+#[tokio::test]
+async fn submit_waits_for_graph_to_collect_a_finished_answer() {
+    let mut b = AgentRuntime::configure(model("answer"), tools());
+    let id = b
+        .register(ReactAgent::new("worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut graph = TaskGraph::default();
+    graph
+        .add(GraphTask::new("step", "worker", "first"))
+        .unwrap();
+    let mut rt = b.task_graph(graph).build().await.unwrap();
+    rt.run(1).await.unwrap();
+    assert_eq!(
+        rt.app().world().get::<ReactAgent>(id).unwrap().status(),
+        AgentStatus::Finished
+    );
+    assert!(rt.submit(id, "too soon").is_err());
+    rt.run(1).await.unwrap();
+    assert_eq!(
+        rt.app()
+            .world()
+            .resource::<TaskGraph>()
+            .unwrap()
+            .state("step"),
+        Some(&TaskState::Finished("answer".into()))
+    );
+    rt.submit(id, "next").unwrap();
 }
 async fn lane(name: &str) -> AgentRuntime {
     let mut b = AgentRuntime::configure(model("42"), tools());
@@ -85,6 +206,63 @@ async fn lane(name: &str) -> AgentRuntime {
         .await
         .unwrap()
 }
+#[tokio::test]
+async fn parallel_wait_expires_during_a_multi_frame_run() {
+    let provider = MockProvider::with_script(
+        (0..4)
+            .map(|_| Reply::tool("echo", json!({"text":"work"})))
+            .chain([Reply::text("done")]),
+    );
+    let mut builder = AgentRuntime::configure(LlmService::from_provider(provider), tools())
+        .react(React::new().with_steps(1));
+    builder
+        .register(ReactAgent::new("slow", ""), Learning::new(), profile())
+        .unwrap();
+    let mut lanes = [builder
+        .lane(GoalDriver::new(|_| Verification::Accept))
+        .build()
+        .await
+        .unwrap()];
+    let mut agenda = Agenda::default();
+    let goal = || Goal {
+        first: SubGoal::new("qa", "work"),
+        revisions: 0,
+    };
+    let running = agenda.enqueue(goal(), 1, &[]).unwrap();
+    let waiting = agenda.enqueue(goal(), 0, &[]).unwrap();
+    let dependent = agenda.enqueue(goal(), 0, &[waiting]).unwrap();
+    assert!(agenda.limit_wait(running, 1));
+    assert!(agenda.limit_wait(waiting, 2));
+    assert_eq!(agenda.run_parallel(&mut lanes, 8).await.unwrap(), 1);
+    assert_eq!(agenda.state(running), Some(&GoalState::Done(Ok(()))));
+    assert_eq!(
+        agenda.state(waiting),
+        Some(&GoalState::Done(Err("goal expired".into())))
+    );
+    assert_eq!(
+        agenda.state(dependent),
+        Some(&GoalState::Done(Err("prerequisite failed".into())))
+    );
+}
+
+#[tokio::test]
+async fn parallel_wait_counts_only_elapsed_frames_across_lanes() {
+    let mut lanes = [lane("a").await, lane("b").await];
+    let mut agenda = Agenda::default();
+    let goal = || Goal {
+        first: SubGoal::new("qa", "work"),
+        revisions: 0,
+    };
+    let a = agenda.enqueue(goal(), 1, &[]).unwrap();
+    let b = agenda.enqueue(goal(), 1, &[]).unwrap();
+    let waiting = agenda.enqueue(goal(), 0, &[a, b]).unwrap();
+    assert!(agenda.limit_wait(waiting, 3));
+    // 两个槽各在两帧内落定。剩余一帧允许下一次派发。
+    assert_eq!(agenda.run_parallel(&mut lanes, 8).await.unwrap(), 2);
+    assert_eq!(agenda.run_parallel(&mut lanes, 8).await.unwrap(), 1);
+    assert_eq!(agenda.state(waiting), Some(&GoalState::Done(Ok(()))));
+}
+
 #[tokio::test]
 async fn isolated_parallel_goals_wait_for_both_dependencies() {
     let mut lanes = [lane("a").await, lane("b").await];
@@ -148,6 +326,120 @@ async fn generated_program_requires_independent_sandbox_cases() {
     assert!(l.publish_program(program, &tools, &cases).is_some());
     assert!(l.withdraw_workflow());
     assert_eq!(l.workflow_version(), None);
+}
+
+#[tokio::test]
+async fn training_sink_receives_only_approved_pairs_and_cannot_veto_agent_feedback() {
+    use std::sync::{Arc, Mutex};
+    use xihe_ecs_agent::ecs_schedule::SysResult;
+
+    #[derive(Default)]
+    struct OfflineQueue(Mutex<Vec<TrainingSample>>);
+    impl TrainingSink for OfflineQueue {
+        fn record(&self, sample: TrainingSample) -> SysResult {
+            self.0.lock().unwrap().push(sample);
+            Err("queue unavailable".into())
+        }
+    }
+
+    let questions: Vec<_> = (0..100).map(|i| format!("sensitive {i}")).collect();
+    let train: Vec<_> = questions
+        .iter()
+        .filter(|q| Corpus::partition(q) == Partition::Train)
+        .take(4)
+        .collect();
+    let holdout = questions
+        .iter()
+        .find(|q| Corpus::partition(q) == Partition::Holdout)
+        .unwrap();
+    let filtered = holdout.clone();
+    let public = (0..100)
+        .map(|i| format!("public {i}"))
+        .find(|q| Corpus::partition(q) == Partition::Train)
+        .unwrap();
+    let sanitized = public.clone();
+    let sink = Arc::new(OfflineQueue::default());
+    let system = LearningSystem::new()
+        .with_evaluator(|_, _, a| {
+            Some(if a == "rejected" {
+                Feedback::Rejected
+            } else {
+                Feedback::Accepted
+            })
+        })
+        .with_training_sink(sink.clone(), move |_, q, a| {
+            assert_ne!(q, filtered);
+            match a {
+                "private" => None,
+                "remapped" => Some((filtered.clone(), "label".into())),
+                "approved" => Some((sanitized.clone(), "label".into())),
+                _ => panic!("unapproved answer reached redaction"),
+            }
+        });
+    let provider = MockProvider::with_script(
+        ["held", "rejected", "private", "remapped", "approved"].map(Reply::text),
+    );
+    let mut builder = AgentRuntime::configure(LlmService::from_provider(provider), tools());
+    let id = builder
+        .register(ReactAgent::new("reader", ""), Learning::new(), profile())
+        .unwrap();
+    let mut runtime = builder.learning(system).build().await.unwrap();
+    for question in std::iter::once(holdout).chain(train) {
+        runtime.submit(id, question).unwrap();
+        runtime.run(4).await.unwrap();
+    }
+    let stats = runtime.app().world().get::<Learning>(id).unwrap().stats();
+    assert_eq!((stats.reviewed, stats.accepted), (5, 4));
+    let received = sink.0.lock().unwrap();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].question, public);
+    assert_eq!(received[0].answer, "label");
+}
+
+#[tokio::test]
+async fn repaired_answers_are_partitioned_by_the_original_question() {
+    let sample = |group| {
+        (0..100)
+            .map(|i| format!("count {i}"))
+            .find(|q| Corpus::partition(q) == group)
+            .unwrap()
+    };
+    let train = sample(Partition::Train);
+    let holdout = sample(Partition::Holdout);
+    for (question, limit, expected) in [(&holdout, 20, 0), (&train, 20, 1), (&train, 2, 0)] {
+        let corpus = std::sync::Arc::new(std::sync::Mutex::new(Corpus::default()));
+        let original = question.clone();
+        let sys = LearningSystem::new()
+            .with_evaluator(|_, _, _| Some(Feedback::Accepted))
+            .with_training_corpus(corpus.clone(), move |_, q, a| {
+                assert_eq!(q, original);
+                assert_eq!(Corpus::partition(q), Partition::Train);
+                Some((q.into(), a.into()))
+            });
+        let mock = MockProvider::with_script([
+            Reply::text("sure, here you go"),
+            Reply::text(r#"{"answer": 7}"#),
+        ]);
+        let mut b = AgentRuntime::configure(LlmService::from_provider(mock), tools());
+        let id = b
+            .register(
+                ReactAgent::new("trainer", "")
+                    .with_window(ConversationWindow::new().with_max_turns(limit))
+                    .with_format(ResponseFormat::json(
+                        json!({"type":"object","required":["answer"]}),
+                    )),
+                Learning::new(),
+                profile(),
+            )
+            .unwrap();
+        let mut rt = b.learning(sys).build().await.unwrap();
+        rt.submit(id, question).unwrap();
+        rt.run(5).await.unwrap();
+        let agent = rt.app().world().get::<ReactAgent>(id).unwrap();
+        assert_eq!(agent.turns(), 2);
+        assert_eq!(agent.structured(), Some(&json!({"answer": 7})));
+        assert_eq!(corpus.lock().unwrap().counts(), (expected, 0));
+    }
 }
 
 #[tokio::test]
@@ -453,9 +745,12 @@ async fn proactive_planning_has_a_durable_budget_and_deduplicates() {
 #[tokio::test]
 async fn parallel_goals_prefer_free_workers_at_equal_cost() {
     let mut b = AgentRuntime::configure(model("ok"), tools());
+    let mut workers = vec![];
     for name in ["a", "b"] {
-        b.register(ReactAgent::new(name, ""), Learning::new(), profile())
-            .unwrap();
+        workers.push(
+            b.register(ReactAgent::new(name, ""), Learning::new(), profile())
+                .unwrap(),
+        );
     }
     let mut a = Agenda::new(2).concurrent();
     for n in 0..2 {
@@ -480,6 +775,13 @@ async fn parallel_goals_prefer_free_workers_at_equal_cost() {
         let g = graph.goal_graph(id).unwrap();
         assert_eq!(g.worker("qa"), Some(worker));
         assert_eq!(g.state("qa"), Some(&TaskState::Running));
+    }
+    for &worker in &workers {
+        assert!(rt.submit(worker, "too soon").is_err());
+    }
+    rt.run(4).await.unwrap();
+    for worker in workers {
+        rt.submit(worker, "available").unwrap();
     }
 }
 
@@ -623,4 +925,140 @@ async fn milestone_protocol_does_not_change_for_the_last_free_slot() {
         rt.app().world().resource::<Agenda>().unwrap().state(1),
         Some(GoalState::Done(Ok(_)))
     ));
+}
+
+#[tokio::test]
+async fn submission_wakes_idle_listener_and_releases_custom_work_owner() {
+    let mut b = AgentRuntime::configure(model("ok"), tools()).react(React::new().named("managed"));
+    let id = b
+        .register(ReactAgent::new("worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = b.build().await.unwrap();
+    for prefix in ["", "hint"] {
+        rt.submit_with_prefix(id, "hello", prefix).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), rt.listen(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            rt.app().world().get::<ReactAgent>(id).unwrap().answer(),
+            Some("ok")
+        );
+        assert!(!rt.app().busy());
+    }
+}
+
+#[tokio::test]
+async fn manual_review_wakes_reflection_only_once() {
+    let critic = MockProvider::echo(r#"{"cause":"verification","steps":["echo"]}"#);
+    let mut builder =
+        AgentRuntime::configure(model("wrong"), tools()).react(React::new().named("listener"));
+    let id = builder
+        .register(
+            ReactAgent::new("alice", ""),
+            Learning::new().require_benchmark(),
+            profile(),
+        )
+        .unwrap();
+    let mut rt = builder
+        .reflection(ReflectionSystem::new(
+            id,
+            LlmService::from_provider(critic.clone()),
+            ["echo"],
+        ))
+        .build()
+        .await
+        .unwrap();
+    rt.submit(id, "question").unwrap();
+    rt.run(3).await.unwrap();
+    assert!(!rt.app().busy());
+    let key = rt
+        .app()
+        .world()
+        .get::<Learning>(id)
+        .unwrap()
+        .experiences()
+        .back()
+        .unwrap()
+        .key();
+    assert!(rt.review(id, key, Feedback::Rejected));
+    assert!(rt.app().busy(), "a newly reviewed task needs a frame");
+    tokio::time::timeout(std::time::Duration::from_secs(2), rt.listen(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(critic.call_count(), 1);
+    assert!(
+        rt.app()
+            .world()
+            .get::<Learning>(id)
+            .unwrap()
+            .diagnosis()
+            .is_some()
+    );
+    assert!(!rt.review(id, key, Feedback::Rejected));
+    assert!(!rt.rollback(id));
+    assert!(!rt.app().busy());
+}
+
+#[tokio::test]
+async fn delayed_acceptance_completes_workflow_evidence() {
+    let author = MockProvider::echo(r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#);
+    let cases = ["a", "b"].map(|k| WorkflowCase {
+        id: k.into(),
+        inputs: json!({"value":k}),
+        expected: vec![("echo".into(), json!({"text":k}), ToolOutcome::text(k))],
+    });
+    let mut b = AgentRuntime::configure(model("good"), tools());
+    let id = b
+        .register(ReactAgent::new("qa-worker", ""), Learning::new(), profile())
+        .unwrap();
+    let mut rt = b
+        .workflow(WorkflowSystem::new(id, 2, cases.into()).with_author(
+            LlmService::from_provider(author.clone()),
+            "echo value",
+            ["echo"],
+            3,
+        ))
+        .build()
+        .await
+        .unwrap();
+    for question in ["one", "two", "three"] {
+        rt.submit(id, question).unwrap();
+        rt.run(2).await.unwrap();
+    }
+    let keys: Vec<_> = rt
+        .app()
+        .world()
+        .get::<Learning>(id)
+        .unwrap()
+        .experiences()
+        .iter()
+        .map(Experience::key)
+        .collect();
+    assert!(rt.review(id, keys[2], Feedback::Accepted));
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 0);
+    assert!(rt.review(id, keys[1], Feedback::Accepted));
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    // 撤回之前启动的任务即使迟到也不能复活已撤回版本。
+    assert!(
+        rt.app_mut()
+            .world_mut()
+            .get_mut::<Learning>(id)
+            .unwrap()
+            .withdraw_workflow()
+    );
+    assert!(rt.review(id, keys[0], Feedback::Accepted));
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    assert!(
+        rt.app()
+            .world()
+            .get::<Learning>(id)
+            .unwrap()
+            .workflow_version()
+            .is_none()
+    );
 }

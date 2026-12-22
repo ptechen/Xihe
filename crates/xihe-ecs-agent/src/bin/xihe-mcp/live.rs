@@ -14,6 +14,8 @@ pub(super) struct Live {
     sequence: u64,
     #[cfg(feature = "persist")]
     session_db: Option<String>,
+    #[cfg(feature = "persist")]
+    session_scope: String,
     limit: Option<std::num::NonZeroU32>,
 }
 #[derive(Deserialize)]
@@ -21,6 +23,8 @@ pub(super) struct Live {
 enum Action {
     Submit {
         question: String,
+        #[serde(default)]
+        prefix: String,
     },
     Run {
         frames: u64,
@@ -48,7 +52,7 @@ enum Action {
 impl Live {
     pub(super) fn descriptor(&self) -> Value {
         let descriptor = json!({"name":"xihe_runtime","description":"Control the isolated agent of this stdio session. Submit a question, run 1-32 frames, query status, cancel or review by task number, roll back a strategy or reset the session. Only the host-selected model and echo tool are available.",
-        "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","run","status","cancel","feedback","rollback","reset"]},"question":{"type":"string","minLength":1,"maxLength":8192},"frames":{"type":"integer","minimum":1,"maximum":32},"task":{"type":"integer","minimum":1},"accepted":{"type":"boolean"}},"required":["action"],"additionalProperties":false}});
+        "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","run","status","cancel","feedback","rollback","reset"]},"question":{"type":"string","minLength":1,"maxLength":8192},"prefix":{"type":"string","maxLength":8191,"description":"Optional user message prefix for this task only. Combined with the question, at most 8192 characters."},"frames":{"type":"integer","minimum":1,"maximum":32},"task":{"type":"integer","minimum":1},"accepted":{"type":"boolean"}},"required":["action"],"additionalProperties":false}});
         #[cfg(feature = "persist")]
         if self.session_db.is_some() {
             let mut descriptor = descriptor;
@@ -99,18 +103,58 @@ impl Live {
             _ => (args, None),
         };
         let (args, limit) = match args.as_slice() {
-            [local, _, _, flag, n] if local == "--local" && flag == "--max-output-tokens" => {
+            [rest @ .., flag, n]
+                if flag == "--max-output-tokens"
+                    && (matches!(rest, [mode] if mode == "--online")
+                        || matches!(rest, [mode, _, _] if mode == "--local")) =>
+            {
                 let n = n
                     .parse::<std::num::NonZeroU32>()
                     .map_err(|_| "invalid output budget")?;
-                (&args[..3], Some(n))
+                (rest, Some(n))
             }
             _ => (args.as_slice(), None),
         };
+        #[cfg(all(feature = "persist", feature = "openai"))]
+        let mut session_scope = String::new();
+        #[cfg(all(feature = "persist", not(feature = "openai")))]
+        let session_scope = String::new();
         let service = match args {
             [] => return Ok(None),
             [flag] if flag == "--runtime-demo" => {
                 LlmService::from_provider(MockProvider::echo("ok"))
+            }
+            #[cfg(feature = "openai")]
+            [flag] if flag == "--online" => {
+                use xihe_ecs_agent::agent_llm::{OpenAiConfig, OpenAiProvider};
+                let config = OpenAiConfig::from_env().map_err(|_| "invalid online model config")?;
+                let url = reqwest::Url::parse(&config.base_url).map_err(|_| "invalid endpoint")?;
+                if url.scheme() != "https"
+                    || url.host().is_none()
+                    || url.port() == Some(0)
+                    || config.base_url.contains(['@', '?', '#', '\\'])
+                    || config
+                        .base_url
+                        .chars()
+                        .any(|c| c.is_control() || c.is_whitespace())
+                    || !super::valid(&config.model)
+                {
+                    return Err("expected a fixed HTTPS base URL and model".into());
+                }
+                #[cfg(feature = "persist")]
+                {
+                    use sha2::{Digest, Sha256};
+                    let digest = Sha256::digest(format!("{}\0{}", config.base_url, config.model));
+                    session_scope = format!("online-{digest:x}-");
+                }
+                let ca = std::env::var_os("XIHE_ONLINE_CA_FILE")
+                    .map(std::fs::read)
+                    .transpose()
+                    .map_err(|_| "unreadable root certificate")?;
+                LlmService::from_provider(
+                    OpenAiProvider::fixed_endpoint_with_ca(config, false, ca.as_deref())
+                        .map_err(|_| "invalid endpoint")?,
+                )
             }
             #[cfg(feature = "openai")]
             [flag, port, model] if flag == "--local" && super::valid(model) => {
@@ -128,7 +172,8 @@ impl Live {
             }
             _ => {
                 return Err(
-                    "expected --runtime-demo or --local PORT MODEL (openai feature)".into(),
+                    "expected --runtime-demo, --local PORT MODEL or --online (openai feature)"
+                        .into(),
                 );
             }
         };
@@ -145,6 +190,8 @@ impl Live {
             sequence: 0,
             #[cfg(feature = "persist")]
             session_db,
+            #[cfg(feature = "persist")]
+            session_scope,
             limit,
         }))
     }
@@ -152,13 +199,15 @@ impl Live {
         let action: Action = serde_json::from_value(args).map_err(|_| "invalid runtime action")?;
         let id = self.id;
         match action {
-            Action::Submit { question } if question.chars().count() <= 8192 => {
+            Action::Submit { question, prefix }
+                if question.chars().count() + prefix.chars().count() <= 8192 =>
+            {
                 let next = self
                     .sequence
                     .checked_add(1)
                     .ok_or("task sequence exhausted")?;
                 self.runtime
-                    .submit(id, &question)
+                    .submit_with_prefix(id, &question, &prefix)
                     .map_err(|e| e.to_string())?;
                 self.sequence = next;
             }
@@ -245,9 +294,15 @@ impl Live {
             && l.experiences()
                 .back()
                 .is_some_and(|e| e.finished && e.tool_errors == 0 && e.spend.denied == 0);
-        Ok(
-            json!({"clean":clean,"task":(a.status()!=AgentStatus::Idle).then_some(self.sequence),"status":a.status().as_str(),"answer":a.answer(),"learning":l.stats(),"revision":l.evolution().revision(),"candidate":l.evolution().candidate().map(|c|c.skill.tools()),"strategy":l.evolution().active().map(|s|s.skill.tools())}),
-        )
+        Ok(json!({
+            "clean":clean, "task":(a.status()!=AgentStatus::Idle).then_some(self.sequence),
+            "status":a.status().as_str(), "answer":a.answer(), "learning":l.stats(),
+            "revision":l.evolution().revision(),
+            "candidate":l.evolution().candidate().map(|c|c.skill.tools()),
+            "strategy":l.evolution().active().map(|s|s.skill.tools()),
+            "usage":{"input_tokens":a.spend().input_tokens,"output_tokens":a.spend().output_tokens,
+                     "turns":a.spend().turns}
+        }))
     }
     #[cfg(feature = "persist")]
     fn checkpoint(
@@ -268,7 +323,10 @@ impl Live {
         }
         xihe_ecs_agent::SqliteCheckpoint::open(
             path,
-            format!("mcp-{slot}-{sequence}-{:?}", self.limit),
+            format!(
+                "mcp-{}{slot}-{sequence}-{:?}",
+                self.session_scope, self.limit
+            ),
         )
         .map_err(|_| "session storage unavailable".into())
     }

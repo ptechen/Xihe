@@ -20,7 +20,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::agent_memory::error::{MemoryError, MemoryResult};
 use crate::agent_memory::record::MemoryRecord;
-use crate::agent_memory::store::MemoryStore;
+use crate::agent_memory::store::{MemoryReader, MemoryWriter};
 
 /// 记忆文件所在之处。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,12 +40,15 @@ impl MemoryFile {
     }
 
     /// 写出存储中的每条记录，替换任何先前的快照。
-    pub async fn save(&self, store: &dyn MemoryStore) -> MemoryResult<usize> {
+    pub async fn save(&self, store: &dyn MemoryReader) -> MemoryResult<usize> {
         save_snapshot(store, &self.path).await
     }
 
     /// 把文件中的每条记录插入存储。
-    pub async fn restore(&self, store: &dyn MemoryStore) -> MemoryResult<usize> {
+    pub async fn restore(
+        &self,
+        store: &(impl MemoryWriter + MemoryReader + ?Sized),
+    ) -> MemoryResult<usize> {
         restore_snapshot(store, &self.path).await
     }
 
@@ -75,7 +78,7 @@ impl MemoryFile {
 }
 
 /// 把存储中的每条记录以 JSON lines 写到 `path`。
-pub async fn save_snapshot(store: &dyn MemoryStore, path: &Path) -> MemoryResult<usize> {
+pub async fn save_snapshot(store: &dyn MemoryReader, path: &Path) -> MemoryResult<usize> {
     let records = store.snapshot().await;
     let mut body = String::new();
     for record in &records {
@@ -87,7 +90,10 @@ pub async fn save_snapshot(store: &dyn MemoryStore, path: &Path) -> MemoryResult
 }
 
 /// 已在存储中的记录被跳过；其余被插入。
-pub async fn restore_snapshot(store: &dyn MemoryStore, path: &Path) -> MemoryResult<usize> {
+pub async fn restore_snapshot(
+    store: &(impl MemoryWriter + MemoryReader + ?Sized),
+    path: &Path,
+) -> MemoryResult<usize> {
     let records = read_records(path).await?;
     let mut restored = 0;
     for record in records {
@@ -194,7 +200,7 @@ mod tests {
     use super::*;
     use crate::agent_memory::embed::HashingEmbedder;
     use crate::agent_memory::record::{MemoryKind, MemoryRecord};
-    use crate::agent_memory::store::{InMemoryStore, MemoryStore};
+    use crate::agent_memory::store::{InMemoryStore, MemoryReader, MemoryStore, MemoryWriter};
 
     fn store() -> InMemoryStore {
         InMemoryStore::with_embedder(HashingEmbedder::default())

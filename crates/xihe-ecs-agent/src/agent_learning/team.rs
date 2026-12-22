@@ -1,4 +1,8 @@
 //! 一份注册表对应一个宿主信任域。只交换工具名和汇总票数。
+#[cfg(test)]
+use super::FeedbackReceiver;
+#[cfg(test)]
+use super::experience::ExperienceRecorder;
 use super::{ExperienceId, Feedback, Learning, Skill};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -222,8 +226,43 @@ struct Enrollment {
     family: String,
     revision: Option<u64>,
     scored: std::collections::BTreeSet<u64>,
+    // 迁移前最后启动的任务序号（含）及其角色，供进行中的任务和延迟反馈归因。
+    #[cfg_attr(
+        feature = "persist",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    prior_families: BTreeMap<u64, String>,
     #[cfg_attr(feature = "persist", serde(default))]
     pending: Option<(u64, Skill)>,
+}
+
+impl Enrollment {
+    // 迁移时仍在执行或等待验收的任务可以改变本地版本，但不能代替新角色的验证。
+    fn can_publish(&self, learning: &Learning) -> bool {
+        let Some((&through, _)) = self.prior_families.last_key_value() else {
+            return true;
+        };
+        let Some(active) = learning.evolution.active() else {
+            return true; // 撤销不需要任何新证据。
+        };
+        learning
+            .records
+            .iter()
+            .rev()
+            .take_while(|e| e.id > through)
+            .any(|e| {
+                !e.control
+                    && e.feedback == Some(Feedback::Accepted)
+                    && e.skill.as_ref() == Some(&active.skill)
+            })
+    }
+
+    fn needs_publication_sync(&self, learning: &Learning) -> bool {
+        learning.canary_remaining() == 0
+            && self.revision != Some(learning.evolution.revision())
+            // 版本变化时先清理旧发布。等待验证期间只在可以发布时唤醒其他成员。
+            && (self.revision.is_some() || self.can_publish(learning))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -268,8 +307,7 @@ impl Changes {
                 // 只有潜在的发布、投票和撤回需要其他接收者参与。
                 let e = &team.members[name];
                 if let Some(l) = current {
-                    let publishing =
-                        l.canary_remaining() == 0 && e.revision != Some(l.evolution.revision());
+                    let publishing = e.needs_publication_sync(l);
                     let voting = team
                         .library
                         .families
@@ -363,6 +401,7 @@ impl TeamExchange {
                 family: family.to_owned(),
                 revision: None,
                 scored: Default::default(),
+                prior_families: Default::default(),
                 pending: None,
             },
         );
@@ -379,17 +418,19 @@ impl TeamExchange {
                 continue;
             };
             let entry = self.members.get_mut(name).unwrap();
-            if l.canary_remaining() == 0 && entry.revision != Some(l.evolution.revision()) {
+            if entry.needs_publication_sync(l) {
+                let publish = entry.can_publish(l);
                 let owner = Member::Named(name.clone());
                 if let Some(history) = self.library.families.get_mut(&entry.family) {
                     history.retain(|p| {
                         p.author != owner
-                            || l.evolution.active().is_some_and(|s| s.skill == p.skill)
+                            || (publish && l.evolution.active().is_some_and(|s| s.skill == p.skill))
                     });
                 }
-                entry.revision = Some(l.evolution.revision());
-                self.library
-                    .publish_as(&entry.family, l, Member::Named(name.clone()));
+                entry.revision = publish.then_some(l.evolution.revision());
+                if publish {
+                    self.library.publish_as(&entry.family, l, owner);
+                }
             }
         }
         for (name, id) in &agents {
@@ -409,27 +450,41 @@ impl TeamExchange {
             entry
                 .scored
                 .retain(|n| l.records.front().is_some_and(|e| e.id <= *n) && *n <= l.started);
+            let first = l
+                .records
+                .front()
+                .map(|e| e.id)
+                .or_else(|| l.trial.as_ref().map(|_| l.started));
+            // 最近一次迁移同时界定当前角色的验证窗口，即使旧记录已被淘汰也要保留。
+            let latest = entry.prior_families.keys().next_back().copied();
+            entry.prior_families.retain(|&end, _| {
+                end <= l.started && (Some(end) == latest || first.is_some_and(|start| start <= end))
+            });
             let mut scores = Vec::new();
             for e in &l.records {
                 let Some(verdict) = e.feedback.filter(|v| !matches!(v, Feedback::Prefer(_))) else {
                     continue;
                 };
-                self.library
-                    .record_as(family, Member::Named(name.clone()), l, e.key());
+                let prior = entry.prior_families.range(e.id..).next();
+                if prior.is_none() {
+                    self.library
+                        .record_as(family, Member::Named(name.clone()), l, e.key());
+                }
                 if entry.scored.insert(e.id) {
-                    scores.push((verdict == Feedback::Accepted, e.spend.turns, e.elapsed));
+                    let role = prior.map_or(family, |(_, role)| role);
+                    scores.push((
+                        role,
+                        verdict == Feedback::Accepted,
+                        e.spend.turns,
+                        e.elapsed,
+                    ));
                 }
             }
             if !scores.is_empty()
                 && let Some(profile) = world.get_mut::<crate::WorkerProfile>(*id)
             {
-                for (ok, turns, elapsed) in scores {
-                    profile.record(
-                        family,
-                        ok,
-                        u32::try_from(turns).unwrap_or(u32::MAX),
-                        elapsed,
-                    );
+                for (role, ok, turns, elapsed) in scores {
+                    profile.record(role, ok, u32::try_from(turns).unwrap_or(u32::MAX), elapsed);
                 }
             }
         }
@@ -728,13 +783,7 @@ impl super::System for TeamFormation {
                         && team.members.get(name).is_some_and(|e| e.family != *family)
                         && let Some(l) = w.get::<Learning>(*id)
                     {
-                        migrations.insert(
-                            name.clone(),
-                            (
-                                l.evolution.revision(),
-                                l.records.iter().map(|e| e.id).collect(),
-                            ),
-                        );
+                        migrations.insert(name.clone(), l.started);
                     }
                 }
                 let team = w.resource_mut::<TeamExchange>().unwrap();
@@ -751,11 +800,13 @@ impl super::System for TeamFormation {
                                     .retain(|t| t.recipient != Member::Named(name.clone()));
                             }
                         }
-                        if let Some((revision, scored)) = migrations.remove(name) {
+                        if let Some(started) = migrations.remove(name) {
                             let member = team.members.get_mut(name).unwrap();
-                            member.family.clone_from(family);
-                            member.scored = scored;
-                            member.revision = Some(revision);
+                            let old = std::mem::replace(&mut member.family, family.clone());
+                            // 同一任务期间可能多次改派，只有首次迁移前的角色负责该任务。
+                            member.prior_families.entry(started).or_insert(old);
+                            // 同一版本在新角色中通过独立验收后也可以重新发布。
+                            member.revision = None;
                             team.changes.rebuild = true;
                         }
                     }
@@ -793,4 +844,151 @@ impl super::System for TeamFormation {
             })
             .await
     }
+}
+
+#[tokio::test]
+async fn delayed_promotion_needs_new_role_evidence_before_publication() {
+    use crate::agent_llm::ToolCall;
+    use crate::{
+        ReactAgent, System, SystemContext, ToolOutcome, WorkerProfile, World, WorldHandle,
+    };
+
+    let task = |agent: &mut ReactAgent, learning: &mut Learning, role: &str| {
+        agent.push_question(role);
+        learning.begin(agent, false);
+        let call = ToolCall::new("1", "lookup", serde_json::json!({}));
+        let result = ToolOutcome::text("done");
+        agent.record_tool_result(&call, &result);
+        learning.observe(agent.task_id(), false, &[(call, result)]);
+        agent.finish("done");
+        learning.collect(agent).unwrap().key()
+    };
+    let mut agent = ReactAgent::new("flex", "");
+    let mut learning = Learning::new();
+    let skill = Skill::sequence(["lookup"]).unwrap();
+    assert!(learning.propose(skill.clone()));
+    let read = task(&mut agent, &mut learning, "read");
+    let mut world = World::new();
+    let id = world.spawn_with((
+        agent,
+        learning,
+        WorkerProfile::default()
+            .offer("read", 2, &[], "look")
+            .offer("write", 3, &[], "draft"),
+    ));
+    world.insert_resource(TeamExchange::new(1, 2));
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut formation = TeamFormation::new(["read", "write"]).flexible();
+    formation.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        let p = w.get_mut::<WorkerProfile>(id).unwrap();
+        *p = std::mem::take(p).offer("write", 1, &[], "draft");
+    })
+    .await;
+    formation.run(ctx.clone()).await.unwrap();
+    TeamSystem.run(ctx.clone()).await.unwrap();
+    let write = ctx
+        .with_world_mut(|w| {
+            let mut agent = w.remove::<ReactAgent>(id).unwrap();
+            let l = w.get_mut::<Learning>(id).unwrap();
+            let write = task(&mut agent, l, "write");
+            assert!(l.feedback(read, Feedback::Accepted));
+            assert_eq!(l.evolution.active().unwrap().skill, skill);
+            w.insert(id, agent);
+            write
+        })
+        .await;
+    TeamSystem.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        let team = w.resource::<TeamExchange>().unwrap();
+        assert!(team.library().find("write").is_none());
+        #[cfg(feature = "persist")]
+        {
+            let saved = serde_json::to_vec(team).unwrap();
+            w.insert_resource(serde_json::from_slice::<TeamExchange>(&saved).unwrap());
+        }
+        assert!(
+            w.get_mut::<Learning>(id)
+                .unwrap()
+                .feedback(write, Feedback::Accepted)
+        );
+    })
+    .await;
+    TeamSystem.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        let team = w.resource::<TeamExchange>().unwrap();
+        assert_eq!(team.library().find("write"), Some(&skill));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn migrating_during_a_trial_keeps_delayed_feedback_with_its_original_role() {
+    use crate::{
+        LearningSystem, ReactAgent, System, SystemContext, WorkerProfile, World, WorldHandle,
+    };
+    let mut world = World::new();
+    let mut agent = ReactAgent::new("flex", "");
+    agent.push_question("read");
+    let mut learning = Learning::new();
+    learning.begin(&agent, false);
+    let id = world.spawn_with((
+        agent,
+        learning,
+        WorkerProfile::default()
+            .offer("read", 2, &[], "look")
+            .offer("write", 3, &[], "draft"),
+    ));
+    world.insert_resource(TeamExchange::new(1, 2));
+    let ctx = SystemContext::new(WorldHandle::new(world));
+    let mut formation = TeamFormation::new(["read", "write"]).flexible();
+    formation.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        let p = w.get_mut::<WorkerProfile>(id).unwrap();
+        *p = std::mem::take(p).offer("write", 1, &[], "draft");
+    })
+    .await;
+    formation.run(ctx.clone()).await.unwrap();
+    TeamSystem.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        #[cfg(feature = "persist")]
+        {
+            let data = serde_json::to_vec(w.resource::<TeamExchange>().unwrap()).unwrap();
+            w.insert_resource(serde_json::from_slice::<TeamExchange>(&data).unwrap());
+        }
+        w.get_mut::<ReactAgent>(id).unwrap().finish("read done");
+    })
+    .await;
+    LearningSystem::new().run(ctx.clone()).await.unwrap();
+    formation.run(ctx.clone()).await.unwrap();
+    TeamSystem.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        assert_eq!(
+            w.resource::<TeamExchange>().unwrap().preferred("write"),
+            Some("flex")
+        );
+        let l = w.get_mut::<Learning>(id).unwrap();
+        let key = l.experiences()[0].key();
+        assert!(l.feedback(key, Feedback::Accepted));
+        let mut a = w.remove::<ReactAgent>(id).unwrap();
+        a.push_question("write");
+        w.get_mut::<Learning>(id).unwrap().begin(&a, false);
+        a.finish("write done");
+        w.insert(id, a);
+    })
+    .await;
+    LearningSystem::new()
+        .with_evaluator(|_, _, _| Some(Feedback::Rejected))
+        .run(ctx.clone())
+        .await
+        .unwrap();
+    TeamSystem.run(ctx.clone()).await.unwrap();
+    ctx.with_world_mut(|w| {
+        let p = w.get::<WorkerProfile>(id).unwrap();
+        let read = p.score("read").unwrap();
+        let write = p.score("write").unwrap();
+        assert_eq!((read.samples, read.accepted), (1, 1));
+        assert_eq!((write.samples, write.accepted), (1, 0));
+    })
+    .await;
 }

@@ -247,11 +247,8 @@ impl Capture {
 
 // 索引只对应最近一次成功提交或恢复的快照，不跨进程复用运行时任务 ID。
 type Assignments = HashMap<TaskKey, String>;
-enum Storage {
-    Local(DatabaseWorker),
-    #[cfg(feature = "postgres")]
-    Shared(crate::agent_cluster::RemoteSlot),
-}
+mod storage;
+use storage::{CheckpointStore, Storage};
 mod protection;
 use protection::Protection;
 
@@ -280,28 +277,14 @@ impl EffectSink for Slot {
             id: task_id,
         };
         if let Some(name) = db.get(&task).cloned() {
-            #[cfg(feature = "postgres")]
-            if let Storage::Shared(remote) = &self.storage {
-                // 保留任务索引直到意图写入成功，防止同时发生的快照替换该索引。
-                return remote.mark(&self.name, &name).await;
-            }
-            let ack = self.mark(name);
-            drop(db);
-            return ack.await;
+            return self.storage.mark(&self.name, name, db).await;
         }
         drop(db);
         let (db, view) = self.lock_for_capture(world).await;
         // 等待期间，其他写入可能已为同批任务建立了快照。
         if let Some(name) = db.get(&task).cloned() {
             drop(view);
-            #[cfg(feature = "postgres")]
-            if let Storage::Shared(remote) = &self.storage {
-                // 保留任务索引直到意图写入成功，防止同时发生的快照替换该索引。
-                return remote.mark(&self.name, &name).await;
-            }
-            let ack = self.mark(name);
-            drop(db);
-            return ack.await;
+            return self.storage.mark(&self.name, name, db).await;
         }
         // 任务第一次出现，旧快照不能确定它与任务图、审批或实体的关系。
         let capture = Capture::new(&view);
@@ -316,29 +299,6 @@ impl EffectSink for Slot {
 }
 
 impl Slot {
-    fn local(&self) -> &DatabaseWorker {
-        match &self.storage {
-            Storage::Local(db) => db,
-            #[cfg(feature = "postgres")]
-            Storage::Shared(_) => unreachable!("local checkpoint operation"),
-        }
-    }
-
-    // 同一快照内只需标记一次。直到结果与新快照一起提交，恢复时都要按中断处理。
-    fn mark(&self, name: String) -> impl Future<Output = SysResult> + Send {
-        let slot = self.name.clone();
-        self.local().submit(move |connection| {
-            connection
-                .execute(
-                    "INSERT INTO xihe_effects(slot,agent) VALUES (?1,?2)
-                     ON CONFLICT(slot,agent) DO NOTHING",
-                    params![slot, name],
-                )
-                .map_err(error)?;
-            Ok(())
-        })
-    }
-
     // 手动保存的调用者可能已经持有 World 读守卫。始终先取得视图，再锁定槽位。
     // 若槽位正忙，先归还视图再等待。只有同时持有两者时才采集，防止旧快照覆盖新状态。
     async fn lock_for_capture(
@@ -358,7 +318,7 @@ impl Slot {
 
     async fn write(
         &self,
-        mut assignments: OwnedRwLockWriteGuard<Assignments>,
+        assignments: OwnedRwLockWriteGuard<Assignments>,
         mut capture: Capture,
     ) -> SysResult {
         if let Some(memory) = capture.memory {
@@ -393,34 +353,8 @@ impl Slot {
             serde_json::from_slice::<State>(&payload).map_err(error)?;
             Ok((protection.seal(&binding, payload)?, tasks))
         };
-        #[cfg(feature = "postgres")]
-        if let Storage::Shared(remote) = &self.storage {
-            let (payload, tasks) = tokio::task::spawn_blocking(encode).await.map_err(error)??;
-            remote.write(&slot, payload).await?;
-            *assignments = tasks;
-            return Ok(());
-        }
-        let guard = self.protection.clone();
-        self.local()
-            .submit(move |connection| {
-                let (payload, tasks) = encode()?;
-                // 新快照含所有未结束调用的内存标记。替换快照和清除旧标记必须同生共死。
-                let tx = connection.transaction().map_err(error)?;
-                // 新句柄必须证明可读取已有加密槽，防止错误密钥覆写唯一的恢复点。
-                let prior=tx.query_row("SELECT payload FROM xihe_checkpoints WHERE slot=?1 AND substr(payload,1,8)=?2",params![slot,protection::HEADER],|r|r.get::<_,Vec<u8>>(0)).optional().map_err(error)?;
-                if let Some(prior)=prior {guard.open(&slot,prior)?;}
-                tx.execute(
-                    "INSERT INTO xihe_checkpoints(slot,version,payload) VALUES (?1,1,?2)
-                ON CONFLICT(slot) DO UPDATE SET version=excluded.version,payload=excluded.payload",
-                    params![slot, payload],
-                )
-                .map_err(error)?;
-                tx.execute("DELETE FROM xihe_effects WHERE slot=?1", [&slot])
-                    .map_err(error)?;
-                tx.commit().map_err(error)?;
-                *assignments = tasks;
-                Ok(())
-            })
+        self.storage
+            .commit(slot, self.protection.clone(), assignments, encode)
             .await
     }
 }
@@ -546,49 +480,12 @@ impl RuntimeCheckpoint {
             }
             Ok(state)
         };
-        #[cfg(feature = "postgres")]
-        let mut takeover = None;
-        let mut state = match &self.slot.storage {
-            #[cfg(feature = "postgres")]
-            Storage::Shared(remote) => {
-                let (bytes, effects, revision) = remote.load(&slot).await?;
-                takeover = Some((remote, revision));
-                tokio::task::spawn_blocking(move || decode(bytes, effects))
-                    .await
-                    .map_err(error)??
-            }
-            Storage::Local(worker) => {
-                let slot = slot.clone();
-                worker
-                    .submit(move |connection| {
-                        // 两次读取使用同一个数据库快照，避免读到新旧两代数据的组合。
-                        let tx = connection.transaction().map_err(error)?;
-                        let (version, bytes): (i64, Vec<u8>) = tx
-                            .query_row(
-                                "SELECT version,payload FROM xihe_checkpoints WHERE slot=?1",
-                                [&slot],
-                                |row| Ok((row.get(0)?, row.get(1)?)),
-                            )
-                            .map_err(error)?;
-                        if version != 1 {
-                            return Err(error("unsupported checkpoint version"));
-                        }
-                        let effects = tx
-                            .prepare("SELECT agent FROM xihe_effects WHERE slot=?1")
-                            .map_err(error)?
-                            .query_map([&slot], |row| row.get::<_, String>(0))
-                            .map_err(error)?
-                            .collect::<Result<HashSet<_>, _>>()
-                            .map_err(error)?;
-                        tx.commit().map_err(error)?;
-                        decode(bytes, effects)
-                    })
-                    .await?
-            }
-        };
+        let (mut state, lease) = self.slot.storage.read(&slot, decode).await?;
 
         if (state.journal.is_some() && world.resource::<Journal>().is_some())
             || (state.memory.is_some() && world.resource::<MemoryService>().is_some())
+            || (state.router.is_some() && world.resource::<MetaRouter>().is_some())
+            || (state.releases.is_some() && world.resource::<EvolutionManifest>().is_some())
         {
             return Err(error("restore would overwrite existing state"));
         }
@@ -621,25 +518,20 @@ impl RuntimeCheckpoint {
             }
             if agent.effect_pending && agent.status.is_open() {
                 // 审批决定不持久化。已经开始的调用既不能重新批准，也不能等待丢失的决定。
-                agent.discard_pending(journal.as_ref());
-                agent.fail(&interrupted_tool());
+                agent.fail_pending(interrupted_tool(), journal.as_ref());
             } else if unverified.contains(&saved.entity)
                 && matches!(
                     agent.status,
                     AgentStatus::Working | AgentStatus::AwaitingApproval
                 )
             {
-                agent.discard_pending(journal.as_ref());
-                agent.fail_with("unverified assignment in checkpoint");
+                agent.fail_pending("unverified assignment in checkpoint", journal.as_ref());
             } else if agent.status.is_open() && agent.status != AgentStatus::Idle {
                 agent.previous_elapsed = agent.previous_elapsed.saturating_add(gap);
                 agent.started = Some(Instant::now());
             }
         }
-        #[cfg(feature = "postgres")]
-        if let Some((remote, version)) = takeover {
-            remote.take(&slot, version).await?
-        }
+        lease.acquire(&slot).await?;
         // 自此没有可失败的操作或 await，读取错误及取消不会留下部分恢复的世界。
         let mut index = HashMap::new();
         let mut remap = HashMap::new();
@@ -819,7 +711,12 @@ mod tests {
     async fn concurrent_first_intents_share_the_new_snapshot() {
         let checkpoint = SqliteCheckpoint::open(":memory:", "first").unwrap();
         let slot = &checkpoint.slot;
-        slot.local()
+        let worker = match &slot.storage {
+            Storage::Local(worker) => worker,
+            #[cfg(feature = "postgres")]
+            Storage::Shared(_) => panic!("expected SQLite"),
+        };
+        worker
             .submit(|db| {
                 db.execute_batch(
                     "CREATE TRIGGER no_rewrite BEFORE UPDATE ON xihe_checkpoints

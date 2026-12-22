@@ -67,6 +67,20 @@ class Acceptance(unittest.TestCase):
             with self.assertRaises(ValueError):
                 observe(counts)
 
+    def test_token_budgets_are_checked_before_launch_and_keep_prompts_identical(self):
+        with patch.object(model_suite, "Xihe") as client:
+            for baseline, candidate in ((64, 0), (0, 64), (-1, None), (64, -1), (True, 128), (64, 2**32)):
+                with self.subTest(baseline=baseline, candidate=candidate), self.assertRaises(ValueError):
+                    model_suite.evaluate("mock", 1, "test", baseline_tokens=baseline,
+                                         candidate_tokens=candidate)
+            client.assert_not_called()
+            api = client.return_value.__enter__.return_value
+            api.run.return_value = dict(status="finished", clean=True, answer="1")
+            model_suite.evaluate("mock", 1, "test", baseline_tokens=64, candidate_tokens=128,
+                                 cases_by_domain={"test": [("plain", "1")]})
+            self.assertEqual([c.kwargs["max_output_tokens"] for c in client.call_args_list], [64, 128])
+            self.assertEqual([c.args[0] for c in api.submit.call_args_list], ["plain", "plain"])
+
     def test_independent_cases_and_alternating_pair_order(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

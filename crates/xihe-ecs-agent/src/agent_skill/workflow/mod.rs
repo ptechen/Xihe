@@ -4,6 +4,12 @@ use crate::{ToolOutcome, ToolRegistry, agent_llm::ToolCall};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 
+mod compiler;
+mod validation;
+pub use compiler::SkillCompiler;
+pub use validation::WorkflowCase;
+pub(crate) use validation::{Repair, WorkflowRejection};
+
 /// 仅允许宿主提供的值，字段名和工具名均不能由参数替换。
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
@@ -131,6 +137,10 @@ impl WorkflowHistory {
     }
     pub(crate) fn matches(&self, draft: &SkillWorkflow) -> bool {
         self.versions.back().is_some_and(|v| v.1 == *draft)
+    }
+    pub(crate) fn checked_flow(&self) -> Option<&SkillWorkflow> {
+        let (id, flow) = self.versions.back()?;
+        self.checked.contains(id).then_some(flow)
     }
 
     /// 保存新版本，保留最近 keep 个版本，至少一个。
@@ -262,170 +272,5 @@ impl WorkflowRun {
             return None;
         }
         Skill::sequence(self.trace.clone())
-    }
-}
-
-/// 独立的流程验收样本。由宿主提供已知输入、预期调用及替身响应。
-pub struct WorkflowCase {
-    /// 独立用例标识。
-    pub id: String,
-    /// 当前用例输入。
-    pub inputs: Value,
-    /// 必须逐次匹配的工具名、参数和替身返回值。
-    pub expected: Vec<(String, Value, ToolOutcome)>,
-}
-
-impl WorkflowHistory {
-    /// 在不触发真实工具的条件下验证每个步骤和恢复分支。
-    /// 至少两个独立样本全部通过且覆盖所有分支才发布。失败时保留旧版本。
-    pub fn publish_checked(
-        &mut self,
-        flow: SkillWorkflow,
-        registry: &ToolRegistry,
-        cases: &[WorkflowCase],
-        keep: usize,
-    ) -> Option<u64> {
-        use std::collections::BTreeSet;
-        if cases.len() < 2 || flow.steps.iter().any(|s| !registry.is_readonly(&s.tool)) {
-            return None;
-        }
-        let mut ids = BTreeSet::new();
-        let mut passed = BTreeSet::new();
-        let mut recovered = BTreeSet::new();
-        let mut sandbox = Self::default();
-        sandbox.publish(flow.clone(), 1);
-        for case in cases {
-            if !ids.insert(case.id.trim()) {
-                return None;
-            }
-            let mut run = sandbox.start(&case.id, &case.inputs, registry)?;
-            for (name, args, outcome) in &case.expected {
-                let Route::Step(i) = run.route() else {
-                    return None;
-                };
-                let call = run.proposal()?.clone();
-                if call.name != *name || call.arguments != *args || !run.observe(&call, outcome) {
-                    return None;
-                }
-                let step = &flow.steps[i];
-                if outcome.ok
-                    && step
-                        .expected
-                        .as_ref()
-                        .is_none_or(|(path, value)| outcome.payload.pointer(path) == Some(value))
-                {
-                    passed.insert(i);
-                } else {
-                    recovered.insert(i);
-                }
-            }
-            if run.route() != Route::Passed {
-                return None;
-            }
-        }
-        if passed.len() != flow.steps.len()
-            || flow
-                .steps
-                .iter()
-                .enumerate()
-                .any(|(i, s)| s.recovery != Route::Failed && !recovered.contains(&i))
-        {
-            return None;
-        }
-        let id = self.publish(flow, keep);
-        self.checked.insert(id);
-        Some(id)
-    }
-}
-
-/// 编译仅含前向分支、输入映射和结果断言的声明式程序。编译过程不会调用工具。
-pub struct SkillCompiler<'a> {
-    registry: &'a ToolRegistry,
-    allowed: std::collections::BTreeSet<String>,
-}
-impl<'a> SkillCompiler<'a> {
-    /// 将宿主白名单与实际注册的只读工具取交集。
-    pub fn new(
-        registry: &'a ToolRegistry,
-        tools: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
-        Self {
-            registry,
-            allowed: tools
-                .into_iter()
-                .map(Into::into)
-                .filter(|s| registry.is_readonly(s))
-                .collect(),
-        }
-    }
-    /// 输入为 JSON 步骤数组。默认顺序执行，pass 表示提前成功结束，recover 为失败跳转。
-    pub fn compile(&self, source: &str) -> Option<SkillWorkflow> {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Step {
-            tool: String,
-            inputs: BTreeMap<String, String>,
-            #[serde(default)]
-            pass: bool,
-            recover: Option<usize>,
-            expect: Option<(String, Value)>,
-        }
-        if source.len() > 16384 {
-            return None;
-        }
-        let code: Vec<Step> = serde_json::from_str(source).ok()?;
-        let count = code.len();
-        let mut steps = Vec::new();
-        for (i, entry) in code.into_iter().enumerate() {
-            if !self.allowed.contains(&entry.tool)
-                || !self.registry.is_readonly(&entry.tool)
-                || entry
-                    .inputs
-                    .iter()
-                    .any(|(k, v)| k.trim().is_empty() || !v.starts_with('/'))
-                || entry
-                    .expect
-                    .as_ref()
-                    .is_some_and(|(k, _)| !k.is_empty() && !k.starts_with('/'))
-            {
-                return None;
-            }
-            let route = if entry.pass || i + 1 == count {
-                Route::Passed
-            } else {
-                Route::Step(i + 1)
-            };
-            let mut step = SkillStep::new(entry.tool, route);
-            step.arguments = entry
-                .inputs
-                .into_iter()
-                .map(|(k, v)| (k, Argument::Input(v)))
-                .collect();
-            step.recovery = entry.recover.map_or(Route::Failed, Route::Step);
-            step.expected = entry.expect;
-            steps.push(step);
-        }
-        SkillWorkflow::new(steps)
-    }
-    /// 仅提供宿主明确传入的规格和工具名，拒绝工具调用、超时、截断或越权的程序。
-    pub async fn synthesize(
-        &self,
-        service: &crate::LlmService,
-        spec: &str,
-    ) -> Option<SkillWorkflow> {
-        use crate::agent_llm::{ChatMessage, FinishReason};
-        if spec.trim().is_empty() || spec.len() > 16384 || self.allowed.is_empty() {
-            return None;
-        }
-        let prompt = serde_json::json!({"allowed":self.allowed,"spec":spec,"max_steps":MAX_STEPS});
-        let answer=tokio::time::timeout(std::time::Duration::from_secs(30),service.client().complete(vec![
-            ChatMessage::system("Return only a JSON array. Each step has tool (allowed name), inputs (map argument names to JSON pointers in input), optional expect [pointer,value], pass (true to finish on success, otherwise proceed), recover (zero-based forward index for failure). Never call tools."),
-            ChatMessage::user(prompt.to_string())])).await.ok()?.ok()?;
-        if !answer.tool_calls.is_empty()
-            || !matches!(answer.finish_reason, None | Some(FinishReason::Stop))
-        {
-            return None;
-        }
-        self.compile(&answer.content)
     }
 }

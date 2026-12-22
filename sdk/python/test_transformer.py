@@ -10,7 +10,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 from xihe_pipeline import EvolutionPipeline
 from xihe_train import read_data
-from xihe_transformer import Canary, train
+from xihe_transformer import Canary, generate, train
 
 
 def fixture(path, width, *, warmup=40, distinct_ids=False):
@@ -36,6 +36,50 @@ def fixture(path, width, *, warmup=40, distinct_ids=False):
 
 
 class Transformer(unittest.TestCase):
+    def test_generation_requires_nonblank_content_before_eos(self):
+        from unittest.mock import Mock
+        model = Mock()
+        model.config.max_position_embeddings = 64
+        model.parameters.side_effect = lambda: iter([torch.empty(0)])
+        tokenizer = Mock(chat_template=None, eos_token_id=1)
+        tokenizer.encode.return_value = [2]
+        for tokens, decoded, expected in [
+            ([1], "", None),
+            ([0, 1], "", None),
+            ([3, 1], " \n\t", None),
+            ([4, 1], " answer \n", "answer"),
+        ]:
+            with self.subTest(tokens=tokens):
+                model.generate.return_value = torch.tensor([[2, *tokens]])
+                tokenizer.decode.return_value = decoded
+                self.assertEqual(generate(model, tokenizer, "question", 4), expected)
+                tokenizer.decode.assert_called_with(tokens[:-1], skip_special_tokens=True)
+
+    def test_previous_model_failure_does_not_forward_the_question_to_mcp(self):
+        from contextlib import closing
+        from unittest.mock import Mock
+        from xihe import Xihe
+        with tempfile.TemporaryDirectory() as tmp, closing(
+                EvolutionPipeline(tmp, "", "", lambda q,a: (q,a))) as pipeline:
+            client = Xihe.__new__(Xihe)
+            client.submit, client.feedback = Mock(return_value=1), Mock()
+            client.run = Mock(return_value=dict(status="finished", task=1, answer="ok", clean=True))
+            verify = Mock(return_value=True)
+            pipeline.current = Mock(state="canary", percent=1)
+            pipeline.previous = Mock()
+            pipeline.previous.predict.return_value = None, None
+            session = next(str(i) for i in range(100) if pipeline._serving(str(i)) is pipeline.previous)
+            result = client.solve("local only", session=session, pipeline=pipeline, verify=verify, learn=False)
+            pipeline.previous.predict.assert_called_once_with(session, "local only", reviewable=False)
+            self.assertIsNone(result["task"])
+            self.assertFalse(result["accepted"])
+            client.submit.assert_not_called()
+            verify.assert_not_called()
+            pipeline.previous = None
+            result = client.solve("baseline", session=session, pipeline=pipeline, verify=verify, learn=False)
+            client.submit.assert_called_once_with("baseline")
+            self.assertTrue(result["accepted"])
+
     def test_audited_holdout_and_transient_retry(self):
         import hashlib
         from unittest.mock import Mock
@@ -298,7 +342,16 @@ class Transformer(unittest.TestCase):
                         with self.assertRaises(OperationalError):
                             pipeline.review(ticket, True)
                     self.assertEqual(pipeline.current.state, "canary")
-                    self.assertEqual(pipeline.review(ticket, True), "active")
+
+                    def promote_during_verification(q, a):
+                        self.assertEqual(pipeline.review(ticket, True), "active")
+                        return a == answer
+
+                    result = client.solve(question, session="trial", pipeline=pipeline, learn=False,
+                                          verify=promote_during_verification)
+                    self.assertTrue(result["accepted"])
+                    self.assertEqual(pipeline.current.reviewed, 0)
+                    self.assertFalse(pipeline.current.pending)
                     study.revoke("color")
                     self.assertIsNone(study.recall("color"))
                     self.assertFalse(pipeline.capture(question, answer, accepted=True))
@@ -370,6 +423,7 @@ class Transformer(unittest.TestCase):
             policy = Canary(version, percent=99, minimum=2)
             previous = Canary(version, percent=99, minimum=2)
             _, stale = previous.predict("trial", "sample 161 color red")
+            _, pending_canary = policy.predict("trial", "sample 161 color red")
             for i in range(2):
                 answer, ticket = policy.predict("trial", "sample 161 color red")
                 self.assertEqual(answer, "R")
@@ -379,9 +433,16 @@ class Transformer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     policy.review(ticket, True)
             self.assertEqual(policy.state, "active")
-            for i in range(2):
-                _, ticket = policy.predict("other", "sample 162 color blue")
-                policy.review(ticket, False)
+            with self.assertRaises(ValueError):
+                policy.review(pending_canary, True)
+            # Reviews may arrive after a successful window for the same active version.
+            tickets = [policy.predict(str(i), "sample 162 color blue")[1] for i in range(5)]
+            self.assertEqual(policy.review(tickets[0], True), "active")
+            self.assertEqual(policy.review(tickets[1], True), "active")
+            self.assertEqual(policy.review(tickets[2], False), "active")
+            self.assertEqual(policy.review(tickets[3], False), "rollback")
+            with self.assertRaises(ValueError):
+                policy.review(tickets[4], True)
             self.assertEqual(policy.state, "rollback")
             self.assertIsNone(policy.predict("trial", "sample 161 color red")[1])
 

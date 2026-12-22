@@ -362,6 +362,10 @@ impl System for StrategyCouncil {
     fn wake_when_idle(&self) -> bool {
         self.pending.is_some()
     }
+    fn run_on_event(&self) -> bool {
+        // 最后一条反馈可能早于下次轮询。只有已启动的协商需要限频等待。
+        !self.finished && self.pending.is_none()
+    }
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
         use crate::agent_learning::MetaRouter;
         if self.finished {
@@ -391,7 +395,9 @@ impl System for StrategyCouncil {
                 })
                 .await;
             self.advance(self.launched_at, self.failures_at);
-            return Ok(());
+            if self.finished {
+                return Ok(());
+            }
         }
         // 恢复时跳过已完成轮次。进行中的轮次沿用协调器保存的截止时间和唯一票。
         while let Some((observations, failures)) = ctx
@@ -451,5 +457,98 @@ impl System for StrategyCouncil {
             }));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        App, SystemSpec, World, WorldHandle,
+        agent_learning::{MetaRouter, Strategy},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    fn reviewed_router() -> MetaRouter {
+        let mut router: MetaRouter = serde_json::from_value(serde_json::json!({
+            "stats":{"qa":{"a":{"trials":1.0,"reward":1.0,"lifetime":1,"accepted":1}}}
+        }))
+        .unwrap();
+        router.allow(
+            "qa",
+            Strategy {
+                id: "a".into(),
+                model: "local".into(),
+                planning: String::new(),
+                tools: vec![],
+            },
+        );
+        router
+    }
+
+    fn council(attempts: Arc<AtomicUsize>) -> StrategyCouncil {
+        let pair = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let cert = pair.cert.der().to_vec();
+        let key = Identity::new(cert.clone(), pair.signing_key.serialize_der());
+        let worker = RemoteWorker::new(
+            "127.0.0.1:1".parse().unwrap(),
+            "localhost".into(),
+            cert,
+            key,
+        )
+        .unwrap();
+        let session = Negotiation::new("first", 1, 2, Duration::from_secs(1)).unwrap();
+        StrategyCouncil::new(worker, "qa", session, 1, move |_| {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            false
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn final_feedback_event_is_checked_even_inside_the_poll_interval() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let mut app = App::new();
+        app.add_system(SystemSpec::new("council", council(attempts.clone())));
+        app.commands().enqueue(|w| {
+            w.insert_resource(MetaRouter::default());
+        });
+        app.run_events(1).await.unwrap();
+        app.commands().enqueue(|w| {
+            w.insert_resource(reviewed_router());
+        });
+        app.run_events(1).await.unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        // 没有发起协商时，事件驱动器应继续休眠。
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), app.run_events(1))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn followup_checks_reviews_received_while_the_first_session_was_pending() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let next = Negotiation::new("next", 1, 2, Duration::from_secs(1)).unwrap();
+        let mut system = council(attempts.clone())
+            .then(1.try_into().unwrap(), next)
+            .unwrap();
+        let router = reviewed_router();
+        system.authorization = Some(router.authorization());
+        system.pending = Some(tokio::spawn(async { Ok(None) }));
+        while !system.pending.as_ref().unwrap().is_finished() {
+            tokio::task::yield_now().await;
+        }
+        let mut world = World::new();
+        world.insert_resource(router);
+        system
+            .run(SystemContext::new(WorldHandle::new(world)))
+            .await
+            .unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        assert!(!system.wake_when_idle());
     }
 }

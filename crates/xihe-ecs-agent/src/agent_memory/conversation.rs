@@ -174,6 +174,12 @@ pub struct ConversationWindow {
     #[serde(default)]
     system: Option<String>,
     turns: Vec<Turn>,
+    // 从末尾定位任务原问。裁剪和折叠只移除前缀，原问消失后不能把修复指令当作原问。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question_from_end: Option<usize>,
+    // 只在构造当前任务的请求时拼接，历史轮、折叠摘要和验收始终使用原问题。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    task_prefix: String,
     max_turns: usize,
     max_tokens: usize,
     summary_max_chars: usize,
@@ -189,6 +195,8 @@ impl ConversationWindow {
         Self {
             system: None,
             turns: Vec::new(),
+            question_from_end: None,
+            task_prefix: String::new(),
             max_turns: 20,
             max_tokens: 4_096,
             summary_max_chars: 400,
@@ -224,7 +232,35 @@ impl ConversationWindow {
     /// 追加一轮，返回较旧的轮发生了什么。
     pub fn push(&mut self, turn: Turn) -> TrimReason {
         self.turns.push(turn);
+        self.question_from_end = self.question_from_end.and_then(|n| n.checked_add(1));
         self.enforce_budget()
+    }
+
+    pub(crate) fn push_task_question(&mut self, question: impl Into<String>) {
+        self.task_prefix.clear();
+        self.push_user(question);
+        self.question_from_end = Some(0);
+    }
+
+    pub(crate) fn set_task_prefix(&mut self, prefix: &str) {
+        self.task_prefix = prefix.to_owned();
+        if !prefix.is_empty() {
+            self.enforce_budget();
+        }
+    }
+
+    pub(crate) fn task_question(&self) -> Option<&str> {
+        let turn = self.turns.iter().rev().nth(self.question_from_end?)?;
+        (turn.speaker == Speaker::User).then_some(turn.content.as_str())
+    }
+
+    // 切换策略时仅保留本任务尚在窗口内的输入。旧快照没有标记时仍只转交末条消息。
+    pub(crate) fn retain_task_inputs(&mut self) {
+        let keep = self.question_from_end.unwrap_or(0).saturating_add(1);
+        self.turns.drain(..self.turns.len().saturating_sub(keep));
+        self.system = None;
+        self.folded_summary = None;
+        self.fold_count = 0;
     }
 
     /// 追加一个用户轮。
@@ -267,7 +303,12 @@ impl ConversationWindow {
             .folded_summary
             .as_ref()
             .map_or(0, |text| message_size(text, None));
-        system + summary + self.turns.iter().map(Turn::tokens).sum::<usize>()
+        let prefix = if !self.task_prefix.is_empty() && self.task_question().is_some() {
+            self.task_prefix.chars().count().div_ceil(4)
+        } else {
+            0
+        };
+        system + summary + prefix + self.turns.iter().map(Turn::tokens).sum::<usize>()
     }
 
     /// 裁剪到轮预算，保留最新的轮。
@@ -368,7 +409,15 @@ impl ConversationWindow {
                 "summary of earlier turns: {summary}"
             )));
         }
+        let start = out.len();
         out.extend(self.turns.iter().map(Turn::to_message));
+        if !self.task_prefix.is_empty()
+            && let Some(offset) = self.question_from_end
+            && let Some(question) = out[start..].iter_mut().rev().nth(offset)
+            && question.role == Role::User
+        {
+            question.content.insert_str(0, &self.task_prefix);
+        }
         out
     }
 
@@ -401,6 +450,8 @@ impl ConversationWindow {
     /// 忘记除系统提示词外的一切。
     pub fn clear(&mut self) {
         self.turns.clear();
+        self.question_from_end = None;
+        self.task_prefix.clear();
         self.folded_summary = None;
         self.fold_count = 0;
     }
@@ -478,6 +529,53 @@ mod tests {
             window.push_user(format!("question {index} with some padding words"));
             window.push_assistant(format!("answer {index} with some padding words"));
         }
+    }
+
+    #[test]
+    fn task_prefix_is_rendered_only_on_the_original_user_turn() {
+        let mut window = ConversationWindow::new()
+            .with_system("system")
+            .with_max_turns(3);
+        window.push_task_question("original");
+        window.set_task_prefix("check\n");
+        window.push_assistant("invalid");
+        window.push_user("repair");
+        assert_eq!(window.task_question(), Some("original"));
+        let request = window.as_messages();
+        assert_eq!(request[1].content, "check\noriginal");
+        assert_eq!(request[3].content, "repair");
+        assert_eq!(window.turns()[0].content, "original");
+        window.push_assistant("fixed");
+        assert!(
+            window
+                .as_messages()
+                .iter()
+                .all(|m| !m.content.contains("check"))
+        );
+        window.push_task_question("next");
+        assert_eq!(window.as_messages().last().unwrap().content, "next");
+    }
+
+    #[test]
+    fn task_question_survives_serialization_but_never_falls_back_to_a_repair() {
+        let mut window = ConversationWindow::new().with_max_turns(3);
+        window.push_task_question("original");
+        window.push_assistant("invalid");
+        window.push_user("repair");
+        let mut data = serde_json::to_value(&window).unwrap();
+        let mut restored: ConversationWindow = serde_json::from_value(data.clone()).unwrap();
+        assert_eq!(restored.task_question(), Some("original"));
+        restored.push_assistant("fixed");
+        assert_eq!(restored.task_question(), None);
+        restored.push_task_question("next");
+        assert_eq!(restored.task_question(), Some("next"));
+        restored.clear();
+        restored.push_user("observation");
+        assert_eq!(restored.task_question(), None);
+
+        data.as_object_mut().unwrap().remove("question_from_end");
+        let legacy: ConversationWindow = serde_json::from_value(data).unwrap();
+        assert_eq!(legacy.task_question(), None);
     }
 
     #[test]

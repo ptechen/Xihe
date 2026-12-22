@@ -90,7 +90,14 @@ def attempt(client, group, question, expected):
     return correct, elapsed, False
 
 
+def valid_token_budgets(baseline, candidate):
+    return all(n is None or (type(n) is int and 1 <= n <= 0xFFFF_FFFF) for n in (baseline, candidate))
+
+
 def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None, candidate_tokens=None, planning=False, *, chains=False, cases_by_domain=None):
+    if not valid_token_budgets(baseline_tokens, candidate_tokens):
+        raise ValueError("token budgets must be positive 32-bit integers")
+    compare_budgets = candidate_tokens is not None
     # Fixed host guidance, independent of the expected answer and domain.
     guidance = ("Solve the user request without calling tools. Check any prerequisites "
                 "before deciding the order. Output only the requested raw value, "
@@ -99,8 +106,8 @@ def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None
         def session(tokens):
             return stack.enter_context(Xihe(binary, local=(port, model), max_output_tokens=tokens))
         client = session(baseline_tokens)
-        candidate_client = session(candidate_tokens) if candidate_tokens else client
-        compare = compare or candidate_tokens is not None or planning or chains
+        candidate_client = session(candidate_tokens) if compare_budgets else client
+        compare = compare or compare_budgets or planning or chains
         groups = {"planning": PLANNING_CHECK} if planning else cases_by_domain or CASES
         if planning:
             guidance = PREREQUISITES
@@ -116,7 +123,7 @@ def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None
             for i, (question, expected) in enumerate(cases * repeats):
                 variants = [(client, question)]
                 if compare:
-                    variants.append((candidate_client, question if candidate_tokens else guidance + question))
+                    variants.append((candidate_client, question if compare_budgets else guidance + question))
                 # Counterbalance the order, including across repeated cases.
                 repeat, index = divmod(i, len(cases))
                 reverse = (index + repeat) % 2 == 1
@@ -170,6 +177,8 @@ if __name__ == "__main__":
     sets.add_argument("--chain-check", action="store_true", help="20 four-step dependency questions")
     sets.add_argument("--planning-check", action="store_true", help="paired test on separate dependency questions")
     args = cli.parse_args()
+    if not valid_token_budgets(args.baseline_tokens, args.candidate_tokens):
+        cli.error("token budgets must be positive 32-bit integers")
     cases = read_cases(args.cases) if args.cases else None
     if args.planning_check or args.chain_check:
         args.compare = True

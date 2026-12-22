@@ -1578,6 +1578,91 @@ async fn semantic_deltas_preserve_age_conflicts_and_expiration() {
 
 #[cfg(feature = "persist")]
 #[tokio::test]
+async fn disk_cognition_skips_empty_embeddings_and_keeps_keyword_recall() {
+    use xihe_ecs_agent::agent_learning::{Claim, Scope};
+    use xihe_ecs_agent::agent_memory::{Embedder, Embedding, HashingEmbedder, MemoryResult};
+
+    struct Encoder(HashingEmbedder);
+    #[async_trait::async_trait]
+    impl Embedder for Encoder {
+        fn dimensions(&self) -> usize {
+            self.0.dimensions()
+        }
+        fn id(&self) -> &str {
+            "test-partial-vocabulary"
+        }
+        async fn embed(&self, text: &str) -> MemoryResult<Embedding> {
+            match text {
+                "capital?" => Ok(Embedding::zeros(self.dimensions())),
+                "synonym" => self.0.embed("capital").await,
+                _ => self.0.embed(text).await,
+            }
+        }
+    }
+
+    let model = MockProvider::echo("42");
+    let mut builder = AgentRuntime::configure(
+        LlmService::from_provider(model.clone()),
+        ToolRegistry::new(),
+    );
+    let id = builder
+        .register(
+            ReactAgent::new("reader", ""),
+            Learning::new().with_knowledge([Scope::Personal], 8, 10),
+            WorkerProfile::default(),
+        )
+        .unwrap();
+    let recall = CognitionSystem::new(
+        id,
+        Scope::Personal,
+        std::sync::Arc::new(Encoder(HashingEmbedder::new(128))),
+        0.9,
+    )
+    .persistent(":memory:", "reader", 10.try_into().unwrap())
+    .unwrap();
+    let mut rt = builder
+        .cognition(recall)
+        .learning(check())
+        .build()
+        .await
+        .unwrap();
+    for i in 0..2 {
+        rt.submit(id, "seed").unwrap();
+        rt.run(4).await.unwrap();
+        let l = learner(rt.app_mut(), id);
+        let task = l.experiences().back().unwrap().key();
+        for (key, value) in [("!!!", "punctuation"), ("capital", "Paris")] {
+            assert!(l.learn_fact(
+                task,
+                Claim {
+                    scope: Scope::Personal,
+                    key: key.into(),
+                    value: value.into(),
+                    source: i.to_string(),
+                    importance: 1,
+                }
+            ));
+        }
+    }
+    for (question, found) in [("🙂", false), ("capital?", true), ("synonym", true)] {
+        rt.submit(id, question).unwrap();
+        rt.run(4).await.unwrap();
+        let request = model.last_request().unwrap();
+        assert_eq!(
+            request.messages.iter().any(|m| m.content.contains("Paris")),
+            found
+        );
+        assert!(
+            request
+                .messages
+                .iter()
+                .all(|m| !m.content.contains("punctuation"))
+        );
+    }
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
 async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
     use xihe_ecs_agent::agent_learning::{Claim, Scope};
     let dir = tempfile::tempdir().unwrap();
@@ -1652,4 +1737,250 @@ async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
             l.forget_fact(&Scope::Personal, "capital");
         }
     }
+}
+
+#[tokio::test]
+async fn migration_revalidates_memory_and_never_transfers_local_votes_or_permissions() {
+    use xihe_ecs_agent::agent_learning::{Claim, Scope};
+    use xihe_ecs_agent::agent_skill::workflow::{SkillCompiler, WorkflowCase};
+
+    struct Review(ExperienceId);
+    impl MigrationVerifier for Review {
+        fn fact(&mut self, key: &str, value: &str) -> bool {
+            key == "job" && value == "verified"
+        }
+        fn procedure(&mut self, skill: &Skill, _: Option<Reflection>) -> bool {
+            skill.tools() == ["echo"]
+        }
+        fn evidence(
+            &mut self,
+            scope: &Scope,
+            key: &str,
+            value: &str,
+        ) -> Option<(ExperienceId, String)> {
+            assert_eq!(scope, &Scope::Project("qa".into()));
+            (key == "answer" && value == "42").then(|| (self.0, "target-test".into()))
+        }
+    }
+    let scope = Scope::Project("qa".into());
+    let mut registry = ToolRegistry::new();
+    registry.register(EchoTool);
+    let cases = ["a", "b"].map(|k| WorkflowCase {
+        id: k.into(),
+        inputs: json!({"value":k}),
+        expected: vec![("echo".into(), json!({"text":k}), ToolOutcome::text(k))],
+    });
+    let learning =
+        Learning::new()
+            .with_layers(4, 10)
+            .with_knowledge([scope.clone(), Scope::Personal], 10, 10);
+    let (mut app, id) = setup(
+        MockProvider::with_script((0..3).flat_map(|_| echo("42"))),
+        learning,
+        check(),
+    )
+    .await;
+    for i in 0..3 {
+        ask(&mut app, id).await;
+        let l = learner(&mut app, id);
+        let key = l.experiences().back().unwrap().key();
+        for s in [scope.clone(), Scope::Personal] {
+            assert!(l.learn_fact(
+                key,
+                Claim {
+                    scope: s,
+                    key: "answer".into(),
+                    value: "42".into(),
+                    source: format!("source-{i}"),
+                    importance: 5,
+                }
+            ));
+        }
+    }
+    let origin = learner(&mut app, id);
+    let skill = origin.evolution().active().unwrap().skill.clone();
+    origin
+        .remember_fact("job", "verified", None, Some(skill))
+        .unwrap();
+    origin.remember_fact("private", "no", None, None).unwrap();
+    let flow = SkillCompiler::new(&registry, ["echo"])
+        .compile(r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#)
+        .unwrap();
+    assert_eq!(origin.publish_program(flow, &registry, &cases), Some(1));
+    let fresh = || {
+        Learning::new()
+            .with_layers(4, 10)
+            .with_knowledge([scope.clone()], 10, 10)
+    };
+    let mut foreign = Review(origin.experiences().back().unwrap().key());
+    let mut denied = fresh();
+    let report = denied.migrate_from(origin, &ToolRegistry::new(), &mut foreign, &cases);
+    assert_eq!(
+        report,
+        MigrationReport {
+            facts: 1,
+            ..Default::default()
+        }
+    );
+    assert!(denied.fact("job").unwrap().related.is_none());
+    assert!(denied.fact("private").is_none());
+
+    let model = MockProvider::with_script([Reply::text("42")].into_iter().chain(echo("42")));
+    let (mut target, to) = setup(model, fresh(), check()).await;
+    ask(&mut target, to).await;
+    let l = learner(&mut target, to);
+    let mut review = Review(l.experiences()[0].key());
+    let report = l.migrate_from(origin, &registry, &mut review, &cases);
+    assert_eq!(
+        report,
+        MigrationReport {
+            facts: 1,
+            claims: 1,
+            procedures: 1,
+            nominated: true,
+            workflow: Some(1)
+        }
+    );
+    assert_eq!(
+        l.migrate_from(origin, &registry, &mut review, &cases),
+        MigrationReport::default()
+    );
+    let p = l.related_procedure("job").unwrap();
+    assert_eq!((p.accepted, p.prior.unwrap().accepted), (0, 3));
+    assert_eq!(l.recall("answer", 4)[0].support, 1);
+    assert_eq!(l.experiences().len(), 1);
+    assert!(l.evolution().active().is_none());
+    assert_eq!(l.evolution().candidate().unwrap().validations, 0);
+    ask(&mut target, to).await;
+    assert!(learned(&target, to).evolution().active().is_some());
+}
+
+#[tokio::test]
+async fn workflow_repairs_a_two_step_program_without_exposing_fixtures() {
+    use xihe_ecs_agent::agent_skill::workflow::WorkflowCase;
+    let author = MockProvider::with_script([
+        Reply::text(
+            r#"[{"tool":"echo","inputs":{"text":"/first"}},{"tool":"echo","inputs":{"text":"/first"}}]"#,
+        ),
+        Reply::text(
+            r#"[{"tool":"echo","inputs":{"text":"/first"}},{"tool":"echo","inputs":{"text":"/second"}}]"#,
+        ),
+    ]);
+    let cases = ["hidden-a", "hidden-b"].map(|k| WorkflowCase {
+        id: k.into(),
+        inputs: json!({"first":k, "second":"held-out"}),
+        expected: [k, "held-out"]
+            .map(|v| ("echo".into(), json!({"text":v}), ToolOutcome::text(v)))
+            .into(),
+    });
+    let model = MockProvider::with_script(
+        (0..2)
+            .flat_map(|_| {
+                [
+                    Reply::tool("echo", json!({"text":"sensitive"})),
+                    Reply::tool("echo", json!({"text":"private"})),
+                    Reply::text("42"),
+                ]
+            })
+            .chain([Reply::text("42")]),
+    );
+    let mut app = App::new();
+    let mut tools = ToolRegistry::new();
+    tools.register(EchoTool);
+    app.insert_resource(tools)
+        .insert_resource(LlmService::from_provider(model.clone()));
+    let id = app
+        .world_mut()
+        .spawn_with((ReactAgent::new("worker", ""), Learning::new()));
+    app.add_system(SystemSpec::new(
+        "workflow",
+        WorkflowSystem::new(id, 2, cases.into()).with_author(
+            LlmService::from_provider(author.clone()),
+            "echo first then second",
+            ["echo"],
+            2,
+        ),
+    ));
+    app.add(ReactPlugin::new(4)).await.unwrap();
+    app.add(check()).await.unwrap();
+    for _ in 0..2 {
+        ask(&mut app, id).await;
+    }
+    for _ in 0..3 {
+        app.run(1).await.unwrap();
+    }
+    assert_eq!(author.call_count(), 2);
+    let request = author.last_request().unwrap();
+    let prompt = &request.messages.last().unwrap().content;
+    let prompt: serde_json::Value = serde_json::from_str(prompt).unwrap();
+    assert_eq!(prompt["verified_tool_paths"][0], json!(["echo", "echo"]));
+    assert_eq!(
+        prompt["previous_failure"]["reason"],
+        json!({"WrongArguments":1})
+    );
+    for secret in ["hidden-a", "held-out", "sensitive", "private"] {
+        assert!(!prompt.to_string().contains(secret));
+    }
+    assert_eq!(learned(&app, id).workflow_version(), Some(1));
+    assert!(
+        app.world_mut()
+            .get_mut::<ReactAgent>(id)
+            .unwrap()
+            .ask_workflow("fresh", json!({"first":"live-a","second":"live-b"}))
+    );
+    app.run(6).await.unwrap();
+    let e = learned(&app, id).experiences().back().unwrap();
+    assert_eq!((e.workflow_version, e.spend.tool_calls), (Some(1), 2));
+    assert!(format!("{:?}", model.last_request()).contains("live-b"));
+}
+
+#[tokio::test]
+async fn independent_verifiers_abstain_veto_and_require_fresh_agreement() {
+    use std::sync::Arc;
+    struct Check(&'static str);
+    impl AnswerVerifier for Check {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn required(&self) -> bool {
+            self.0 == "format"
+        }
+        fn verify(&self, _: Entity, _: &Experience, question: &str, answer: &str) -> Option<bool> {
+            assert_eq!(question, "private task");
+            match self.0 {
+                "format" if answer == "unknown" => None,
+                "format" => Some(answer != "invalid"),
+                "reference" => Some(answer != "split"),
+                _ if answer == "split" => None,
+                _ => Some(true),
+            }
+        }
+    }
+    let check = |name| Arc::new(Check(name)) as Arc<dyn AnswerVerifier>;
+    assert!(
+        LearningSystem::new()
+            .with_verifiers(vec![check("a"), check("a")], 2)
+            .is_err()
+    );
+    let panel = LearningSystem::new()
+        .with_verifiers(
+            vec![check("format"), check("reference"), check("replay")],
+            2,
+        )
+        .unwrap();
+    let model = MockProvider::with_script(["unknown", "invalid", "split", "42"].map(Reply::text));
+    let (mut app, id) = setup(model, Learning::new(), panel).await;
+    for expected in [
+        None,
+        Some(Feedback::Rejected),
+        None,
+        Some(Feedback::Accepted),
+    ] {
+        ask(&mut app, id).await;
+        assert_eq!(
+            learned(&app, id).experiences().back().unwrap().feedback,
+            expected
+        );
+    }
+    assert_eq!(learned(&app, id).stats().reviewed, 2);
 }

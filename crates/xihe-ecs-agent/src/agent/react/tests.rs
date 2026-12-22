@@ -3071,6 +3071,19 @@ fn independent_agent_writebacks_share_no_exclusive_resources() {
     );
 }
 
+#[test]
+fn child_inherits_the_output_limit_without_sharing_the_session() {
+    let parent = ReactAgent::new("parent", "")
+        .with_output_limit(64.try_into().unwrap())
+        .ask("private");
+    let child = parent.child("child");
+    assert!(child.conversation().is_empty());
+    assert_eq!(
+        child.build_request(vec![]).params.max_output_tokens,
+        Some(64)
+    );
+}
+
 #[tokio::test]
 async fn incomplete_generation_never_dispatches_or_creates_a_success() {
     use crate::agent_llm::FinishReason;
@@ -3121,4 +3134,71 @@ async fn incomplete_generation_never_dispatches_or_creates_a_success() {
         assert_eq!(a.turns(), 1);
         assert!(a.answer().is_none());
     }
+}
+
+#[tokio::test]
+async fn managed_cancellation_discards_the_approval_and_prevents_redispatch() {
+    use crate::{AgentRuntime, GraphTask, Learning, TaskGraph, TaskState, WorkerProfile};
+    let provider =
+        MockProvider::with_script([Reply::tool("write", json!({})), Reply::text("retried")]);
+    let mut registry = ToolRegistry::new();
+    registry
+        .register(FnTool::new("write", "", |_, _| ToolOutcome::text("ok")).requiring_approval());
+    let mut builder =
+        AgentRuntime::configure(LlmService::from_provider(provider.clone()), registry);
+    let id = builder
+        .register(
+            ReactAgent::new("primary", ""),
+            Learning::new(),
+            WorkerProfile::default(),
+        )
+        .unwrap();
+    builder
+        .register(
+            ReactAgent::new("spare", ""),
+            Learning::new(),
+            WorkerProfile::default(),
+        )
+        .unwrap();
+    let mut graph = TaskGraph::default();
+    graph
+        .add(
+            GraphTask::new("job", "primary", "write")
+                .retries(1)
+                .fallback("spare"),
+        )
+        .unwrap();
+    let mut rt = builder.task_graph(graph).build().await.unwrap();
+    let journal = Journal::new();
+    rt.app_mut().insert_resource(journal.clone());
+    rt.run(4).await.unwrap();
+    let agent = rt.app().world().get::<ReactAgent>(id).unwrap();
+    let pending = agent.awaiting().unwrap();
+    let key = approval_key(
+        &agent.correlation_name(),
+        pending.turn as usize,
+        &pending.call.id,
+    );
+    assert!(journal.pending_approval(&key).is_some());
+    assert!(rt.cancel(id));
+    assert!(!rt.cancel(id));
+    assert!(journal.pending_approval(&key).is_none());
+    rt.run(5).await.unwrap();
+    assert_eq!(provider.call_count(), 1);
+    assert_eq!(
+        rt.app()
+            .world()
+            .resource::<TaskGraph>()
+            .unwrap()
+            .state("job"),
+        Some(&TaskState::Failed("cancelled by host".into()))
+    );
+    rt.submit(id, "fresh").unwrap();
+    assert!(
+        !rt.app()
+            .world()
+            .get::<ReactAgent>(id)
+            .unwrap()
+            .host_cancelled()
+    );
 }

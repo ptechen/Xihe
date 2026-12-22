@@ -178,7 +178,7 @@ impl Agenda {
         }
     }
     /// 按未处理的负反馈触发规划。模型只读取宿主提供的目标描述。
-    /// 同一队列最多生成 limit 个补救任务，执行前再由宿主核准输入。
+    /// 同一队列最多尝试 limit 次规划。模型失败或宿主拒绝也会消耗本条反馈和预算。
     /// 容量不足时返回 None，已核准的计划留在 awaiting_capacity 队列。
     pub async fn discover_goal(
         &mut self,
@@ -214,11 +214,11 @@ impl Agenda {
         else {
             return Ok(None);
         };
+        self.discoveries.insert((worker.to_owned(), record));
         let proposal = planner.start(0).await?;
         if !accept(&proposal.goal.first) {
             return Err(invalid("goal not authorized"));
         }
-        self.discoveries.insert((worker.to_owned(), record));
         self.backlog.push_back(proposal.into());
         self.flush_backlog();
         Ok(self.backlog.is_empty().then_some(self.next))
@@ -257,28 +257,26 @@ impl Agenda {
         item.remaining = Some(frames);
         true
     }
-    fn age(&mut self) {
+    fn age(&mut self, frames: u64) {
+        // 剩余 N 帧可在这 N 帧内派发，下一帧开始时才失效。
+        let within_limit = |remaining: &mut Option<u64>| {
+            let Some(left) = remaining else { return true };
+            if *left == 0 || *left < frames {
+                return false;
+            }
+            *left -= frames;
+            true
+        };
         for item in self
             .items
             .values_mut()
             .filter(|i| i.state == GoalState::Pending)
         {
-            if let Some(left) = &mut item.remaining {
-                if *left == 0 {
-                    item.state = GoalState::Done(Err("goal expired".into()));
-                } else {
-                    *left -= 1;
-                }
+            if !within_limit(&mut item.remaining) {
+                item.state = GoalState::Done(Err("goal expired".into()));
             }
         }
-        self.backlog.retain_mut(|i| match &mut i.remaining {
-            None => true,
-            Some(0) => false,
-            Some(left) => {
-                *left -= 1;
-                true
-            }
-        });
+        self.backlog.retain_mut(|i| within_limit(&mut i.remaining));
         self.propagate_failures();
     }
     /// 查询保留的目标。
@@ -350,6 +348,7 @@ impl Agenda {
         }
     }
     /// 将就绪的目标分配给调用方提供的本地运行时，每槽独立推进指定帧数。
+    /// 等待中的目标按各槽实际运行帧数的最大值计时。
     /// 跨帧必须保持槽位顺序，恢复时需同时恢复队列和每个执行槽。
     pub async fn run_parallel(
         &mut self,
@@ -387,7 +386,8 @@ impl Agenda {
                 return Err(invalid("lane graph mismatch"));
             }
         }
-        self.age();
+        // 派发前淘汰已耗尽期限的目标，等执行槽返回后再扣除实际帧数。
+        self.age(0);
         self.flush_backlog();
         let mut ready: Vec<_> = self
             .items
@@ -432,12 +432,13 @@ impl Agenda {
         if self.lanes.is_empty() && !ready.is_empty() {
             return Err(invalid("no eligible lane for ready goals"));
         }
+        let driver = crate::Driver::new(frames);
         let runs = futures::future::join_all(
             lanes
                 .iter_mut()
                 .enumerate()
                 .filter(|(i, _)| self.lanes.contains_key(i))
-                .map(|(_, l)| l.run(frames)),
+                .map(|(_, lane)| driver.drive_counted(lane.app_mut())),
         )
         .await;
         let before = self.lanes.len();
@@ -455,8 +456,9 @@ impl Agenda {
                 true
             }
         });
-        self.propagate_failures();
-        for run in runs {
+        let elapsed = runs.iter().map(|(count, _)| *count).max().unwrap_or(0);
+        self.age(elapsed);
+        for (_, run) in runs {
             run?;
         }
         Ok(before - self.lanes.len())
@@ -556,7 +558,7 @@ impl Agenda {
         if !self.lanes.is_empty() {
             return Err(invalid("parallel agenda is running"));
         }
-        self.age();
+        self.age(1);
         self.discover(world);
         if self.concurrent {
             return self.drive_concurrent(world);
@@ -788,6 +790,29 @@ impl System for GoalDiscovery {
             .await;
         Ok(())
     }
+}
+
+#[test]
+fn parallel_wait_ages_backlog_until_the_last_eligible_frame() {
+    let mut agenda = Agenda::new(1);
+    for remaining in [Some(1), Some(3), Some(4), None] {
+        agenda.backlog.push_back(Approved {
+            source: None,
+            remaining,
+            first: SubGoal::new("qa", "work"),
+            priority: 0,
+            revisions: 0,
+            scope: None,
+        });
+    }
+    agenda.age(3);
+    assert_eq!(agenda.awaiting_capacity(), 3);
+    // 下一次派发应跳过已用完三帧的目标，并将剩余一帧的期限带入队列。
+    agenda.age(0);
+    agenda.flush_backlog();
+    assert_eq!(agenda.items[&1].remaining, Some(1));
+    assert_eq!(agenda.awaiting_capacity(), 1);
+    assert_eq!(agenda.backlog[0].remaining, None);
 }
 
 #[test]

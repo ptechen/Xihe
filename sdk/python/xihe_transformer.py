@@ -14,6 +14,7 @@ from safetensors import safe_open
 from safetensors.torch import save_file, load_file
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from xihe import StaleReviewTicket
 from xihe_train import read_data
 
 
@@ -82,6 +83,19 @@ def prompt_ids(tokenizer, question):
         return tokenizer.apply_chat_template([dict(role="user", content=question)],
                                              tokenize=True, add_generation_prompt=True)
     return tokenizer.encode(question + "\n", add_special_tokens=True)
+
+
+def _tokenizer_config(tokenizer):
+    # Chat templates and the roles of special tokens live outside tokenizer.json.
+    return (tokenizer.backend_tokenizer.to_str(), tokenizer.chat_template,
+            tokenizer.special_tokens_map, tokenizer.eos_token_id)
+
+
+def _model_config(model):
+    config = model.config.to_dict()
+    # Workers may mount the same model directory at different local paths.
+    config.pop("_name_or_path", None)
+    return config
 
 
 def sample(tokenizer, row, device, context):
@@ -174,7 +188,7 @@ def generate(model, tokenizer, question, max_tokens=64):
     result = output[0, len(ids):].tolist()
     if not result or result[-1] != tokenizer.eos_token_id:
         return None
-    return tokenizer.decode(result[:-1], skip_special_tokens=True).strip()
+    return tokenizer.decode(result[:-1], skip_special_tokens=True).strip() or None
 
 
 def restore_weights(modules, version, tag):
@@ -202,10 +216,9 @@ def train(data, version, teacher_path, student_path, *, rank=8, epochs=1,
     rows = read_data(Path(data) / "train.jsonl")
     teacher, tok = load_local(teacher_path, device)
     student, other = load_local(student_path, device)
-    if (tok.get_vocab() != other.get_vocab() or tok.chat_template != other.chat_template
-            or tok.eos_token_id != other.eos_token_id
-            or teacher.config.vocab_size != student.config.vocab_size
-            or tok.backend_tokenizer.to_str() != other.backend_tokenizer.to_str()):
+    tokenizer_config = _tokenizer_config(tok)
+    if (tok.get_vocab() != other.get_vocab() or tokenizer_config != _tokenizer_config(other)
+            or teacher.config.vocab_size != student.config.vocab_size):
         raise ValueError("distillation requires identical tokenizers and vocabulary")
     if student.num_parameters() >= teacher.num_parameters():
         raise ValueError("student must be smaller")
@@ -229,9 +242,9 @@ def train(data, version, teacher_path, student_path, *, rank=8, epochs=1,
         if str(device) != "cpu" or checkpoint is not None:
             raise ValueError("distributed fits use CPU and a common immutable parent")
         shards = Shards()
-        shards.agree([rows, seed, rank, epochs, lr, context, max_tokens, tok.backend_tokenizer.to_str()],
-                     teacher.state_dict())
-        shards.agree([adapt_head], student.state_dict())
+        shards.agree([rows, seed, rank, epochs, lr, context, max_tokens,
+                      tokenizer_config, _model_config(teacher)], teacher.state_dict())
+        shards.agree([adapt_head, _model_config(student)], student.state_dict())
 
     def progress(tag):
         if checkpoint is None:
@@ -331,14 +344,18 @@ class Canary:
 
     def review(self, ticket, accepted):
         with self.lock:
-            if type(ticket) is not str or ticket not in self.pending or type(accepted) is not bool:
-                raise ValueError("invalid or stale review")
+            if type(ticket) is not str or type(accepted) is not bool:
+                raise ValueError("invalid review")
+            if ticket not in self.pending:
+                raise StaleReviewTicket("stale review")
             completed = self.pending.pop(ticket)
             self.accepted += int(accepted and completed)
             self.reviewed += 1
             if self.reviewed >= self.minimum:
-                self.state = "active" if self.accepted / self.reviewed >= self.floor else "rollback"
-                self.pending.clear()
+                next_state = "active" if self.accepted / self.reviewed >= self.floor else "rollback"
+                if next_state != self.state:
+                    self.state = next_state
+                    self.pending.clear()
                 self.accepted = self.reviewed = 0
             return self.state
 

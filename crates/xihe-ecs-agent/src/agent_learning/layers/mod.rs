@@ -1,5 +1,17 @@
 //! 在现有工作状态和经验窗口之外保存有界的语义事实、流程统计及纠错信息。
 use super::{Experience, Feedback, Learning, Reflection, Skill};
+mod migration;
+pub use migration::{MigrationReport, MigrationVerifier};
+
+/// 上一模型的历史统计。始终与目标实体的验收和晋级计数分开。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct PriorEvidence {
+    /// 源实体独立验收通过数。
+    pub accepted: u64,
+    /// 源实体拒绝或纠正数。
+    pub rejected: u64,
+}
 
 /// 同一流程的独立验收结果。纠错提示只取任务序号最新的一次验收。
 #[derive(Clone, Debug)]
@@ -11,6 +23,9 @@ pub struct Procedure {
     pub accepted: u64,
     /// 累计拒绝或纠正次数。
     pub rejected: u64,
+    /// 仅供宿主参考，不计入本地投票。
+    #[cfg_attr(feature = "persist", serde(default))]
+    pub prior: Option<PriorEvidence>,
     /// 最近反馈对应的纠错建议。再次成功会清除建议。
     pub reflection: Option<Reflection>,
     updated: u64,
@@ -78,6 +93,7 @@ impl Layers {
                 skill: skill.clone(),
                 accepted: 0,
                 rejected: 0,
+                prior: None,
                 reflection: None,
                 updated: 0,
             });

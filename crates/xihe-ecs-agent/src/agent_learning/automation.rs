@@ -2,26 +2,97 @@
 use super::*;
 use crate::{
     ToolRegistry,
-    agent_skill::workflow::{WorkflowCase, WorkflowHistory},
+    agent_skill::workflow::{
+        Repair, SkillWorkflow, WorkflowCase, WorkflowHistory, WorkflowRejection,
+    },
 };
 
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Published {
     history: WorkflowHistory,
+    // 只有发布和撤回定义证据边界。扫描过一次不能屏蔽迟到的验收。
     through: u64,
     #[cfg_attr(feature = "persist", serde(default))]
+    scanned: bool,
+    #[cfg_attr(feature = "persist", serde(default))]
     attempts: usize,
+    #[cfg_attr(feature = "persist", serde(default))]
+    repair: Option<Repair>,
 }
 impl Published {
+    pub(super) fn accept_evidence(&mut self, task: u64) {
+        if task > self.through {
+            self.scanned = false;
+        }
+    }
+
+    fn needs_scan(&self, last: u64) -> bool {
+        !self.scanned && last > self.through
+    }
+
+    /// 由三种来源共享。只有成功发布或确认同一版本才能结束修复。
+    fn install(
+        &mut self,
+        flow: SkillWorkflow,
+        registry: &ToolRegistry,
+        cases: &[WorkflowCase],
+        keep: usize,
+        through: u64,
+    ) -> Result<Option<u64>, WorkflowRejection> {
+        let version = if self.history.matches(&flow) {
+            None
+        } else {
+            Some(
+                self.history
+                    .validate_and_publish(flow, registry, cases, keep)?,
+            )
+        };
+        self.through = through;
+        self.scanned = true;
+        self.repair = None;
+        Ok(version)
+    }
+
     pub(super) fn withdraw(&mut self, version: u64, now: u64) {
         if self.history.active_version() == Some(version) {
             self.history.rollback();
             self.through = now;
+            self.scanned = true;
+            self.repair = None;
         }
     }
 }
 impl Learning {
+    fn discover_workflow(
+        &mut self,
+        registry: &ToolRegistry,
+        minimum: usize,
+        cases: &[WorkflowCase],
+    ) {
+        let Some(last) = self
+            .records
+            .iter()
+            .rev()
+            .find(|e| e.feedback == Some(Feedback::Accepted) && e.workflow_version.is_none())
+            .map(|e| e.id)
+        else {
+            return;
+        };
+        let saved = self.workflows.get_or_insert_with(Default::default);
+        if !saved.needs_scan(last) {
+            return;
+        }
+        saved.scanned = true;
+        if let Some(flow) = self.mine_workflow(registry, minimum) {
+            let saved = self.workflows.get_or_insert_with(Default::default);
+            let _ = saved.install(flow, registry, cases, self.policy.max_versions, last);
+        }
+    }
+
+    pub(super) fn checked_program(&self) -> Option<&SkillWorkflow> {
+        self.workflows.as_ref()?.history.checked_flow()
+    }
     /// 只读自动工作流的已验证版本。
     pub fn workflow_version(&self) -> Option<u64> {
         self.workflows.as_ref()?.history.active_version()
@@ -37,12 +108,16 @@ impl Learning {
         if saved.history.matches(&flow) {
             return None;
         }
-        let version =
-            saved
-                .history
-                .publish_checked(flow, registry, cases, self.policy.max_versions)?;
-        saved.through = self.started;
-        Some(version)
+        saved
+            .install(
+                flow,
+                registry,
+                cases,
+                self.policy.max_versions,
+                self.started,
+            )
+            .ok()
+            .flatten()
     }
     /// 手动撤回当前工作流，等待新证据。
     pub fn withdraw_workflow(&mut self) -> bool {
@@ -77,7 +152,8 @@ impl WorkflowSystem {
             author: None,
         }
     }
-    /// 达到独立成功样本门槛后，尝试从宿主规格生成只读程序。预算随学习快照保存。
+    /// 依据规格和验收过的工具名序列生成只读程序。下一帧根据失败类别修正，
+    /// 预算和待修正的参数映射随学习快照保存。
     pub fn with_author(
         mut self,
         service: crate::LlmService,
@@ -94,31 +170,42 @@ impl WorkflowSystem {
         self
     }
     async fn generate(&self, ctx: &SystemContext, author: &Author) {
-        let Some((registry, stamp)) = ctx
+        let Some((registry, stamp, traces, repair)) = ctx
             .world
             .with_existing(&self.access(), |world| {
                 let registry = world.resource::<ToolRegistry>()?.clone();
                 let l = world.get::<Learning>(self.entity)?;
-                let mut accepted = l.records.iter().rev().filter(|e| {
+                let accepted = l.records.iter().rev().filter(|e| {
                     e.feedback == Some(Feedback::Accepted)
                         && e.workflow_version.is_none()
                         && e.tool_errors == 0
                         && e.spend.denied == 0
                         && !e.control
                 });
-                let last = accepted.next()?.id;
-                if accepted.take(self.minimum - 1).count() < self.minimum - 1
-                    || self.cases.len() < 2
+                let mut accepted = accepted.peekable();
+                let last = accepted.peek()?.id;
+                if self.cases.len() < 2
+                    || l.workflows.as_ref().is_some_and(|saved| {
+                        saved.attempts >= author.attempts
+                            || (!saved.needs_scan(last) && saved.repair.is_none())
+                    })
+                    || author.attempts == 0
                 {
                     return None;
                 }
-                let l = world.get_mut::<Learning>(self.entity)?;
-                let saved = l.workflows.get_or_insert_with(Default::default);
-                if saved.attempts >= author.attempts || last <= saved.through {
+                let evidence: Vec<_> = accepted.take(self.minimum.max(8)).collect();
+                if evidence.len() < self.minimum {
                     return None;
                 }
+                let traces: Vec<_> = evidence
+                    .iter()
+                    .filter_map(|e| e.skill.clone())
+                    .take(8)
+                    .collect();
+                let l = world.get_mut::<Learning>(self.entity)?;
+                let saved = l.workflows.get_or_insert_with(Default::default);
                 saved.attempts += 1;
-                Some((registry, l.identity.clone()))
+                Some((registry, l.identity.clone(), traces, saved.repair.clone()))
             })
             .await
         else {
@@ -130,21 +217,35 @@ impl WorkflowSystem {
         );
         let program = tokio::select! {
             _=ctx.stop_token().wait()=>return,
-            r=compiler.synthesize(&author.service,&author.spec)=>r
+            r=compiler.revise(&author.service,&author.spec,&traces,repair.as_ref())=>r
         };
-        if let Some(flow) = program {
-            ctx.world
-                .with_existing(&self.access(), |world| {
-                    if let Some(registry) = world.resource::<ToolRegistry>().cloned()
-                        && let Some(l) = world
-                            .get_mut::<Learning>(self.entity)
-                            .filter(|l| Arc::ptr_eq(&l.identity, &stamp))
-                    {
-                        l.publish_program(flow, &registry, &self.cases);
-                    }
-                })
-                .await;
-        }
+        ctx.world
+            .with_existing(&self.access(), |world| {
+                let registry = world.resource::<ToolRegistry>()?.clone();
+                let l = world
+                    .get_mut::<Learning>(self.entity)
+                    .filter(|l| Arc::ptr_eq(&l.identity, &stamp))?;
+                let saved = l.workflows.as_mut()?;
+                let result = program
+                    .as_ref()
+                    .ok_or(WorkflowRejection::InvalidProgram)
+                    .and_then(|flow| {
+                        saved.install(
+                            flow.clone(),
+                            &registry,
+                            &self.cases,
+                            l.policy.max_versions,
+                            l.started,
+                        )
+                    });
+                if let Err(reason) = result {
+                    saved.repair = (!matches!(reason, WorkflowRejection::InvalidFixtures)
+                        && saved.attempts < author.attempts)
+                        .then(|| Repair::new(reason, program.as_ref()));
+                }
+                Some(())
+            })
+            .await;
     }
 }
 #[async_trait::async_trait]
@@ -175,27 +276,13 @@ impl System for WorkflowSystem {
                 let Some(l) = world.get_mut::<Learning>(self.entity) else {
                     return;
                 };
-                let mut saved = l.workflows.take().unwrap_or_default();
-                if let Some(last) = l.experiences().iter().rev().find(|e| {
-                    e.feedback == Some(Feedback::Accepted) && e.workflow_version.is_none()
-                }) && last.id > saved.through
-                {
-                    saved.through = last.id;
-                    if let Some(flow) = l.mine_workflow(&registry, self.minimum)
-                        && !saved.history.matches(&flow)
-                    {
-                        saved.history.publish_checked(
-                            flow,
-                            &registry,
-                            &self.cases,
-                            l.policy.max_versions,
-                        );
-                    }
-                }
-                let run = input
-                    .as_ref()
-                    .and_then(|data| saved.history.start(&task.to_string(), data, &registry));
-                l.workflows = Some(saved);
+                l.discover_workflow(&registry, self.minimum, &self.cases);
+                let run = input.as_ref().and_then(|data| {
+                    l.workflows
+                        .as_ref()?
+                        .history
+                        .start(&task.to_string(), data, &registry)
+                });
                 if input.is_some()
                     && let Some(a) = world.get_mut::<ReactAgent>(self.entity)
                 {

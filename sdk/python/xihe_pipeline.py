@@ -10,6 +10,7 @@ import time
 from itertools import islice
 from tempfile import TemporaryDirectory
 
+from xihe import StaleReviewTicket
 from xihe_transformer import Canary, train
 
 
@@ -299,12 +300,18 @@ class EvolutionPipeline:
         return self.current
 
     def predict(self, session, question):
-        """Before the first release the host serves its existing baseline."""
+        """Retain the (answer, review ticket) interface for direct callers."""
+        answer, ticket, _ = self.predict_routed(session, question)
+        return answer, ticket
+
+    def predict_routed(self, session, question):
+        """Return answer, review ticket and whether a local release handled the request."""
         with self.lock:
             model = self._serving(session)
             if model is None:
-                return None, None
-            return model.predict(session, question, reviewable=model is self.current)
+                return None, None, False
+            answer, ticket = model.predict(session, question, reviewable=model is self.current)
+            return answer, ticket, True
 
     def probe(self, session, question):
         """Practice without issuing or expiring any rollout tickets."""
@@ -315,10 +322,16 @@ class EvolutionPipeline:
             answer, _ = model.predict(session, question, reviewable=False)
             return answer, True
 
+    def discard_review(self, ticket):
+        """An inconclusive verification must not consume rollout capacity or count as a miss."""
+        with self.lock:
+            if self.current is not None:
+                self.current.pending.pop(ticket, None)
+
     def review(self, ticket, accepted):
         with self.lock:
             if not self.current:
-                raise ValueError("no release")
+                raise StaleReviewTicket("no release")
             model = self.current
             # Keep the ticket usable if SQLite cannot commit this decision.
             pending = model.pending.copy() if model.reviewed + 1 >= model.minimum else None

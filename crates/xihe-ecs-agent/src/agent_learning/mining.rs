@@ -14,8 +14,28 @@ impl Learning {
         self
     }
 
+    /// 提名公共步骤，强制后续通过本地隔离评测才能晋级。
+    pub fn propose_common(&mut self, minimum: usize) -> bool {
+        let Some(skill) = self.common_skill(minimum) else {
+            return false;
+        };
+        if !self.propose(skill) {
+            return false;
+        }
+        self.benchmark_required = true;
+        true
+    }
+}
+/// 根据已验收的独立任务发现可复用的步骤和工作流。
+pub trait SkillDiscovery {
     /// 归纳多个独立任务共同的最长连续步骤。相同长度优先支持数，负反馈截断旧证据。
-    pub fn common_skill(&self, minimum: usize) -> Option<Skill> {
+    fn common_skill(&self, minimum: usize) -> Option<Skill>;
+    /// 从已验收路径生成只读建议。每步必填参数取自输入对象 /步骤索引/字段名。
+    /// 只有同一流程出现至少两次相同的单步失败及成功替代才生成恢复分支。
+    fn mine_workflow(&self, registry: &ToolRegistry, minimum: usize) -> Option<SkillWorkflow>;
+}
+impl SkillDiscovery for Learning {
+    fn common_skill(&self, minimum: usize) -> Option<Skill> {
         let mut support: BTreeMap<&[String], (usize, bool)> = BTreeMap::new();
         for e in self.evolution.discovery_records(&self.records) {
             let Some(skill) = &e.skill else { continue };
@@ -43,21 +63,7 @@ impl Learning {
         Skill::sequence(tools.iter().cloned())
     }
 
-    /// 提名公共步骤，强制后续通过本地隔离评测才能晋级。
-    pub fn propose_common(&mut self, minimum: usize) -> bool {
-        let Some(skill) = self.common_skill(minimum) else {
-            return false;
-        };
-        if !self.propose(skill) {
-            return false;
-        }
-        self.benchmark_required = true;
-        true
-    }
-
-    /// 从已验收路径生成只读建议。每步必填参数取自输入对象 /步骤索引/字段名。
-    /// 只有同一流程出现至少两次相同的单步失败及成功替代才生成恢复分支。
-    pub fn mine_workflow(&self, registry: &ToolRegistry, minimum: usize) -> Option<SkillWorkflow> {
+    fn mine_workflow(&self, registry: &ToolRegistry, minimum: usize) -> Option<SkillWorkflow> {
         let skill = self.common_skill(minimum)?;
         let path = skill.tools();
         let mut alternatives = BTreeMap::new();
