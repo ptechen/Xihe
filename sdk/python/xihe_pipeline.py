@@ -316,6 +316,12 @@ class EvolutionPipeline:
             answer, _ = model.predict(session, question, reviewable=False)
             return answer, True
 
+    def discard_review(self, ticket):
+        """An inconclusive verification must not consume rollout capacity or count as a miss."""
+        with self.lock:
+            if self.current is not None:
+                self.current.pending.pop(ticket, None)
+
     def review(self, ticket, accepted):
         with self.lock:
             if not self.current:

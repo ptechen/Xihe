@@ -1,19 +1,58 @@
 # Xihe
 
-**Xihe（羲和）的长期定位是支持持续学习、自主进化和群体协作的通用 Agent ECS Runtime。**
+**Xihe（羲和）是以模型无关的自主进化为核心的通用 Agent ECS Runtime，采用双层进化架构。**
 
-Xihe is a general-purpose agent runtime built on Tokio and an entity-component
-system (ECS). Its long-term direction has three parts.
+Agent 进化层通过独立验收积累经验、改进技能和协作策略。只提供推理 API 的线上模型也可以使用这一层。
+模型进化层按需启用，使用经授权的脱敏样本训练和评测模型，单独管理版本发布与回退。
 
-- **Continuous learning** turns verified task outcomes into per-agent memory and reusable skills.
-- **Autonomous evolution** tests candidate strategies, promotes improvements and rolls back regressions within host-defined permissions and budgets.
-- **Multi-agent collaboration** connects workers through capabilities, shared task graphs and optional distributed execution.
+第 89～94 阶段集中强化 Agent 进化层。线上和本地模型共用任务与验收接口。
+切换模型时，目标端复验知识和技能。策略与只读工作流通过独立用例后才能发布。
+多验证器无法达成结论时保留待复核状态。路由结合任务难度、验收记录、延迟和费用选择模型。
 
-Hosts enable learning and strategy evaluation per agent. Online evolution
-changes task guidance. A host can also run a bounded study loop, verify
-evidence from preselected sources and train separate model adapters for
-evaluation. An agent is a component on an entity. The ReAct loop releases ECS guards before model and
-tool calls, then borrows the columns needed to write results back.
+Xihe runs agents on Tokio and an entity-component system (ECS). Each agent
+is a component on an entity. The ReAct loop releases ECS guards before
+model and tool calls, then borrows the columns needed to write results back.
+
+## Two-layer evolution
+
+| Layer | What changes | How a change earns trust | Rollback |
+| --- | --- | --- | --- |
+| [Agent evolution](#learning-from-verified-tasks) | Memory, tool sequences, workflows and team strategies | Independent feedback, fresh tasks and optional paired benchmarks | `AgentRuntime::rollback(id)` reverts the agent's tool strategy |
+| [Model evolution](#local-transformer-adapters) (optional) | Trained adapters and the serving route | Approved training data, separate held-out cases and canary reviews | `pipeline.rollback()` reverts the model release |
+
+Enable learning per agent. An inference-only [`Provider`](crates/xihe-ecs-agent/src/agent_llm/provider.rs)
+is sufficient. For a hosted API, enable the `openai` feature, import
+`xihe_ecs_agent::agent_llm::OpenAiProvider` and supply
+`LlmService::from_provider(OpenAiProvider::from_env()?)` to
+`AgentRuntime::configure`. Keep credentials and grading rules in the host.
+The agent can change future requests while the provider's weights stay fixed.
+The [offline learning example](crates/xihe-ecs-agent/examples/learning.rs)
+demonstrates the same loop with a scripted provider.
+
+When switching models, start a fresh evaluation with a new version ID.
+Between tasks call `target.migrate_from(&source, &allowed_tools, &mut verifier, &cases)`
+on the receiving `Learning`. The host supplies a destination-only registry,
+an implementation of [MigrationVerifier](crates/xihe-ecs-agent/src/agent_learning/layers.rs)
+and independent workflow fixtures. The method scans available evidence and
+returns a `MigrationReport`. It leaves existing local entries and active versions in place.
+
+- Enable `with_layers` to recheck host facts and read-only procedure summaries.
+  Previous counts appear under `Procedure::prior`. Local counts start at zero.
+- Enable `with_knowledge` to consider majority claims with at least two votes
+  in shared scopes. Each import requires a verified destination experience
+  and a local evidence source. Repeated imports cannot add votes to the same topic.
+- A verified tool path enters the candidate queue through `Learning::propose`.
+  Promotion requires fresh destination evidence. Executable workflows must
+  pass the destination sandbox. Use empty fixtures to skip program migration.
+
+The [migration and workflow tests](crates/xihe-ecs-agent/tests/learning.rs)
+show how to change providers without copying conversations or feedback tickets.
+
+Training requires a separate opt-in. The [Rust sample interface](crates/xihe-ecs-agent/src/model_evolution.rs)
+can feed a corpus or a host queue. The [Python pipeline](sdk/python/xihe_pipeline.py)
+can train and serve local adapters. An accepted agent strategy grants no
+permission to train or publish a model. A model release grants no additional
+tool access.
 
 For an overview of the optional systems and their installation order, see
 [Connecting the learning loop](#connecting-the-learning-loop). Deployment
@@ -22,7 +61,7 @@ metrics](#runtime-metrics) and [local evaluation](#evaluation-and-training-data)
 
 ## Modules
 
-Use `xihe-ecs-agent` in Cargo.toml and `xihe_ecs_agent` in Rust imports. Modules carry an `ecs_` or `agent_` prefix by domain. The `agent` module implements the ReAct core.
+Use `xihe-ecs-agent` in Cargo.toml and `xihe_ecs_agent` in Rust imports.
 
 | Module | What it owns |
 | --- | --- |
@@ -35,6 +74,7 @@ Use `xihe-ecs-agent` in Cargo.toml and `xihe_ecs_agent` in Rust imports. Modules
 | `xihe_ecs_agent::agent_evaluation` | Isolated benchmarks and paired strategy comparisons |
 | `xihe_ecs_agent::agent_cluster` | Durable jobs and authenticated workers with the `cluster` feature |
 | `xihe_ecs_agent::agent_evolution` | Candidate validation, strategy versions and rollback |
+| `xihe_ecs_agent::model_evolution` | Optional handoff of approved training samples to a host sink |
 | `xihe_ecs_agent::agent` | Tools, guardrails, structured output, the ReAct loop |
 | `xihe_ecs_agent::agent_orchestrator` | Handoffs, semantic routing, a supervisor, fan-out, task graphs and child agents |
 | `xihe_ecs_agent::agent_observer` | An event log and a snapshot |
@@ -383,7 +423,11 @@ same independent competition. The upper bound is four rounds.
 
 **Skill programming.** `WorkflowSystem::with_author(service, spec, allowed, attempts)`
 uses a separate model after sufficient accepted samples. It receives the host
-specification and read-only tool names. The compiler accepts a JSON array
+specification and up to eight verified paths containing only permitted read-only
+tool names. A failed program can be revised on the next frame within the
+original attempt budget. The author sees the failure category, applicable
+step index and previous input mappings. Fixture IDs, values and expected
+outputs remain in the sandbox. The compiler accepts a JSON array
 with up to 16 forward-only steps and a 16 KiB source limit.
 
 ```json
@@ -431,12 +475,18 @@ Include provider, model revision and sampling settings in the model revision
 string. The content version covers these inputs, the dataset and fixtures.
 `Experiment::into_evolution` carries the version into continuous evaluation.
 The running agent keeps its existing model. For opt-in automatic collection,
-`LearningSystem::with_training_corpus` calls the host redactor only for
-synchronously accepted, error-free training samples. It checks the original
-task question before redaction and the redacted question afterward. JSON
+use `LearningSystem::with_training_corpus` for the built-in corpus or
+`with_training_sink` for a host implementation of `TrainingSink`. Both call
+the host redactor only for synchronously accepted, error-free training
+samples. The runtime checks the original task question before redaction
+and the redacted question afterward. JSON
 repair prompts never replace the question. Collection skips a task if the
 window has dropped the question or an older checkpoint lacks its position.
-Return `None` to discard a pair. Keep independent evaluation prompts out of online learning.
+Return `None` to discard a pair. The sink receives only the redacted
+`TrainingSample { question, answer }`. Its synchronous `record` method runs
+outside ECS guards. Queue slow work and handle duplicates at the sink.
+A write error logs a warning and leaves the agent's verdict intact.
+Keep independent evaluation prompts out of online learning.
 `export_holdout` emits a distinct question/expected format for final evaluation.
 
 The [offline trainer](sdk/python/xihe_train.py) uses NumPy. The following
@@ -536,8 +586,10 @@ training samples and 20 held-out samples. Normalized prompt hashes keep
 the two partitions separate. Duplicate prompts carry no extra weight and
 conflicting labels raise an error.
 
-`Xihe.solve` tries the serving model first. Before a release it runs the
-question in the configured MCP session. Supply an independent verifier
+With an explicit `pipeline` and nonempty `session`, `Xihe.solve` tries the
+serving model first. When no adapter serves the request, the agent runs
+the task in the configured MCP session. Model-only answers receive no
+agent feedback. Supply an independent verifier
 returning a boolean. Failed or incomplete MCP work cannot enter training.
 Online prompts are excluded from the holdout before and after sanitization.
 Prepare an independent set of reviewed examples with `capture` before
@@ -563,8 +615,8 @@ finally:
     pipeline.close()
 ```
 
-`solve` schedules background training after review. If a rollout change
-expires the ticket during verification, `solve` keeps the verified result
+With the pipeline enabled, `solve` schedules background training after review.
+If a rollout change expires the ticket during verification, `solve` keeps the verified result
 and applies the usual capture policy without scoring the new release.
 Calling `review` directly with an expired ticket raises `StaleReviewTicket`,
 a subclass of `ValueError`. Direct callers can
@@ -671,6 +723,9 @@ Use `max_discovered` to bound additions. Never derive a URL from task text.
 
 Pass a `xihe_strategy.StrategySearch` instance as `strategies` to `solve`
 for the MCP baseline. Supply a private directory and approved prompt hints.
+The search records a fingerprint of each live question before returning
+the prompt. Pending reviews and feedback for older strategies keep those
+questions out of future validation sets.
 After a rejected answer the search can combine hints, compare candidates
 with the serving prompt on fresh cases, reject regressions, promote gains
 and roll back after poor live reviews. Automatic experiments require both
@@ -679,6 +734,17 @@ question/answer pairs. The latter must use an isolated, reset client without
 access to labels or feedback. Calls are synchronous. Without these callbacks
 use `optimize(source, infer)` on a maintenance turn. The persistent budget
 limits the number of variants. Retain a separate final test set.
+
+For generated strategies, supply `author=PromptAuthor(author_client, goal)`
+and a host callback `approve(hint)` to `StrategySearch` from
+[`xihe_strategy`](sdk/python/xihe_strategy.py). Use a separate client that
+can be reset on each attempt. The author receives approved instructions
+and experiment summaries. Keep evaluation questions and labels private.
+With an empty hint list every candidate is generated. With presets the
+search alternates between generation and combinations. Approval is checked
+again before use, including after restart. Invalid and interrupted generations
+consume budget. Only paired gains with zero regressions and the configured
+minimum accuracy can replace the serving strategy.
 
 ### Local model checks
 
@@ -693,7 +759,7 @@ separately. `--compare` alternates request order for a paired test with fixed
 format guidance. The check requires at least one gain and zero individual
 regressions per model. It reports the results without changing routing.
 Use `--baseline-tokens 64 --candidate-tokens 1024` for a paired comparison
-of identical prompts with two budgets. Separately, `--planning-check
+of identical prompts with two positive token budgets. Separately, `--planning-check
 --baseline-tokens 1024 --repeat 2 --domain-floor 0.9` tests a prerequisite
 hint on six separate questions. Repetitions measure consistency and do
 not increase the number of distinct questions. `--chain-check` compares
@@ -760,7 +826,8 @@ changes. It updates newly observed topics incrementally, checks current
 evidence for hits and rebuilds on deletion, expiry or an unknown revision.
 Archived topics use the cold index while the reusable embedding cache
 keeps full precision. The corresponding
-`CognitionSystem` option limits vector comparisons. Evidence checks and
+`CognitionSystem` option limits vector comparisons. After a cancelled
+search, the next request rebuilds the index with the same budget. Evidence checks and
 keyword recall can still visit all live records. To measure self-retrieval
 on synthetic vectors, run `cargo run --release -p xihe-ecs-agent --example recall -- 100000`.
 
@@ -792,6 +859,15 @@ is credited to the original strategy. Call `observe` after the final review.
 Lifetime scores supply a bounded prior alongside discounted recent scores.
 Serialization retains scores. Hosts must reauthorize strategies and transfer
 directions after loading. Unreviewed successful tasks supply no reward.
+
+For cost-aware selection, call `MetaRouter::set_costs(domain, RoutingCosts { ... })`
+after registering strategies. Provide a `ModelPrice` per eligible model,
+positive cost and latency scales, and a difficulty from 1 to 5. Update the
+domain with `set_difficulty` before dispatch. Use separate domains for
+concurrent difficulty classes. Only priced, authorized models participate.
+The score subtracts normalized latency and cost divided by difficulty.
+Local usage and latency averages give the latest task 20% weight after
+initialization. Prices and difficulty must be supplied again after restore.
 
 For ordinary submissions and graph dispatch, pass the router and registered
 trials to `RuntimeBuilder::routing`. The system reads feedback on the next
@@ -1445,7 +1521,9 @@ returns no decision. Set the window long enough to accommodate network delay.
 `TeamFormation::flexible()` selects the lowest estimated cost among permitted
 roles for workers with several offers. After a role change, delayed feedback
 still counts toward the role that started the task if the worker retains
-that capability. `StrategyCouncil` starts a negotiation
+that capability. A delayed review can promote a skill locally. Sharing it
+with the new team requires an accepted use of that skill in the new role.
+`StrategyCouncil` starts a negotiation
 after a host-defined number of local observations. Chain `then(reviews,
 session)` with distinct topics to require additional local evidence for
 each subsequent negotiation. Only authorized
@@ -1762,13 +1840,17 @@ deployment checks separately.
 
 With `persist` enabled, start the Python client with `session_db` pointing
 to a private SQLite file. The file holds conversation data. Use a separate
-file per trust domain. Keep the same runtime settings, campaign and pipeline
-when restarting. Call `xihe_recovery.save(client, study, pipeline)` between
-tasks. It writes a new ECS slot before committing its pointer in the pipeline
-database. Call `xihe_recovery.restore(client, study, pipeline)` on a fresh
-MCP session. It checks the study store, budget counter, runtime settings,
-model and withdrawal generation first. Current pause and revocation decisions
-take precedence over older checkpoints. If the model changed, create a fresh
+file per trust domain. Keep the same runtime settings and campaign when
+restarting. Call `xihe_recovery.save(client, study)` between tasks and
+`xihe_recovery.restore(client, study)` on a fresh MCP session. The recovery
+pointer is committed in the study database after writing the ECS slot.
+Recovery checks the study identity, budget counter and runtime settings.
+
+If the study uses a model pipeline, pass that pipeline as the third argument
+to both calls. This mode keeps its recovery pointer in the pipeline database
+and also checks the model, rollout state and withdrawal generation.
+Current pause and revocation decisions take precedence over older
+checkpoints. If the model changed, create a fresh
 recovery point. Old slots remain in the private file for host-managed retention.
 The host must serialize MCP commands and checkpoint operations.
 
@@ -1819,8 +1901,8 @@ standard library. These operations cannot invoke production tools or models.
 
 To enable a fifth tool, `xihe_runtime`, start the binary with
 `--runtime-demo` or build with `--features openai` and start it with
-`--local PORT MODEL_ID`. The latter uses a fixed loopback endpoint and
-`XIHE_LOCAL_TOKEN` when provided. Set `--max-output-tokens N` for a positive
+`--local PORT MODEL_ID` or `--online`. Local mode uses a fixed loopback endpoint
+and `XIHE_LOCAL_TOKEN` when provided. Set `--max-output-tokens N` for a positive
 per-request budget, or pass `max_output_tokens=N` to the Python client.
 Rust callers can use `ReactAgent::with_output_limit`. A truncated, filtered
 or aborted response fails before tool execution and still counts billed
@@ -1842,6 +1924,90 @@ with Xihe("target/debug/xihe-mcp", demo=True) as client:
 
 Use `cancel(task)`, `rollback()` and `reset()` for the current session.
 `local=(port, model)` selects a host-managed model when launching the client.
+
+### Hosted inference and independent verification
+
+Build `cargo build -p xihe-ecs-agent --features openai --bin xihe-mcp`
+and set `PYTHONPATH=sdk/python`. The following example sends the question to
+the configured provider. Use `XIHE_OPENAI_BASE_URL` or `OPENAI_BASE_URL`
+for the HTTPS base URL, `XIHE_MODEL` or `OPENAI_MODEL` for the model and
+`OPENAI_API_KEY` for authentication. The defaults match Rust's
+`OpenAiConfig::from_env` (OpenAI's v1 endpoint and `gpt-4o-mini`).
+
+```python
+from xihe import InconclusiveReview, OnlineModel, VerificationPanel, Xihe
+
+panel = VerificationPanel({
+    "format": lambda q, a: a.strip().isdigit(),
+    "reference": lambda q, a: a.strip() == "42",
+}, required=["reference"])
+with Xihe("target/debug/xihe-mcp", online=OnlineModel.from_env(), max_output_tokens=64) as client:
+    try:
+        print(client.solve("Return only the integer 6 * 7.", verify=panel))
+    except InconclusiveReview as review:
+        print(review.votes)
+```
+
+For a custom gateway pass `OnlineModel(model, base_url, key_env="GATEWAY_KEY")`.
+Use `ca_file` or `XIHE_ONLINE_CA_FILE` with `from_env()` to add a trusted
+PEM root for a private endpoint. Hosted mode refuses redirects, embedded
+credentials, query strings and fragments. The token is supplied through
+the child environment. Hosted checkpoints bind the endpoint, model and
+output limit. Only the launching host can configure these settings.
+
+Use independent named checks. A strict majority is required by default.
+An explicit rejection by a required check vetoes acceptance. An unavailable
+check abstains. Unresolved votes produce no training pair, study penalty,
+strategy score or rollout review. Rust hosts can use
+`LearningSystem::with_verifiers(checks, quorum)` with `AnswerVerifier`
+implementations. Return `None` to abstain. The host is responsible for
+choosing genuinely independent sources.
+
+### Routing across providers
+
+Use [ModelRouter](sdk/python/xihe_routing.py) with one dedicated client per
+route and a private directory. The example assumes two open clients and
+uses illustrative prices in the same currency.
+
+```python
+from contextlib import closing
+from xihe_routing import ModelRoute, ModelRouter
+
+routes = {
+    "local": ModelRoute(local_client, estimate=0.001, quality=0.7, seconds=1),
+    "hosted": ModelRoute(hosted_client, estimate=0.02, quality=0.9, seconds=2,
+                         input_per_million=2, output_per_million=5),
+}
+with closing(ModelRouter("./private", "arithmetic", routes, cost_scale=0.1)) as router:
+    print(router.scores(4))
+    print(router.solve("Return only the integer 6 * 7.", verify=panel, difficulty=4))
+```
+
+Supply difficulty 1–5 or a host classifier via `classify(question)`.
+Higher difficulty gives accuracy more weight. The router combines reviewed
+success with an exploration bonus and measured latency and cost. It stores
+aggregate statistics by domain, route, endpoint, model, output limit and
+difficulty. Assign a new route name when changing deployments or pricing.
+`max_cost` filters estimated costs before dispatch. Actual bills can differ
+when token counts change or a provider omits usage. The router issues one
+task and never replays a failure on another model. Practice leaves scores
+unchanged. The [offline integration tests](sdk/python/test_evolution.py)
+use a local HTTPS server and temporary certificates.
+
+For agent evolution alone, supply a verifier to `solve`. The Python standard
+library suffices. Add `strategies=search` for prompt experiments or
+`study=study` for host-approved topic discovery. An accepted result can
+improve agent guidance even when `captured` is false. That field reports
+only whether the model pipeline stored a new training pair.
+
+```python
+from xihe import Xihe
+
+with Xihe("target/debug/xihe-mcp", demo=True) as client:
+    result = client.solve("health check", verify=lambda q, a: a == "ok")
+    assert result["accepted"] and not result["captured"]
+    assert client.runtime()["learning"]["accepted"] == 1
+```
 
 ### Cluster control
 

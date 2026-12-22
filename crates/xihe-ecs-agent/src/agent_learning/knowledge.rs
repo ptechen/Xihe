@@ -278,6 +278,54 @@ impl Knowledge {
 }
 
 impl Learning {
+    pub(super) fn migrate_claims(
+        &mut self,
+        source: &Learning,
+        verifier: &mut dyn super::MigrationVerifier,
+    ) -> usize {
+        let (Some(origin), Some(target)) = (&source.knowledge, &self.knowledge) else {
+            return 0;
+        };
+        let space = target.capacity.saturating_sub(target.entries.len());
+        if space == 0 {
+            return 0;
+        }
+        // 每个候选主题只出现一次。预先筛选，避免每写入一条证据就重建目标索引。
+        let existing = target.positions();
+        let eligible: Vec<_> = origin
+            .search("", source.started, usize::MAX)
+            .into_iter()
+            .filter(|r| {
+                r.support >= 2
+                    && target.scopes.contains(&r.scope)
+                    && !existing
+                        .get(&r.scope)
+                        .is_some_and(|topics| topics.contains_key(&r.key))
+            })
+            .collect();
+        let mut added = 0;
+        for r in eligible {
+            if added >= space {
+                break;
+            }
+            if let Some((id, source)) = verifier.evidence(&r.scope, &r.key, &r.value)
+                && self.learn_fact(
+                    id,
+                    Claim {
+                        scope: r.scope,
+                        key: r.key,
+                        value: r.value,
+                        source,
+                        importance: 0,
+                    },
+                )
+            {
+                added += 1;
+            }
+        }
+        added
+    }
+
     /// 指定可用的知识域，收紧范围时立即移除域外证据。容量按证据条数计算。
     pub fn with_knowledge(
         mut self,

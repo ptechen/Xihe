@@ -149,6 +149,36 @@ class Study(unittest.TestCase):
             self.assertEqual(search.apply("next")[0],"verify\nnext")
             search.close()
 
+    def test_live_prompt_is_reserved_before_feedback_and_survives_promotion(self):
+        from contextlib import closing
+        from xihe_strategy import StrategySearch
+        with tempfile.TemporaryDirectory() as root:
+            def open_search():
+                return closing(StrategySearch(root, ["check", "other"], minimum=1))
+
+            with open_search() as search:
+                _, old = search.apply("still pending")
+                search.observe("other request", old, False)
+                infer = Mock(return_value="incorrect")
+                with self.assertRaisesRegex(ValueError, "reused"):
+                    search.experiment([(" STILL  pending ", "ok")], infer)
+                infer.assert_not_called()
+                self.assertEqual(search.experiment([("fresh", "ok")],
+                                 lambda p: "ok" if p.startswith("check\n") else "bad"), "promoted")
+                search.observe("still pending", old, False)
+                search.observe("late direct review", old, False)
+                self.assertEqual(search.apply("next")[0], "check\nnext")
+            with open_search() as search:
+                search.observe("new failure", "[]", False)
+                # Only the active policy can trigger a new experiment.
+                self.assertEqual(search.experiment([("fresh again", "ok")], infer), "idle")
+                _, current = search.apply("trigger")
+                search.observe("trigger", current, False)
+                for question in ("still pending", "late direct review"):
+                    with self.assertRaisesRegex(ValueError, "reused"):
+                        search.experiment([(question, "ok")], infer)
+                infer.assert_not_called()
+
     def test_independent_strategy_search_rollback_and_recovery(self):
         from xihe_strategy import StrategySearch
         with tempfile.TemporaryDirectory() as tmp:

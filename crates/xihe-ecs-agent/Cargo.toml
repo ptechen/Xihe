@@ -1,6 +1,6 @@
 [package]
 name = "xihe-ecs-agent"
-description = "A general-purpose Agent ECS Runtime for continuous learning, autonomous evolution and multi-agent collaboration."
+description = "An agent ECS runtime for model-independent agent evolution, multi-agent collaboration and optional model training."
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true

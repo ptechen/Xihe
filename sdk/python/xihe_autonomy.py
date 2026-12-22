@@ -10,6 +10,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from xihe import InconclusiveReview
+
 
 def _endpoint(url):
     parsed = urlsplit(url)
@@ -197,8 +199,11 @@ class StudyLoop:
             row = self.db.execute("""SELECT answer,evidence,expires FROM agenda
                 WHERE id=? AND name=? AND answer IS NOT NULL AND expires>?""",
                                   (self.campaign, name, time.time())).fetchone()
-            if row and self.verify(self.topics[name].question, row[0]) is True:
-                return dict(answer=row[0], sources=json.loads(row[1]), expires=row[2])
+            try:
+                if row and self.verify(self.topics[name].question, row[0]) is True:
+                    return dict(answer=row[0], sources=json.loads(row[1]), expires=row[2])
+            except InconclusiveReview:
+                return None
             return None
 
     def practice(self, client, name, *, session, frames=8):
@@ -211,6 +216,8 @@ class StudyLoop:
         try:
             result = client.solve(self.topics[name].question, session=session, frames=frames,
                                   pipeline=self.pipeline, verify=self.verify, learn=False, practice=True)
+        except InconclusiveReview:
+            raise
         except (RuntimeError, OSError):
             self.observe(name, False)
             raise
@@ -252,6 +259,8 @@ class StudyLoop:
                 try:
                     client.reset()
                     result = self.practice(client, name, session=session, frames=frames)
+                except InconclusiveReview:
+                    return "inconclusive"
                 except (RuntimeError, OSError):
                     return "unavailable"
                 with self.lock, self.db:
@@ -275,8 +284,11 @@ class StudyLoop:
                     continue
             # Disagreement invalidates previous advice. A single source cannot refresh it.
             pair = next(iter(votes.items()), None)
-            valid = (len(votes) == 1 and len(pair[1]) >= 2
-                     and self.verify(topic.question, pair[0]) is True)
+            try:
+                valid = (len(votes) == 1 and len(pair[1]) >= 2
+                         and self.verify(topic.question, pair[0]) is True)
+            except InconclusiveReview:
+                return "inconclusive"
             with self.lock:
                 if cancelled():
                     return "paused"

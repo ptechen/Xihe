@@ -20,7 +20,8 @@ pub struct CognitionSystem {
     minimum: usize,
     #[cfg(feature = "persist")]
     disk: Option<(super::RecallStore, usize)>,
-    approximate: Option<(usize, super::RecallIndex)>,
+    approximate_budget: Option<usize>,
+    cached_index: Option<super::RecallIndex>,
     revision: Option<(Arc<()>, u64)>,
     relation: Option<(String, usize)>,
 }
@@ -35,7 +36,8 @@ impl CognitionSystem {
             minimum: 2,
             #[cfg(feature = "persist")]
             disk: None,
-            approximate: None,
+            approximate_budget: None,
+            cached_index: None,
             revision: None,
             relation: None,
         }
@@ -50,7 +52,8 @@ impl CognitionSystem {
     ) -> SysResult<Self> {
         let db = super::RecallStore::for_agent(path, owner, self.scope.clone(), &*self.encoder)?;
         self.disk = Some((db, budget.get()));
-        self.approximate = None;
+        self.approximate_budget = None;
+        self.cached_index = None;
         self.revision = None;
         Ok(self)
     }
@@ -95,10 +98,8 @@ impl CognitionSystem {
             self.disk = None;
         }
         self.revision = None;
-        self.approximate = Some((
-            budget,
-            super::RecallIndex::new(self.scope.clone(), self.encoder.dimensions()),
-        ));
+        self.approximate_budget = Some(budget);
+        self.cached_index = None;
         self
     }
     /// 沿命中的同域关系继续查询。最终上下文最多四条。
@@ -203,13 +204,20 @@ impl System for CognitionSystem {
             {
                 index.cache = v.topics;
             }
-            index.approximate = self.approximate.take();
-            index.revision = self.revision.take();
+            // 取消时可能丢弃整个检索 future。只移走可重建的缓存和修订号，保留精排预算。
+            if let Some(budget) = self.approximate_budget {
+                if let Some(cached) = self.cached_index.take() {
+                    index.approximate = Some((budget, cached));
+                    index.revision = self.revision.take();
+                } else {
+                    index = index.approximate(budget);
+                }
+            }
             let semantic = tokio::select! {
                 _=ctx.stop_token().wait()=>return Ok(()),
                 r=tokio::time::timeout(Duration::from_secs(5),index.search(&l,&question,self.threshold,4))=>r.ok().and_then(Result::ok).unwrap_or_default()
             };
-            self.approximate = index.approximate;
+            self.cached_index = index.approximate.map(|(_, cached)| cached);
             self.revision = index.revision;
             (semantic, index.cache)
         };
@@ -428,5 +436,71 @@ impl System for ReflectionSystem {
             })
             .await;
         Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancelled_recall_keeps_the_reranking_budget() {
+    use crate::agent_memory::{Embedding, MemoryResult};
+    use crate::{World, WorldHandle};
+
+    struct Delayed;
+    #[async_trait::async_trait]
+    impl Embedder for Delayed {
+        fn dimensions(&self) -> usize {
+            1
+        }
+        fn id(&self) -> &str {
+            "delayed"
+        }
+        async fn embed(&self, _: &str) -> MemoryResult<Embedding> {
+            tokio::task::yield_now().await;
+            Ok(Embedding(vec![1.0]))
+        }
+    }
+
+    let mut agent = ReactAgent::new("reader", "");
+    let mut learning = Learning::new().with_knowledge([Scope::Personal], 8, 8);
+    for source in ["first", "second"] {
+        agent.push_question(source);
+        learning.begin(&agent, false);
+        agent.finish("ok");
+        let key = learning.collect(&agent).unwrap().key();
+        assert!(learning.feedback(key, Feedback::Accepted));
+        for topic in ["alpha", "beta"] {
+            assert!(learning.learn_fact(
+                key,
+                Claim {
+                    scope: Scope::Personal,
+                    key: topic.into(),
+                    value: "fact".into(),
+                    source: source.into(),
+                    importance: 1,
+                }
+            ));
+        }
+    }
+    agent.push_question("unrelated");
+    let mut world = World::new();
+    let id = world.spawn_with((agent, learning));
+    let world = WorldHandle::new(world);
+    for stop in [true, false] {
+        let mut system =
+            CognitionSystem::new(id, Scope::Personal, Arc::new(Delayed), 0.9).approximate(1);
+        let ctx = SystemContext::new(world.clone());
+        {
+            let mut pending = system.run(ctx.clone());
+            assert!(futures::poll!(&mut pending).is_pending());
+            if stop {
+                ctx.stop("cancel recall");
+                pending.await.unwrap();
+            }
+        }
+        system.run(SystemContext::new(world.clone())).await.unwrap();
+        ctx.with_world_mut(|w| {
+            let context = w.get_mut::<Learning>(id).unwrap().prepared.take().unwrap();
+            assert_eq!(context.keys.len(), 1, "stop token: {stop}");
+        })
+        .await;
     }
 }

@@ -25,6 +25,66 @@ struct Stats {
     lifetime: u64,
     #[serde(default)]
     accepted: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Usage {
+    seconds: f64,
+    input: f64,
+    output: f64,
+}
+
+impl Usage {
+    fn record(previous: Option<&Self>, sample: &Experience) -> Self {
+        let average = |value: f64, prior: fn(&Self) -> f64| {
+            previous.map_or(value, |old| 0.8 * prior(old) + 0.2 * value)
+        };
+        Self {
+            seconds: average(sample.elapsed.as_secs_f64(), |p| p.seconds),
+            input: average(sample.spend.input_tokens as f64, |p| p.input),
+            output: average(sample.spend.output_tokens as f64, |p| p.output),
+        }
+    }
+}
+
+/// 同一域采用同一货币。没有实际用量时使用宿主的单任务估算。
+#[derive(Clone, Debug)]
+pub struct ModelPrice {
+    /// 每百万输入 token 的费用。
+    pub input: f64,
+    /// 每百万输出 token 的费用。
+    pub output: f64,
+    /// 启动时或缺少用量时的任务成本。
+    pub estimate: f64,
+    /// 初始延迟估计。
+    pub latency: Duration,
+}
+
+/// 由宿主在当前任务域显式授权的价格与取舍，不随检查点恢复。
+pub struct RoutingCosts {
+    /// 按实际模型标识索引。启用后，未报价的模型不参与选择。
+    pub prices: BTreeMap<String, ModelPrice>,
+    /// 成本归一化尺度，必须为正数。
+    pub cost_scale: f64,
+    /// 延迟归一化尺度，必须大于零。
+    pub latency_scale: Duration,
+    /// 任务难度为 1 到 5，数值越大越重视正确性。
+    pub difficulty: u8,
+}
+impl RoutingCosts {
+    fn penalty(&self, price: &ModelPrice, usage: Option<&Usage>) -> f64 {
+        let seconds = usage.map_or(price.latency.as_secs_f64(), |u| u.seconds);
+        let cost = match usage {
+            Some(u) if u.input + u.output > 0. && price.input + price.output > 0. => {
+                (u.input * price.input + u.output * price.output) / 1_000_000.
+            }
+            _ => price.estimate,
+        };
+        (cost / self.cost_scale + seconds / self.latency_scale.as_secs_f64())
+            / f64::from(self.difficulty)
+    }
 }
 
 /// 按域维护折扣 UCB 统计。序列化只保存打分，恢复时必须重新授权策略和迁移边。
@@ -42,6 +102,8 @@ pub struct MetaRouter {
     identity: Arc<()>,
     #[serde(skip)]
     advice: BTreeMap<String, (String, u8)>,
+    #[serde(skip)]
+    costs: BTreeMap<String, RoutingCosts>,
 }
 
 /// 同一实体的连续试验。以任务序号记录策略切换点，延迟验收仍归属原策略。
@@ -67,6 +129,41 @@ impl MetaTrial {
 }
 
 impl MetaRouter {
+    /// 启用域内的成本和延迟打分。只使用该域实际计分的任务，不迁移其他域的费用。
+    pub fn set_costs(&mut self, domain: &str, costs: RoutingCosts) -> bool {
+        if !costs.cost_scale.is_finite()
+            || costs.cost_scale <= 0.
+            || costs.latency_scale.is_zero()
+            || !(1..=5).contains(&costs.difficulty)
+            || !self
+                .local
+                .get(domain)
+                .is_some_and(|arms| arms.values().any(|a| costs.prices.contains_key(&a.model)))
+            || costs.prices.values().any(|p| {
+                [p.input, p.output, p.estimate]
+                    .iter()
+                    .any(|v| !v.is_finite() || *v < 0.)
+            })
+        {
+            return false;
+        }
+        self.costs.insert(domain.into(), costs);
+        true
+    }
+
+    /// 在下一次派发前由宿主分类，非法难度不改变既有策略。
+    pub fn set_difficulty(&mut self, domain: &str, difficulty: u8) -> bool {
+        if let Some(policy) = self
+            .costs
+            .get_mut(domain)
+            .filter(|_| (1..=5).contains(&difficulty))
+        {
+            policy.difficulty = difficulty;
+            return true;
+        }
+        false
+    }
+
     #[cfg(feature = "cluster")]
     pub(crate) fn authorization(&self) -> Arc<()> {
         self.identity.clone()
@@ -143,7 +240,9 @@ impl MetaRouter {
             .flat_map(BTreeMap::values)
             .map(|s| s.trials)
             .sum();
-        let score = |id: &str| {
+        let costs = self.costs.get(domain);
+        let score = |strategy: &Strategy| {
+            let id = strategy.id.as_str();
             let (n, r) = local
                 .and_then(|m| m.get(id))
                 .map_or((0., 0.), |s| (s.trials, s.reward));
@@ -170,13 +269,19 @@ impl MetaRouter {
                     .is_some_and(|(arm, left)| arm == id && *left > 0),
             );
             let mean = (r + bonus + 0.5 + successes + hint) / (n + prior + 1. + weight + hint);
-            mean + (2. * (total + 1.).ln() / (n + 1.)).sqrt()
+            let penalty = costs.map_or(0., |policy| {
+                let usage = local
+                    .and_then(|arms| arms.get(id))
+                    .and_then(|s| s.usage.as_ref());
+                policy.penalty(&policy.prices[&strategy.model], usage)
+            });
+            mean + (2. * (total + 1.).ln() / (n + 1.)).sqrt() - penalty
         };
-        self.local.get(domain)?.values().max_by(|a, b| {
-            score(&a.id)
-                .total_cmp(&score(&b.id))
-                .then_with(|| b.id.cmp(&a.id))
-        })
+        self.local
+            .get(domain)?
+            .values()
+            .filter(|s| costs.is_none_or(|p| p.prices.contains_key(&s.model)))
+            .max_by(|a, b| score(a).total_cmp(&score(b)).then_with(|| b.id.cmp(&a.id)))
     }
     /// 为选中的策略创建独立会话。不会复制源域的提示、对话、工具权限或模型。
     pub fn register(
@@ -303,6 +408,7 @@ impl MetaRouter {
             s.reward += f64::from(success);
             s.lifetime = s.lifetime.saturating_add(1);
             s.accepted = s.accepted.saturating_add(u64::from(success));
+            s.usage = Some(Usage::record(s.usage.as_ref(), e));
             if let Some((_, left)) = self.advice.get_mut(&trial.domain) {
                 *left = left.saturating_sub(1);
             }
@@ -770,5 +876,62 @@ async fn checkpoint_restores_scores_and_release_ids_without_granting_permissions
             .unwrap()
             .model("qa"),
         Some("v2")
+    );
+}
+
+#[test]
+fn routing_accounts_for_tokens_latency_difficulty_and_missing_prices() {
+    let mut router = MetaRouter::default();
+    for (id, hits) in [("a", 7), ("b", 10), ("unpriced", 10)] {
+        assert!(router.allow(
+            "qa",
+            Strategy {
+                id: id.into(),
+                model: id.into(),
+                tools: vec![],
+                planning: String::new(),
+            }
+        ));
+        router.stats.entry("qa".into()).or_default().insert(
+            id.into(),
+            Stats {
+                trials: 10.,
+                reward: hits as f64,
+                lifetime: 10,
+                accepted: hits,
+                usage: Some(Usage {
+                    seconds: if id == "b" { 2. } else { 1. },
+                    input: 1000.,
+                    output: 0.,
+                }),
+            },
+        );
+    }
+    let price = |input| ModelPrice {
+        input,
+        output: 0.,
+        estimate: 0.,
+        latency: Duration::ZERO,
+    };
+    assert!(router.set_costs(
+        "qa",
+        RoutingCosts {
+            prices: BTreeMap::from([("a".into(), price(0.)), ("b".into(), price(200.))]),
+            cost_scale: 1.,
+            latency_scale: Duration::from_secs(10),
+            difficulty: 1,
+        }
+    ));
+    assert_eq!(router.select("qa").unwrap().id, "a");
+    assert!(router.set_difficulty("qa", 5));
+    assert!(!router.set_difficulty("qa", 0));
+    assert_eq!(router.select("qa").unwrap().id, "b");
+    let restored: MetaRouter =
+        serde_json::from_slice(&serde_json::to_vec(&router).unwrap()).unwrap();
+    assert!(restored.costs.is_empty());
+    assert!(restored.select("qa").is_none());
+    assert_eq!(
+        restored.stats["qa"]["b"].usage.as_ref().unwrap().input,
+        1000.
     );
 }

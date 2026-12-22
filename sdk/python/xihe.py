@@ -1,22 +1,106 @@
-"""Synchronous, local Xihe MCP client. No third-party dependencies."""
+"""Synchronous Xihe MCP client. No third-party dependencies."""
+from dataclasses import dataclass
 import json
+import os
 import subprocess
+from urllib.parse import urlsplit
+
+
+@dataclass(frozen=True)
+class OnlineModel:
+    """Host-selected OpenAI-compatible endpoint. Only the key's environment name is retained."""
+    model: str
+    base_url: str = "https://api.openai.com/v1"
+    key_env: str = "OPENAI_API_KEY"
+    ca_file: str = None
+
+    def __post_init__(self):
+        url = urlsplit(self.base_url)
+        if (url.scheme != "https" or not url.hostname or url.port == 0
+                or any(c in self.base_url for c in "@?#\\")
+                or any(c.isspace() or not c.isprintable() for c in self.base_url)
+                or not self.model.strip() or self.model != self.model.strip()
+                or len(self.model) > 128 or not self.model.isprintable()
+                or not self.key_env.isidentifier()):
+            raise ValueError("invalid online model configuration")
+        object.__setattr__(self, "base_url", self.base_url.rstrip("/"))
+
+    @classmethod
+    def from_env(cls):
+        """Use the same names, precedence and defaults as Rust OpenAiConfig."""
+        url = os.environ.get("XIHE_OPENAI_BASE_URL", os.environ.get("OPENAI_BASE_URL", "")).strip()
+        model = os.environ.get("XIHE_MODEL", os.environ.get("OPENAI_MODEL", "")).strip()
+        return cls(model or "gpt-4o-mini", url or cls.base_url, ca_file=os.environ.get("XIHE_ONLINE_CA_FILE"))
+
+    def _environment(self):
+        env = os.environ.copy()
+        token = env.get(self.key_env, "").strip()
+        if not token or not token.isascii() or not token.isprintable():
+            raise ValueError("missing or invalid online model key")
+        env.update(XIHE_OPENAI_BASE_URL=self.base_url, XIHE_MODEL=self.model, OPENAI_API_KEY=token)
+        env.pop("XIHE_ONLINE_CA_FILE", None)
+        if self.ca_file:
+            env["XIHE_ONLINE_CA_FILE"] = os.fspath(self.ca_file)
+        return env
 
 
 class StaleReviewTicket(ValueError):
     """The rollout no longer accepts feedback for this prediction."""
 
 
+class InferenceError(RuntimeError):
+    """An agent task could not finish within the runtime limits."""
+
+
+class InconclusiveReview(RuntimeError):
+    """No independent quorum. No feedback, adaptation or routing credit was issued."""
+
+    def __init__(self, votes):
+        super().__init__("inconclusive verification")
+        self.votes = votes
+
+
+class VerificationPanel:
+    """Named independent checks. Errors, absent votes and non-booleans count as abstentions."""
+
+    def __init__(self, checks, *, quorum=None, required=()):
+        self.checks = tuple(checks.items())
+        self.required = frozenset(required)
+        count = len(self.checks)
+        self.quorum = count // 2 + 1 if quorum is None else quorum
+        identities = {(id(getattr(check, "__self__", None)), id(getattr(check, "__func__", check)))
+                      for _, check in self.checks}
+        if (count < 2 or len(identities) != count or not self.required.issubset(checks)
+                or type(self.quorum) is not int or not count // 2 < self.quorum <= count
+                or any(not isinstance(k, str) or not k.strip() or not callable(v) for k, v in self.checks)):
+            raise ValueError("expected distinct checks, known required checks and a strict majority")
+
+    def __call__(self, question, answer):
+        votes = {}
+        for name, check in self.checks:
+            try:
+                vote = check(question, answer)
+            except Exception:
+                vote = None
+            votes[name] = vote if type(vote) is bool else None
+        if any(votes[name] is False for name in self.required) or list(votes.values()).count(False) >= self.quorum:
+            return False
+        if all(votes[name] is True for name in self.required) and list(votes.values()).count(True) >= self.quorum:
+            return True
+        raise InconclusiveReview(votes)
+
+
 class Xihe:
-    def __init__(self, binary="xihe-mcp", *, demo=False, local=None, cluster=None, remote_cluster=None,
+    def __init__(self, binary="xihe-mcp", *, demo=False, local=None, online=None, cluster=None, remote_cluster=None,
                  allow_submit=False, allow_manage=False, allow_monitor=False,
                  allow_cancel=False, allow_retry=False, max_output_tokens=None, session_db=None):
-        """Opt in to an isolated demo or a host-selected (port, model) on loopback."""
-        if (sum((bool(demo), local is not None, cluster is not None, remote_cluster is not None)) > 1
+        """Opt in to an isolated demo, loopback model, hosted model or cluster."""
+        if (sum((bool(demo), local is not None, online is not None, cluster is not None, remote_cluster is not None)) > 1
                 or (any((allow_submit, allow_manage, allow_monitor, allow_cancel, allow_retry))
                     and cluster is None and remote_cluster is None)):
             raise ValueError("Choose one runtime")
         args = ["--runtime-demo"] if demo else []
+        env = None
         if cluster is not None or remote_cluster is not None:
             path, capability = cluster if remote_cluster is None else remote_cluster
             args = ["--cluster" if remote_cluster is None else "--remote-cluster", str(path), capability]
@@ -30,24 +114,32 @@ class Xihe:
                 args.append("--allow-manage")
             if allow_submit:
                 args.append("--allow-submit")
-        if max_output_tokens is not None and (local is None or type(max_output_tokens) is not int
-                                              or not 0 < max_output_tokens <= 4294967295):
-            raise ValueError("a positive output budget needs a local model")
+        identity = list(local) if local else ["demo"]
         if local is not None:
             port, model = local
             args = ["--local", str(port), model]
-            if max_output_tokens is not None:
-                args.extend(["--max-output-tokens", str(max_output_tokens)])
-        self.session_identity = (list(local) if local else ["demo"], max_output_tokens)
+        if online is not None:
+            if not isinstance(online, OnlineModel):
+                raise ValueError("expected OnlineModel")
+            args = ["--online"]
+            env = online._environment()
+            identity = ["online", online.base_url, online.model]
+        if max_output_tokens is not None:
+            if ((local is None and online is None) or type(max_output_tokens) is not int
+                    or not 0 < max_output_tokens <= 4294967295):
+                raise ValueError("a positive output budget needs a local or online model")
+            args.extend(["--max-output-tokens", str(max_output_tokens)])
+        self.session_identity = (identity, max_output_tokens)
         if session_db is not None:
-            if not demo and local is None:
+            if not demo and local is None and online is None:
                 raise ValueError("session persistence requires a runtime")
             args.extend(["--session-db", str(session_db)])
         self._child = subprocess.Popen(
             [binary, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, encoding="utf-8"
+            text=True, encoding="utf-8", env=env
         )
         self._id = 0
+        self.last_usage = {}
         try:
             info = self._request("initialize", {
                 "protocolVersion": "2025-06-18",
@@ -167,20 +259,26 @@ class Xihe:
     def feedback(self, task, accepted):
         return self.runtime("feedback", task=task, accepted=accepted)
 
-    def solve(self, question, *, session, pipeline, verify, frames=8, learn=True, practice=False, study=None, strategies=None):
-        """Run an independently judged text task and enqueue approved data for learning."""
-        if not callable(verify) or not isinstance(session, str) or not session.strip():
-            raise ValueError("session and independent verifier required")
+    def solve(self, question, *, verify, session=None, pipeline=None, frames=8, learn=True,
+              practice=False, study=None, strategies=None):
+        """Review an agent task. Only an explicit model pipeline can serve adapters or train."""
+        if not callable(verify):
+            raise ValueError("independent verifier required")
+        if (pipeline is not None or session is not None) and (not isinstance(session, str) or not session.strip()):
+            raise ValueError("model routing requires a nonempty session")
         if type(learn) is not bool or type(frames) is not int or not 1 <= frames <= 32:
             raise ValueError("expected 1-32 frames")
         if type(practice) is not bool:
             raise ValueError("invalid practice setting")
-        if practice:
-            learn, ticket = False, None
-            answer, served = pipeline.probe(session, question) if pipeline is not None else (None, False)
-        else:
-            answer, ticket = pipeline.predict(session, question) if pipeline is not None else (None, None)
-            served = answer is not None or ticket is not None
+        learn = learn and not practice
+        self.last_usage = {}
+        answer, ticket, served = None, None, False
+        if pipeline is not None:
+            if practice:
+                answer, served = pipeline.probe(session, question)
+            else:
+                answer, ticket = pipeline.predict(session, question)
+                served = answer is not None or ticket is not None
         task = None
         clean = True
         if not served:
@@ -189,8 +287,9 @@ class Xihe:
             task = self.submit(prompt)
             try:
                 result = self.run(frames)
+                self.last_usage = result.get("usage", {})
                 if result["task"] != task or result["status"] != "finished":
-                    raise RuntimeError("incomplete task")
+                    raise InferenceError("incomplete task")
             except Exception:
                 # An exhausted frame budget must not keep this session busy.
                 try:
@@ -200,9 +299,14 @@ class Xihe:
                 raise
             answer = result["answer"]
             clean = result.get("clean") is True
-        accepted = False if answer is None else verify(question, answer)
-        if type(accepted) is not bool:
-            raise ValueError("verification must return a boolean")
+        try:
+            accepted = False if answer is None else verify(question, answer)
+            if type(accepted) is not bool:
+                raise ValueError("verification must return a boolean")
+        except Exception:
+            if ticket is not None and callable(getattr(pipeline, "discard_review", None)):
+                pipeline.discard_review(ticket)
+            raise
         accepted = accepted and clean
         if not practice and task is not None:
             self.feedback(task, accepted)
@@ -215,14 +319,15 @@ class Xihe:
                 # Verification may span a rollout change. Keep the result without scoring a new release.
                 pass
         captured = False
-        if not practice and learn and not accepted and study is not None:
+        if learn and not accepted and study is not None:
             study.learn_from_failure(question)
         if learn and pipeline is not None:
-            captured = pipeline.capture(question, answer, accepted=accepted and clean, online=True)
+            captured = pipeline.capture(question, answer, accepted=accepted, online=True)
             pipeline.schedule()
         return dict(answer=answer, accepted=accepted, captured=captured, task=task)
 
     def rollback(self):
+        """Revert the agent's active tool strategy. Model releases use pipeline.rollback()."""
         return self.runtime("rollback")
 
     def reset(self):

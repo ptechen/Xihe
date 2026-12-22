@@ -38,8 +38,9 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install numpy==2.0.2
       - run: echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
-      - run: cargo build --locked -p xihe-ecs-agent --features postgres --example failover --example produce --bin xihe-mcp
-      - run: XIHE_TEST_CLUSTER=1 python3 -B sdk/python/test_xihe.py
+      - run: cargo build --locked -p xihe-ecs-agent --features postgres,openai --example failover --example produce --bin xihe-mcp
+      - run: XIHE_TEST_CLUSTER=1 XIHE_TEST_INFERENCE=1 python3 -S -B sdk/python/test_xihe.py
+      - run: XIHE_TEST_INFERENCE=1 python3 -S -B sdk/python/test_evolution.py
       - run: python3 -B -W error sdk/python/test_training.py
       - run: python3 -B scripts/test_acceptance.py
       - run: python3 -B sdk/python/test_autonomy.py

@@ -132,6 +132,10 @@ impl WorkflowHistory {
     pub(crate) fn matches(&self, draft: &SkillWorkflow) -> bool {
         self.versions.back().is_some_and(|v| v.1 == *draft)
     }
+    pub(crate) fn checked_flow(&self) -> Option<&SkillWorkflow> {
+        let (id, flow) = self.versions.back()?;
+        self.checked.contains(id).then_some(flow)
+    }
 
     /// 保存新版本，保留最近 keep 个版本，至少一个。
     pub fn publish(&mut self, workflow: SkillWorkflow, keep: usize) -> u64 {
@@ -275,6 +279,47 @@ pub struct WorkflowCase {
     pub expected: Vec<(String, Value, ToolOutcome)>,
 }
 
+/// 仅返回失败类别和步骤位置，留出集的所有值及标识都留在宿主。
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[cfg_attr(feature = "persist", derive(serde::Deserialize))]
+pub(crate) enum WorkflowRejection {
+    InvalidProgram,
+    InvalidFixtures,
+    InvalidInputs,
+    WrongStep(usize),
+    WrongArguments(usize),
+    Incomplete,
+    MissingCoverage,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "persist", derive(serde::Deserialize))]
+pub(crate) struct Repair {
+    reason: WorkflowRejection,
+    bindings: Vec<(String, BTreeMap<String, String>)>,
+}
+
+impl Repair {
+    pub(crate) fn new(reason: WorkflowRejection, program: Option<&SkillWorkflow>) -> Self {
+        let bindings = program
+            .into_iter()
+            .flat_map(|p| &p.steps)
+            .map(|step| {
+                let inputs = step
+                    .arguments
+                    .iter()
+                    .filter_map(|(name, arg)| match arg {
+                        Argument::Input(path) => Some((name.clone(), path.clone())),
+                        Argument::Literal(_) => None,
+                    })
+                    .collect();
+                (step.tool.clone(), inputs)
+            })
+            .collect();
+        Self { reason, bindings }
+    }
+}
+
 impl WorkflowHistory {
     /// 在不触发真实工具的条件下验证每个步骤和恢复分支。
     /// 至少两个独立样本全部通过且覆盖所有分支才发布。失败时保留旧版本。
@@ -285,9 +330,23 @@ impl WorkflowHistory {
         cases: &[WorkflowCase],
         keep: usize,
     ) -> Option<u64> {
+        self.validate_and_publish(flow, registry, cases, keep).ok()
+    }
+
+    pub(crate) fn validate_and_publish(
+        &mut self,
+        flow: SkillWorkflow,
+        registry: &ToolRegistry,
+        cases: &[WorkflowCase],
+        keep: usize,
+    ) -> Result<u64, WorkflowRejection> {
+        use WorkflowRejection::*;
         use std::collections::BTreeSet;
-        if cases.len() < 2 || flow.steps.iter().any(|s| !registry.is_readonly(&s.tool)) {
-            return None;
+        if cases.len() < 2 {
+            return Err(InvalidFixtures);
+        }
+        if flow.steps.iter().any(|s| !registry.is_readonly(&s.tool)) {
+            return Err(InvalidProgram);
         }
         let mut ids = BTreeSet::new();
         let mut passed = BTreeSet::new();
@@ -295,17 +354,25 @@ impl WorkflowHistory {
         let mut sandbox = Self::default();
         sandbox.publish(flow.clone(), 1);
         for case in cases {
-            if !ids.insert(case.id.trim()) {
-                return None;
+            if case.id.trim().is_empty() || !ids.insert(case.id.trim()) {
+                return Err(InvalidFixtures);
             }
-            let mut run = sandbox.start(&case.id, &case.inputs, registry)?;
+            let mut run = sandbox
+                .start(&case.id, &case.inputs, registry)
+                .ok_or(InvalidInputs)?;
             for (name, args, outcome) in &case.expected {
                 let Route::Step(i) = run.route() else {
-                    return None;
+                    return Err(Incomplete);
                 };
-                let call = run.proposal()?.clone();
-                if call.name != *name || call.arguments != *args || !run.observe(&call, outcome) {
-                    return None;
+                let call = run.proposal().ok_or(InvalidProgram)?.clone();
+                if call.name != *name {
+                    return Err(WrongStep(i));
+                }
+                if call.arguments != *args {
+                    return Err(WrongArguments(i));
+                }
+                if !run.observe(&call, outcome) {
+                    return Err(InvalidProgram);
                 }
                 let step = &flow.steps[i];
                 if outcome.ok
@@ -320,7 +387,7 @@ impl WorkflowHistory {
                 }
             }
             if run.route() != Route::Passed {
-                return None;
+                return Err(Incomplete);
             }
         }
         if passed.len() != flow.steps.len()
@@ -330,11 +397,11 @@ impl WorkflowHistory {
                 .enumerate()
                 .any(|(i, s)| s.recovery != Route::Failed && !recovered.contains(&i))
         {
-            return None;
+            return Err(MissingCoverage);
         }
         let id = self.publish(flow, keep);
         self.checked.insert(id);
-        Some(id)
+        Ok(id)
     }
 }
 
@@ -413,13 +480,35 @@ impl<'a> SkillCompiler<'a> {
         service: &crate::LlmService,
         spec: &str,
     ) -> Option<SkillWorkflow> {
+        self.revise(service, spec, &[], None).await
+    }
+
+    pub(crate) async fn revise(
+        &self,
+        service: &crate::LlmService,
+        spec: &str,
+        traces: &[Skill],
+        failure: Option<&Repair>,
+    ) -> Option<SkillWorkflow> {
         use crate::agent_llm::{ChatMessage, FinishReason};
         if spec.trim().is_empty() || spec.len() > 16384 || self.allowed.is_empty() {
             return None;
         }
-        let prompt = serde_json::json!({"allowed":self.allowed,"spec":spec,"max_steps":MAX_STEPS});
+        let paths: Vec<_> = traces
+            .iter()
+            .map(Skill::tools)
+            .filter(|tools| tools.iter().all(|name| self.allowed.contains(name)))
+            .take(8)
+            .collect();
+        let failure = failure.filter(|r| {
+            r.bindings
+                .iter()
+                .all(|(name, _)| self.allowed.contains(name))
+        });
+        let prompt = serde_json::json!({"allowed":self.allowed,"spec":spec,"max_steps":MAX_STEPS,
+            "verified_tool_paths":paths,"previous_failure":failure});
         let answer=tokio::time::timeout(std::time::Duration::from_secs(30),service.client().complete(vec![
-            ChatMessage::system("Return only a JSON array. Each step has tool (allowed name), inputs (map argument names to JSON pointers in input), optional expect [pointer,value], pass (true to finish on success, otherwise proceed), recover (zero-based forward index for failure). Never call tools."),
+            ChatMessage::system("Return only a JSON array. Each step has tool (allowed name), inputs (map argument names to JSON pointers in input), optional expect [pointer,value], pass (true to finish on success, otherwise proceed), recover (zero-based forward index for failure). Use verified paths as examples. If previous_failure is present, correct the rejected bindings and branches. Never call tools."),
             ChatMessage::user(prompt.to_string())])).await.ok()?.ok()?;
         if !answer.tool_calls.is_empty()
             || !matches!(answer.finish_reason, None | Some(FinishReason::Stop))

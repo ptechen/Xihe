@@ -240,6 +240,74 @@ async fn generated_program_requires_independent_sandbox_cases() {
 }
 
 #[tokio::test]
+async fn training_sink_receives_only_approved_pairs_and_cannot_veto_agent_feedback() {
+    use std::sync::{Arc, Mutex};
+    use xihe_ecs_agent::ecs_schedule::SysResult;
+
+    #[derive(Default)]
+    struct OfflineQueue(Mutex<Vec<TrainingSample>>);
+    impl TrainingSink for OfflineQueue {
+        fn record(&self, sample: TrainingSample) -> SysResult {
+            self.0.lock().unwrap().push(sample);
+            Err("queue unavailable".into())
+        }
+    }
+
+    let questions: Vec<_> = (0..100).map(|i| format!("sensitive {i}")).collect();
+    let train: Vec<_> = questions
+        .iter()
+        .filter(|q| Corpus::partition(q) == Partition::Train)
+        .take(4)
+        .collect();
+    let holdout = questions
+        .iter()
+        .find(|q| Corpus::partition(q) == Partition::Holdout)
+        .unwrap();
+    let filtered = holdout.clone();
+    let public = (0..100)
+        .map(|i| format!("public {i}"))
+        .find(|q| Corpus::partition(q) == Partition::Train)
+        .unwrap();
+    let sanitized = public.clone();
+    let sink = Arc::new(OfflineQueue::default());
+    let system = LearningSystem::new()
+        .with_evaluator(|_, _, a| {
+            Some(if a == "rejected" {
+                Feedback::Rejected
+            } else {
+                Feedback::Accepted
+            })
+        })
+        .with_training_sink(sink.clone(), move |_, q, a| {
+            assert_ne!(q, filtered);
+            match a {
+                "private" => None,
+                "remapped" => Some((filtered.clone(), "label".into())),
+                "approved" => Some((sanitized.clone(), "label".into())),
+                _ => panic!("unapproved answer reached redaction"),
+            }
+        });
+    let provider = MockProvider::with_script(
+        ["held", "rejected", "private", "remapped", "approved"].map(Reply::text),
+    );
+    let mut builder = AgentRuntime::configure(LlmService::from_provider(provider), tools());
+    let id = builder
+        .register(ReactAgent::new("reader", ""), Learning::new(), profile())
+        .unwrap();
+    let mut runtime = builder.learning(system).build().await.unwrap();
+    for question in std::iter::once(holdout).chain(train) {
+        runtime.submit(id, question).unwrap();
+        runtime.run(4).await.unwrap();
+    }
+    let stats = runtime.app().world().get::<Learning>(id).unwrap().stats();
+    assert_eq!((stats.reviewed, stats.accepted), (5, 4));
+    let received = sink.0.lock().unwrap();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].question, public);
+    assert_eq!(received[0].answer, "label");
+}
+
+#[tokio::test]
 async fn repaired_answers_are_partitioned_by_the_original_question() {
     let sample = |group| {
         (0..100)

@@ -47,10 +47,12 @@ mod meta;
 pub(crate) use meta::Routing;
 mod mining;
 pub use automation::WorkflowSystem;
-pub use meta::{MetaRouter, MetaTrial, Strategy};
+pub use meta::{MetaRouter, MetaTrial, ModelPrice, RoutingCosts, Strategy};
 mod team;
 pub use knowledge::{Claim, Recall, Scope, SemanticIndex};
-pub use layers::{Fact, Procedure, WorkingMemory};
+pub use layers::{
+    Fact, MigrationReport, MigrationVerifier, PriorEvidence, Procedure, WorkingMemory,
+};
 pub use team::{TeamExchange, TeamFormation, TeamLibrary, TeamReport, TeamSystem};
 
 use std::collections::VecDeque;
@@ -66,6 +68,7 @@ use crate::agent_runtime::{App, Plugin};
 use crate::agent_skill::{Skill, ToolTrace};
 use crate::ecs_core::{Entity, Shard};
 use crate::ecs_schedule::{Access, SysResult, System, SystemContext, SystemSpec};
+use crate::model_evolution::{TrainingBridge, TrainingSink};
 
 /// 每个实体独立配置。除发现次数外，零值按一处理。
 #[derive(Clone, Debug)]
@@ -1050,11 +1053,76 @@ impl Learning {
 /// 验收器在释放 ECS 视图后执行。返回 None 时，宿主可以稍后提交反馈。
 pub type Evaluator = dyn Fn(Entity, &Experience, &str) -> Option<Feedback> + Send + Sync;
 
+/// 宿主提供的独立验收器。在 ECS 视图外执行，不保存原始问题和回答。
+pub trait AnswerVerifier: Send + Sync {
+    /// 稳定的独立来源名，同一组中不可重复。
+    fn name(&self) -> &str;
+    /// 必选验收器拒绝时否决，弃权时不能通过。
+    fn required(&self) -> bool {
+        false
+    }
+    /// 只在能够独立判断时投票。无法判定或验收器不可用时返回 None。
+    fn verify(
+        &self,
+        entity: Entity,
+        sample: &Experience,
+        question: &str,
+        answer: &str,
+    ) -> Option<bool>;
+}
+
+#[derive(Clone)]
+enum Assessment {
+    Single(Arc<Evaluator>),
+    Panel {
+        checks: Vec<Arc<dyn AnswerVerifier>>,
+        quorum: usize,
+    },
+}
+impl Assessment {
+    fn evaluate(
+        &self,
+        id: Entity,
+        sample: &Experience,
+        question: Option<&str>,
+        answer: &str,
+    ) -> Option<Feedback> {
+        match self {
+            Self::Single(check) => check(id, sample, answer),
+            Self::Panel { checks, quorum } => {
+                let question = question?;
+                let (mut yes, mut no) = (0, 0);
+                let mut required_passed = true;
+                for check in checks {
+                    match check.verify(id, sample, question, answer) {
+                        Some(true) => yes += 1,
+                        Some(false) if check.required() => return Some(Feedback::Rejected),
+                        Some(false) => no += 1,
+                        None if check.required() => required_passed = false,
+                        None => {}
+                    }
+                }
+                if no >= *quorum {
+                    Some(Feedback::Rejected)
+                } else if required_passed && yes >= *quorum {
+                    Some(if sample.tool_errors == 0 && sample.spend.denied == 0 {
+                        Feedback::Accepted
+                    } else {
+                        Feedback::Rejected
+                    })
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
 /// 在 ReAct 之后、重用或回收实体之前采集终态。也可通过 [`App::add`] 作为插件安装。
 #[derive(Clone, Default)]
 pub struct LearningSystem {
-    evaluator: Option<Arc<Evaluator>>,
-    training: Option<Arc<dyn Fn(Entity, &Experience, &str, &str) + Send + Sync>>,
+    evaluator: Option<Assessment>,
+    training: Option<TrainingBridge>,
     extractor: Option<Arc<dyn Fn(Entity, &Experience, &str) -> Vec<Claim> + Send + Sync>>,
     revisions: [Option<Arc<()>>; Shard::COUNT],
     trials: [std::collections::BTreeSet<Entity>; Shard::COUNT],
@@ -1068,32 +1136,26 @@ impl LearningSystem {
         Self::default()
     }
 
-    /// 显式启用自动采集。仅把同步验收通过、无工具错误且来自训练分区的问答交给宿主脱敏。
-    /// 返回 None 时丢弃该项，脱敏结果会再次执行分区、去重和冲突检查。
-    pub fn with_training_corpus(
+    /// 启用可选的模型进化层。仅将同步验收通过且无工具错误、无拒绝记录的训练分区问答交给宿主脱敏。
+    /// 返回 None 时丢弃该项，脱敏后的问题也须属于训练分区。每次配置替换前一个接收端。
+    pub fn with_training_sink(
         mut self,
+        sink: Arc<dyn TrainingSink>,
+        redact: impl Fn(Entity, &str, &str) -> Option<(String, String)> + Send + Sync + 'static,
+    ) -> Self {
+        self.training = Some(TrainingBridge {
+            sink,
+            redact: Arc::new(redact),
+        });
+        self
+    }
+    /// 将脱敏样本写入内置语料库，由语料库检查重复和冲突。
+    pub fn with_training_corpus(
+        self,
         corpus: Arc<std::sync::Mutex<crate::Corpus>>,
         redact: impl Fn(Entity, &str, &str) -> Option<(String, String)> + Send + Sync + 'static,
     ) -> Self {
-        self.training = Some(Arc::new(move |id, e, q, a| {
-            if e.tool_errors != 0
-                || e.spend.denied != 0
-                || crate::Corpus::partition(q) != crate::Partition::Train
-            {
-                return;
-            }
-            if let Some((question, answer)) = redact(id, q, a) {
-                match corpus.lock() {
-                    Ok(mut data) => {
-                        if data.capture(e, &question, &answer).is_err() {
-                            tracing::warn!("training sample rejected")
-                        }
-                    }
-                    Err(_) => tracing::warn!("training corpus unavailable"),
-                }
-            }
-        }));
-        self
+        self.with_training_sink(corpus, redact)
     }
     /// 从已通过独立验收的答案抽取事实。回调在 ECS 视图之外运行。
     pub fn with_extractor(
@@ -1109,8 +1171,31 @@ impl LearningSystem {
         mut self,
         evaluator: impl Fn(Entity, &Experience, &str) -> Option<Feedback> + Send + Sync + 'static,
     ) -> Self {
-        self.evaluator = Some(Arc::new(evaluator));
+        self.evaluator = Some(Assessment::Single(Arc::new(evaluator)));
         self
+    }
+
+    /// 默认单一验收器可由独立交叉验收替换。门槛必须严格过半，未决任务留给宿主复核。
+    pub fn with_verifiers(
+        mut self,
+        checks: Vec<Arc<dyn AnswerVerifier>>,
+        quorum: usize,
+    ) -> SysResult<Self> {
+        let mut names = std::collections::BTreeSet::new();
+        if checks.len() < 2
+            || quorum <= checks.len() / 2
+            || quorum > checks.len()
+            || checks
+                .iter()
+                .any(|v| v.name().trim().is_empty() || !names.insert(v.name().trim()))
+        {
+            return Err(crate::ecs_schedule::SystemError::new(
+                "learning",
+                "invalid verifier panel or quorum",
+            ));
+        }
+        self.evaluator = Some(Assessment::Panel { checks, quorum });
+        Ok(self)
     }
 }
 
@@ -1183,11 +1268,15 @@ impl System for LearningSystem {
                         && self.evaluator.is_some()
                         && let Some(answer) = agent.answer()
                     {
-                        let question = self
-                            .training
-                            .as_ref()
-                            .and_then(|_| agent.conversation().task_question())
-                            .map(str::to_owned);
+                        let question = if matches!(self.evaluator, Some(Assessment::Panel { .. }))
+                            || (self.training.is_some()
+                                && sample.tool_errors == 0
+                                && sample.spend.denied == 0)
+                        {
+                            agent.conversation().task_question().map(str::to_owned)
+                        } else {
+                            None
+                        };
                         checks.push((entity, sample.clone(), answer.to_owned(), question));
                     }
                 });
@@ -1195,8 +1284,10 @@ impl System for LearningSystem {
             })
             .await;
         if let Some(evaluate) = &self.evaluator {
-            for (entity, mut sample, answer, question) in checks {
-                if let Some(feedback) = evaluate(entity, &sample, &answer) {
+            for (entity, sample, answer, question) in checks {
+                if let Some(feedback) =
+                    evaluate.evaluate(entity, &sample, question.as_deref(), &answer)
+                {
                     let claims = match (&self.extractor, feedback) {
                         (Some(extract), Feedback::Accepted) => extract(entity, &sample, &answer),
                         _ => Vec::new(),
@@ -1218,10 +1309,9 @@ impl System for LearningSystem {
                         .await;
                     if recorded
                         && feedback == Feedback::Accepted
-                        && let (Some(sink), Some(q)) = (&self.training, question)
+                        && let (Some(bridge), Some(q)) = (&self.training, question)
                     {
-                        sample.feedback = Some(feedback);
-                        sink(entity, &sample, &q, &answer);
+                        bridge.capture(entity, &q, &answer);
                     }
                 }
             }

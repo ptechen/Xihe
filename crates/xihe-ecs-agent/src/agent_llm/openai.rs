@@ -139,9 +139,23 @@ impl OpenAiProvider {
 
     /// 固定到用户选择的服务，不跟随重定向。连接本机服务时可绕过系统代理。
     pub fn fixed_endpoint(config: OpenAiConfig, bypass_proxy: bool) -> Result<Self, LlmError> {
+        Self::fixed_endpoint_with_ca(config, bypass_proxy, None)
+    }
+
+    /// 可选地信任宿主指定的私有 PEM 根证书，保留主机名校验和禁止重定向的限制。
+    pub fn fixed_endpoint_with_ca(
+        config: OpenAiConfig,
+        bypass_proxy: bool,
+        ca: Option<&[u8]>,
+    ) -> Result<Self, LlmError> {
         let mut builder = reqwest::Client::builder()
             .connect_timeout(config.timeout)
             .redirect(reqwest::redirect::Policy::none());
+        if let Some(pem) = ca {
+            let root = reqwest::Certificate::from_pem(pem)
+                .map_err(|_| LlmError::config("invalid root certificate"))?;
+            builder = builder.add_root_certificate(root);
+        }
         if bypass_proxy {
             builder = builder.no_proxy();
         }
