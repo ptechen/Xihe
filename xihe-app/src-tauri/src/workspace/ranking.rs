@@ -3,7 +3,7 @@ use super::*;
 use std::{collections::HashSet, time::Duration};
 use xihe_ecs_agent::agent_memory::HashingEmbedder;
 
-fn terms(text: &str) -> HashMap<String, u32> {
+pub(super) fn terms(text: &str) -> HashMap<String, u32> {
     let mut result = HashMap::new();
     for word in text
         .split(|c: char| !c.is_alphanumeric())
@@ -19,22 +19,18 @@ fn terms(text: &str) -> HashMap<String, u32> {
     result
 }
 
-pub(super) fn rank<'a>(
+pub(super) fn notes<'a>(
     entries: &'a [Knowledge],
     query: &str,
     dense: &HashMap<String, f32>,
 ) -> Vec<&'a Knowledge> {
-    let command = query
-        .split_whitespace()
-        .next()
-        .and_then(|s| s.strip_prefix('/'));
     let query = query.to_lowercase();
     let q = terms(&query);
     let encoder = HashingEmbedder::new(1024).with_trigram_weight(1.);
     let embedded = encoder.features(&query);
     let docs: Vec<_> = entries
         .iter()
-        .filter(|e| e.active && !e.body.is_empty())
+        .filter(|e| !e.skill && e.active && !e.body.is_empty())
         .map(|e| {
             let text = format!("{} {}", e.title, e.body).to_lowercase();
             let tokens = terms(&text);
@@ -65,9 +61,7 @@ pub(super) fn rank<'a>(
             .sum();
         let lexical = embedded.cosine(&encoder.features(&text)) as f32;
         let semantic = dense.get(&e.id).copied().unwrap_or_default();
-        let score = if e.skill && command == Some(e.title.as_str()) {
-            4.
-        } else if query.contains(&e.title.to_lowercase()) {
+        let score = if query.contains(&e.title.to_lowercase()) {
             3.
         } else if e.pinned {
             2.
@@ -79,7 +73,7 @@ pub(super) fn rank<'a>(
         }
     }
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-    ranked.into_iter().take(5).map(|(_, e)| e).collect()
+    ranked.into_iter().map(|(_, e)| e).collect()
 }
 
 pub(super) fn endpoint(config: &str) -> Option<(u16, &str)> {

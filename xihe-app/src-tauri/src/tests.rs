@@ -63,14 +63,17 @@ async fn isolation_and_skill_files() {
         .await
         .unwrap();
     let snap: Snapshot = serde_json::from_value(response).unwrap();
-    let tools = Toolbox::load(
-        &Market::new(dir.path().join("app")),
-        &[(snap.data.addons[0].clone(), json!({}))],
-        "main",
-        "test",
-    )
-    .await
-    .unwrap();
+    let mut tools = Toolbox::default();
+    let addon = &snap.data.addons[0];
+    tools
+        .activate(
+            &Market::new(dir.path().join("app")),
+            addon,
+            &addon.index[0],
+            true,
+            true,
+        )
+        .unwrap();
     let read = |name: &str| {
         ToolCall::new(
             "id",
@@ -166,7 +169,7 @@ async fn agent_model_plugin_round_trip() {
             let (mut conn, _) = addr.accept().await.unwrap();
             let body = read_request(&mut conn).await;
             assert!(
-                body["messages"][0]["content"]
+                !body["messages"][0]["content"]
                     .as_str()
                     .unwrap()
                     .contains("待评审")
@@ -292,18 +295,22 @@ async fn bundles_are_data_only_and_path_scoped() {
     let addon = snapshot.data.addons[0].clone();
     assert_eq!(addon.skills, ["brief"]);
     let market = Market::new(root.join("workspace"));
-    let addons = [(addon, json!({}))];
-    let silent = Toolbox::load(&market, &addons, "main", "hello")
-        .await
-        .unwrap();
-    assert!(silent.prompt.is_empty());
-    assert!(
-        Toolbox::load(&market, &addons, "main", "/brief hello")
-            .await
+    use crate::workspace::{Recall, SkillCatalog};
+    let prompt = |query: &str| {
+        let catalog = SkillCatalog::build(Desk::default(), [&addon], query).unwrap();
+        catalog
+            .resolve(
+                query,
+                &mut Turn::default(),
+                &Default::default(),
+                &market,
+                &mut Toolbox::default(),
+                true,
+            )
             .unwrap()
-            .prompt
-            .contains("explicit only")
-    );
+    };
+    assert!(prompt("hello").is_empty());
+    assert!(prompt("/brief hello").contains("explicit only"));
     fs::write(
         package.join("plugin.json"),
         r#"{"name":"sample","skills":["../workspace"]}"#,
@@ -363,9 +370,12 @@ async fn official_sdk_tool() {
         })
         .await
         .unwrap();
-    assert_eq!(snap["data"]["addons"][0]["tools"], json!(["echo"]));
+    assert_eq!(
+        snap["data"]["agents"][0]["bindings"][&addon.id]["registered"],
+        json!(["echo"])
+    );
     let market = Market::new(dir.path().join("workspace"));
-    let tools = Toolbox::load(&market, &[(addon.clone(), json!({}))], "main", "test")
+    let tools = Toolbox::load(&market, &[(addon.clone(), json!({}))], "main")
         .await
         .unwrap();
     let response = tools
@@ -397,7 +407,7 @@ async fn live_clawhub_tool() {
     })
     .await
     .unwrap();
-    let tools = Toolbox::load(&Market::new(root), &[(addon, json!({}))], "main", "test")
+    let tools = Toolbox::load(&Market::new(root), &[(addon, json!({}))], "main")
         .await
         .unwrap();
     let result = tools

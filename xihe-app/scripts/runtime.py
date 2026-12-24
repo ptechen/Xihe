@@ -269,8 +269,13 @@ def test(root, port):
         call("background", enabled=True)
         config = {"base": f"http://127.0.0.1:{port}/v1", "name": "mock"}
         model = call("save_model", model=config, key="")["data"]["models"][0]["id"]
+        for file, body in [("SOUL.md", "公开角色"), ("MEMORY.md", "个人笔记")]:
+            call("save_agent_file", agent="main", file=file, previous="", body=body)
+        role = call("read_agent_file", agent="main", file="SOUL.md")
+        assert Path(role["directory"]).resolve() == (root / "agents/main").resolve()
         key = create("first")["id"]
         t = state(key, "approval")
+        assert "公开角色" in t["question"] and "个人笔记" not in t["question"]
         try:
             call("delete", kind="model", id=model)
         except AssertionError as e:
@@ -311,8 +316,9 @@ def test(root, port):
         decide(t, "accept")
         state(other["id"], "accepted")
         peer = call(
-            "save_agent", agent={"name": "reviewer", "model": model, "prompt": "协作"}
+            "save_agent", agent={"name": "reviewer", "model": model}
         )["data"]["agents"][-1]["id"]
+        call("save_agent_file", agent=peer, file="AGENTS.md", previous="", body="协作")
         addon = call(
             "install", plugin=True, source="xihe:clock", trusted=True, icon=None
         )["data"]["addons"][0]["id"]
@@ -366,6 +372,9 @@ def test(root, port):
         room = call("send", agent="main", room="", text="Mars")
         wait(lambda: room not in call("load")["busy"])
         assert "红色星球" in requests[-1]["messages"][0]["content"]
+        assert "个人笔记" in requests[-1]["messages"][0]["content"]
+        assert "个人笔记" not in library.read_text()
+        assert not (root / "agents/main/BOOTSTRAP.md").read_text()
         assert "协作" not in str(requests[-2]["input"])
         node_fixture(root, port)
         if os.environ.get("XIHE_TOOL_TEST"):

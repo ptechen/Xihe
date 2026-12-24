@@ -9,6 +9,8 @@ repository.workspace = true
 readme = "../../README.md"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+base64 = { version = "0.22", optional = true }
 unicase = { version = "2.10", optional = true }
 subtle = { version = "2.6", optional = true }
 uuid = { version = "1", features = ["v4", "v5"], optional = true }
@@ -48,7 +50,7 @@ host = ["persist", "dep:reqwest", "dep:unicase"]
 desk = ["host", "tasks", "openai", "dep:axum", "tokio/net", "dep:subtle", "dep:uuid"]
 workbench = ["dep:axum", "openai", "anthropic", "persist", "tokio/net"]
 # Isolated task workspaces, independent acceptance and host-authorized processes.
-tasks = ["persist", "tokio/process", "dep:reqwest", "dep:yaml_serde", "dep:cap-std"]
+tasks = ["persist", "tokio/process", "dep:reqwest", "dep:base64", "dep:yaml_serde", "dep:cap-std"]
 # Re-export the batteries-included app/loop/plugins.
 std-driver = []
 # Host-selected Node executable running import-restricted WebAssembly.

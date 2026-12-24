@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="454" height="174" viewBox="0 0 454 174" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<defs>
+  <linearGradient id="tasksSrim" x2="1" y2="1"><stop offset="0%" stop-color="#e9360e"/><stop offset="20%" stop-color="#ff6334"/><stop offset="40%" stop-color="#f75b36"/><stop offset="60%" stop-color="#e9360e"/><stop offset="80%" stop-color="#ff6334"/><stop offset="100%" stop-color="#e9360e"/></linearGradient>
+  <linearGradient id="tasksSmetal" x2="1" y2="0.3"><stop offset="0%" stop-color="#fff8f3"/><stop offset="25%" stop-color="#ffac8e"/><stop offset="50%" stop-color="#ffe4d9"/><stop offset="75%" stop-color="#f77347"/><stop offset="100%" stop-color="#ffeadd"/></linearGradient>
+  <linearGradient id="tasksSframe" x2="0.32" y2="1"><stop offset="0%" stop-color="#ffd8c5"/><stop offset="25%" stop-color="#fff"/><stop offset="50%" stop-color="#fff7f3"/><stop offset="75%" stop-color="#ffdccb"/><stop offset="100%" stop-color="#ff9a71"/></linearGradient>
+  <linearGradient id="tasksSsheet" x2="0.61" y2="1"><stop offset="0%" stop-color="#fff"/><stop offset="33%" stop-color="#fff"/><stop offset="67%" stop-color="#fff7f2"/><stop offset="100%" stop-color="#fff0e7"/></linearGradient>
+  <linearGradient id="tasksSink" x2="0.12" y2="1"><stop offset="0%" stop-color="#e7360e"/><stop offset="50%" stop-color="#fd4716"/><stop offset="100%" stop-color="#ff7238"/></linearGradient>
+  <linearGradient id="tasksSside" x2="1" y2="0.08"><stop offset="0%" stop-color="#ff9675"/><stop offset="25%" stop-color="#fff1eb"/><stop offset="50%" stop-color="#fff"/><stop offset="75%" stop-color="#ffd6c7"/><stop offset="100%" stop-color="#ffb697"/></linearGradient>
+  <radialGradient id="tasksSbloom"><stop stop-color="#f98156" stop-opacity="0.28"/><stop offset="1" stop-color="#c8512b" stop-opacity="0"/></radialGradient>
+  <radialGradient id="tasksSpulse"><stop stop-color="#ff6334" stop-opacity="0.64"/><stop offset="1" stop-color="#f98156" stop-opacity="0"/></radialGradient>
+  <radialGradient id="tasksSmist"><stop stop-color="#fff" stop-opacity="1"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="tasksSwire" x1="0" x2="1"><stop stop-color="#f75b36"/><stop offset=".62" stop-color="#f75b36" stop-opacity=".7"/><stop offset="1" stop-color="#e9360e" stop-opacity="0"/></linearGradient>
+  <mask id="tasksSfade"><ellipse cy="89" rx="228" ry="87" fill="url(#tasksSmist)"/></mask>
+  <pattern id="tasksSgrid" width="44" height="24" patternUnits="userSpaceOnUse">
+    <path d="M0 0 44 24M0 24 44 0" stroke="#f75b36" stroke-opacity=".32" stroke-width=".6"/>
+    <circle cx="22" cy="12" r="1" fill="#f75b36"/>
+  </pattern>
+  <filter id="tasksSglow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="2.2"/></filter>
+  <g id="tasksSled"><circle r="10" fill="url(#tasksSpulse)" opacity=".68"/><circle r="1.7" fill="#ff6334"/><circle r=".8" fill="white"/></g>
+</defs>
+<g transform="translate(227 0)">
+<ellipse cy="92" rx="191" ry="79" fill="url(#tasksSbloom)" opacity=".62"/>
+<path d="M-227 0H227V174H-227Z" mask="url(#tasksSfade)" fill="url(#tasksSgrid)" opacity=".87"/>
+<g><path d="M29 54H74L105 37H162" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(105 37) scale(0.7)"/>
+    <path d="M31 68H89L107 58H136L155 48H191" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(136 58) scale(0.58)"/>
+    <path d="M22 80H115L143 95H199" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(115 80) scale(0.96)"/>
+    <path d="M27 108H89L104 116H166" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(104 116) scale(0.8)"/>
+    <path d="M23 131H68L86 141H129" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(68 131) scale(0.55)"/></g>
+<g transform="scale(-1 1)"><path d="M29 54H74L105 37H162" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(105 37) scale(0.7)"/>
+    <path d="M31 68H89L107 58H136L155 48H191" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(136 58) scale(0.58)"/>
+    <path d="M22 80H115L143 95H199" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(115 80) scale(0.96)"/>
+    <path d="M27 108H89L104 116H166" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(104 116) scale(0.8)"/>
+    <path d="M23 131H68L86 141H129" stroke="url(#tasksSwire)" stroke-width=".95" opacity=".88"/><use href="#tasksSled" transform="translate(68 131) scale(0.55)"/></g>
+<ellipse cy="137" rx="122" ry="36" fill="url(#tasksSbloom)"/>
+<g transform="translate(0 142)">
+  <ellipse rx="87" ry="15" stroke="#f75b36" stroke-width=".8" stroke-dasharray="1 4" opacity=".52"/>
+  <ellipse rx="73" ry="12" stroke="url(#tasksSrim)" stroke-width=".85" opacity=".68"/>
+  <ellipse rx="54" ry="7.5" stroke="#f75b36" stroke-width=".65" opacity=".52" fill="url(#tasksSbloom)"/>
+  <ellipse rx="40" ry="7.5" opacity=".8" fill="url(#tasksSpulse)"/>
+  <use href="#tasksSled" transform="translate(-73 0) scale(0.72)"/><use href="#tasksSled" transform="translate(73 0) scale(0.72)"/>
+</g>
+<defs>
+  <linearGradient id="tasksSbadge" x2="1" y2="1"><stop offset="0%" stop-color="#fff"/><stop offset="50%" stop-color="#fff8f3"/><stop offset="100%" stop-color="#ffe4d7"/></linearGradient>
+  <path id="tasksSbolt" d="M2.8-16.3 -11 1q-.9 1.4.7 1.4l8.5-.2-2.5 13q-.25 1.45 1 .37l14-18q1-1.3-.7-1.3l-8.4.2L4-16q.3-1.7-1.2-.3Z"/>
+  <path id="tasksSclip" d="M-19-4Q-19-7-16-7H-9a9 9 0 0 1 18 0h7q3 0 3 3V4q0 3-3 3H-16q-3 0-3-3Z"/>
+</defs>
+<g transform="translate(-7 80) matrix(1 -.105 -.155 .96 0 0)">
+  <rect x="-47" y="-48" width="88" height="111" rx="11" fill="url(#tasksSside)" stroke="url(#tasksSrim)" stroke-width="1.2"/>
+  <path d="M-46 0v40M-45 49v3q0 8 9 8h22" stroke="#f75b36" opacity=".8"/>
+  <rect x="-43" y="-52" width="88" height="111" rx="10" fill="url(#tasksSframe)" stroke="url(#tasksSrim)" stroke-width="1.7"/>
+  <rect x="-40.5" y="-49.5" width="83" height="106" rx="8" stroke="#f75b36" stroke-opacity=".53" stroke-width=".85"/>
+  <rect x="-35" y="-42" width="72" height="92" rx="5" fill="url(#tasksSsheet)" stroke="url(#tasksSrim)" stroke-width="1.15"/>
+  <path d="M-31-32v60" stroke="#f75b36" stroke-width=".8" opacity=".28"/>
+  <path d="M-30 44H12" stroke="#f75b36" opacity=".5" stroke-width=".9"/>
+  <g transform="translate(1 -44)">
+    <use href="#tasksSclip" y="2.5" fill="url(#tasksSside)" stroke="#e9360e" stroke-width="1.3"/>
+    <use href="#tasksSclip" fill="url(#tasksSmetal)" stroke="url(#tasksSrim)" stroke-width="1.3"/>
+    <path d="M-15-3H15M-14 3H14" stroke="#ff7040" stroke-width="1.3"/>
+    <circle cy="-7.1" r="3.4" fill="#ffe3d8" stroke="url(#tasksSink)" stroke-width="1.4"/>
+    <use href="#tasksSled" transform="translate(-16 5) scale(0.57)"/>
+  </g>
+  <g transform="translate(-28 -24)">
+    <rect width="14" height="14" rx="3.8" fill="#e9360e" fill-opacity=".11" stroke="url(#tasksSrim)" stroke-width="1.15"/>
+    <path d="M3.4 6.5 6.8 10 14.4 .9" stroke="#e9360e" stroke-width="3.6" filter="url(#tasksSglow)" opacity=".5"/>
+    <path d="M3.4 6.5 6.8 10 14.4 .9" stroke="url(#tasksSink)" stroke-width="2.55"/>
+    <rect x="22" y="2.7" rx="1.75" width="34" height="3.5" fill="url(#tasksSink)"/>
+    <rect x="22" y="10" rx=".9" width="25" height="1.8" fill="#f75b36" opacity=".64"/>
+  </g>
+  <g transform="translate(-28 0)">
+    <rect width="14" height="14" rx="3.8" fill="#e9360e" fill-opacity=".11" stroke="url(#tasksSrim)" stroke-width="1.15"/>
+    <path d="M3.4 6.5 6.8 10 14.4 .9" stroke="#e9360e" stroke-width="3.6" filter="url(#tasksSglow)" opacity=".5"/>
+    <path d="M3.4 6.5 6.8 10 14.4 .9" stroke="url(#tasksSink)" stroke-width="2.55"/>
+    <rect x="22" y="2.7" rx="1.75" width="25" height="3.5" fill="url(#tasksSink)"/>
+    <rect x="22" y="10" rx=".9" width="16" height="1.8" fill="#f75b36" opacity=".64"/>
+  </g>
+  <rect x="-28" y="24" width="14" height="14" rx="3.8" fill="#f75b36" fill-opacity=".04" stroke="#f75b36" stroke-opacity=".85" stroke-width="1.15"/>
+  <path d="M-5 28H10m-15 6H5" stroke="#f75b36" stroke-width="2.5" opacity=".65"/>
+  <use href="#tasksSled" transform="translate(-40 -46) scale(0.7)"/>
+  <use href="#tasksSled" transform="translate(41 -46) scale(0.67)"/>
+</g>
+<g transform="translate(38 106) rotate(8)">
+  <circle r="42" fill="url(#tasksSbloom)"/>
+  <circle cx="-2" cy="3.6" r="28" fill="url(#tasksSside)" stroke="url(#tasksSrim)" stroke-width="1.1"/>
+  <circle r="28" fill="url(#tasksSmetal)" stroke="url(#tasksSrim)" stroke-width="1.25"/>
+  <circle r="24.6" fill="url(#tasksSbadge)" stroke="url(#tasksSrim)" stroke-width="1.3"/>
+  <path d="M-21 0A21 21 0 0 1 17-12M21 0A21 21 0 0 1-17 12" stroke="#f75b36" opacity=".65" stroke-width=".95"/>
+  <ellipse rx="17" ry="22" fill="url(#tasksSbloom)" opacity=".7"/>
+  <use href="#tasksSbolt" fill="#e9360e" stroke="#e9360e" filter="url(#tasksSglow)" opacity="0.36" stroke-width="2.7"/>
+  <use href="#tasksSbolt" fill="url(#tasksSink)" stroke="#e9360e" stroke-width=".85"/>
+  <use href="#tasksSled" transform="translate(17 -21) scale(0.95)"/>
+</g>
+</g>
+</svg>

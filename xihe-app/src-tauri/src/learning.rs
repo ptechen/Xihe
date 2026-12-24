@@ -52,6 +52,70 @@ impl Default for Profile {
     }
 }
 
+/// Compare the actual strategy before and after settlement, including delayed
+/// feedback. A completed answer alone is never an acceptance signal.
+#[derive(PartialEq)]
+pub(crate) struct StrategySnapshot {
+    active: Option<u64>,
+    candidate: Vec<String>,
+    validations: usize,
+    rollbacks: u64,
+}
+
+impl Profile {
+    pub(crate) fn strategy(&self) -> StrategySnapshot {
+        let history = self.memory.evolution();
+        let candidate = history.candidate();
+        StrategySnapshot {
+            active: history.active().map(|s| s.version),
+            candidate: candidate
+                .map(|c| c.skill.tools().to_vec())
+                .unwrap_or_default(),
+            validations: candidate.map_or(0, |c| c.validations),
+            rollbacks: self.memory.stats().rollbacks,
+        }
+    }
+
+    pub(crate) fn transition(&self, old: StrategySnapshot, manual: bool) -> Option<RunEvent> {
+        let state = self.strategy();
+        if state == old {
+            return None;
+        }
+        let active = || {
+            self.memory
+                .evolution()
+                .active()
+                .map(|s| s.skill.tools().to_vec())
+                .unwrap_or_default()
+        };
+        let (change, tools) = if state.rollbacks > old.rollbacks {
+            (
+                if manual {
+                    StrategyChange::ManualRollback
+                } else {
+                    StrategyChange::RolledBack
+                },
+                active(),
+            )
+        } else if state.active != old.active {
+            (StrategyChange::Activated, active())
+        } else if state.candidate.is_empty() {
+            (StrategyChange::Discarded, old.candidate)
+        } else if state.candidate != old.candidate {
+            (StrategyChange::Candidate, state.candidate)
+        } else {
+            (StrategyChange::Validated, state.candidate)
+        };
+        Some(RunEvent::Strategy {
+            change,
+            evidence: self.memory.evolution().transition_evidence().to_vec(),
+            tools,
+            version: state.active,
+            validations: state.validations,
+        })
+    }
+}
+
 pub(crate) trait DesktopLearning {
     fn begin(&mut self) -> Option<HostTask>;
     fn finish(&mut self, task: HostTask, turn: &mut Turn);
@@ -66,10 +130,12 @@ impl DesktopLearning for Profile {
     }
 
     fn finish(&mut self, task: HostTask, turn: &mut Turn) {
+        let previous = self.strategy();
         if !self.paused
             && let Some(record) = self.memory.finish_host_task(task, turn.error.is_empty())
         {
             turn.experience = Some(record.sequence());
+            turn.trace.extend(self.transition(previous, false));
         }
     }
 
@@ -151,5 +217,76 @@ impl DesktopLearning for Profile {
             validations: stats.validations.unwrap_or(0),
             thresholds: stats.thresholds,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xihe_ecs_agent::agent_llm::{GenerationRequest, ToolDescriptor};
+
+    #[test]
+    fn strategy_events_follow_actual_validation_and_rollback() {
+        let mut profile = Profile {
+            paused: false,
+            memory: Learning::new(),
+        };
+        let mut events = vec![];
+        let request =
+            GenerationRequest::new("test").with_tool(ToolDescriptor::new("lookup", "read"));
+        for index in 0..6 {
+            let mut task = profile.begin().unwrap();
+            assert_eq!(
+                task.suggested_version(&request),
+                matches!(index, 3 | 4).then_some(1)
+            );
+            assert_eq!(
+                task.suggested_version(&GenerationRequest::new("test")),
+                None
+            );
+            task.guide(&mut request.clone());
+            assert_eq!(task.suggested_version(&request), None);
+            task.record_tool("lookup", true);
+            let mut turn = Turn::default();
+            profile.finish(task, &mut turn);
+            let before = profile.strategy();
+            let review = if matches!(index, 3 | 4) {
+                Review::Unhelpful
+            } else {
+                Review::Helpful
+            };
+            profile.review(turn.experience.unwrap(), review).unwrap();
+            events.extend(profile.transition(before, false));
+        }
+        let evidence: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::Strategy { evidence, .. } => Some(evidence.as_slice()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(evidence, [&[1, 2][..], &[3][..], &[4, 5][..]]);
+        assert!(
+            matches!(
+                &events[..],
+                [
+                    RunEvent::Strategy {
+                        change: StrategyChange::Candidate,
+                        ..
+                    },
+                    RunEvent::Strategy {
+                        change: StrategyChange::Activated,
+                        version: Some(1),
+                        ..
+                    },
+                    RunEvent::Strategy {
+                        change: StrategyChange::RolledBack,
+                        version: None,
+                        ..
+                    },
+                ]
+            ),
+            "{events:?}"
+        );
     }
 }

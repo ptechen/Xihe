@@ -14,6 +14,7 @@ pub trait HostLearning {
 pub struct HostTask {
     member: Arc<()>,
     trial: Trial,
+    version: Option<u64>,
     start: Instant,
     errors: usize,
     spend: Spend,
@@ -23,6 +24,7 @@ impl HostLearning for Learning {
     fn begin_host_task(&mut self) -> HostTask {
         HostTask {
             member: self.member.clone(),
+            version: self.evolution().active().map(|s| s.version),
             trial: self.start_trial(self.started + 1, false, || ""),
             start: Instant::now(),
             errors: 0,
@@ -49,6 +51,15 @@ impl HostLearning for Learning {
 }
 
 impl HostTask {
+    /// 下一次 guide 会实际建议的策略版本。任务启动后切换版本不影响此值。
+    pub fn suggested_version(&self, request: &GenerationRequest) -> Option<u64> {
+        self.trial
+            .suggestion
+            .as_ref()
+            .filter(|skill| self.spend.turns == 0 && skill.visible(&request.tools))
+            .and(self.version)
+    }
+
     /// 在每轮独立构建的请求上添加提示。仅首轮可建议所有步骤都可用的流程。
     pub fn guide(&mut self, request: &mut GenerationRequest) {
         if let Some(text) = Learning::trial_advice(&self.trial, self.spend.turns, request) {
@@ -102,12 +113,14 @@ mod tests {
             run(&mut memory, task, Feedback::Accepted);
         }
         assert!(memory.evolution().candidate().is_some());
+        assert_eq!(memory.evolution().transition_evidence(), &[2, 3]);
         run(&mut memory, delayed, Feedback::Accepted);
         assert!(memory.evolution().active().is_none());
         assert_eq!(memory.experiences().front().unwrap().sequence(), 1);
         let fresh = memory.begin_host_task();
         run(&mut memory, fresh, Feedback::Accepted);
         assert!(memory.evolution().active().is_some());
+        assert_eq!(memory.evolution().transition_evidence(), &[4]);
 
         let mut hidden = GenerationRequest::new("model");
         memory.begin_host_task().guide(&mut hidden);
@@ -121,7 +134,11 @@ mod tests {
         let mut next = available;
         task.guide(&mut next);
         assert!(next.messages.is_empty());
+        let frozen = memory.begin_host_task();
         assert!(memory.rollback());
+        assert!(memory.evolution().transition_evidence().is_empty());
+        assert_eq!(frozen.suggested_version(&next), Some(1));
+        assert_eq!(memory.begin_host_task().suggested_version(&next), None);
         run(&mut memory, task, Feedback::Accepted);
         assert!(memory.evolution().active().is_none());
         assert!(memory.experiences().back().unwrap().reused);

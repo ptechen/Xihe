@@ -2,7 +2,7 @@
 
 ## macOS 桌面端
 
-[桌面端](../xihe-app/README.md)使用 Tauri 2、Leptos 和 Rust。运行仓库根目录的 `scripts/build_macos.sh` 后，打开 `target/Xihe.app`。按 ⌘N 新建对话，按 ⌘K 进入扩展市场。对话和模型设置通过 Tauri IPC 在应用内处理，不启动本机 Web 服务。桌面数据保存在 `~/Library/Application Support/co.app.xihe-app/studio`。旧版 SQLite 会话保留在原目录，不自动迁移。
+[桌面端](../xihe-app/README.md)使用 Tauri 2、Leptos 和 Rust。运行仓库根目录的 `scripts/build_macos.sh` 后，打开 `target/Xihe.app`。按 ⌘N 新建对话，按 ⌘K 进入扩展市场。在「智能体 → 工作空间」编辑角色文件，在「记忆与学习」编辑长期记忆和每日日志，按 ⌘S 保存当前文件。在「任务中心」安排协作、批准作业或查看执行记录。对话和模型设置通过 Tauri IPC 在应用内处理，不启动本机 Web 服务。桌面数据保存在 `~/Library/Application Support/com.app.xihe-app/studio`。旧版 SQLite 会话保留在原目录，不自动迁移。
 
 ## 独立 Web 工作台
 

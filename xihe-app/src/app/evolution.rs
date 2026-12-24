@@ -110,7 +110,7 @@ fn setup(ui: Ui, id: String, config: Option<EvolutionConfig>) -> impl IntoView {
                 prop:value=move||target.get() on:input=move|e|target.set(event_target_value(&e))/></label>
             <label class="inline"><input type="checkbox" prop:checked=mps.get_untracked()
                 on:change=move|e|mps.set(event_target_checked(&e))/>"使用 Apple GPU（MPS），否则使用 CPU"</label>
-            <small>"开启后需单独授权样本并手动启动训练。评测通过后将分批试用。工具建议需在工作中心另行开启。"</small>
+            <small>"开启后需单独授权样本并手动启动训练。评测通过后将分批试用。工具建议需在「记忆与学习 → 效果评测」另行开启。"</small>
             <button class="primary save" type="submit" disabled=move||ui.pending.get() || target.get().trim().is_empty()>
                 {move||if ui.pending.get(){"检查环境和模型…"}else{"开启模型进化"}}
             </button>
@@ -185,7 +185,7 @@ pub(super) fn import_form(ui: Ui, model: String) -> impl IntoView {
             ui.apply(Request::Evolution{model:model.clone(),action:EvolutionAction::Import{jsonl:data.get_untracked()}})
         }>
             <small>"粘贴已脱敏的独立标准问答，每行一个 JSON 对象，最多 4 MB。按问题固定划分约 20% 用于独立评测。请勿粘贴聊天记录。"</small>
-            <small>"工具示例可用以下格式，参数需脱敏。训练完成后在工作中心开启调用建议。"</small>
+            <small>"工具示例可用以下格式，参数需脱敏。训练完成后在「记忆与学习 → 效果评测」开启调用建议。"</small>
             <code class="tool-example">{r#"{"question":"东京时间","tools":["world_clock"],"tool_call":{"name":"world_clock","arguments":{"zone":"Asia/Tokyo"}}}"#}</code>
             <label>"审核样本（JSONL）"<textarea required rows=7 placeholder=r#"{"question":"问题","answer":"标准答案"}"# on:input=move|e|data.set(event_target_value(&e))></textarea></label>
             <label class="inline"><input type="checkbox" required/>"已核对内容正确，且有权用于训练和评测"</label>

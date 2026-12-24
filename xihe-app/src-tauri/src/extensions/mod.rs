@@ -4,9 +4,11 @@ mod connections;
 mod discovery;
 mod icons;
 mod manifest;
+mod mcp;
 mod nodes;
 mod registry;
 mod sandbox;
+pub(crate) mod skills;
 mod tools;
 use sandbox::Isolate;
 pub(crate) use tools::Toolbox;
@@ -32,6 +34,7 @@ use walkdir::WalkDir;
 pub(crate) struct Market {
     pub cli: Option<PathBuf>,
     pub node: Option<PathBuf>,
+    mcp: mcp::Credentials,
     root: PathBuf,
     home: PathBuf,
     icon_roots: Arc<Mutex<HashMap<String, PathBuf>>>,
@@ -82,6 +85,7 @@ fn binary(name: &str) -> Option<PathBuf> {
 impl Market {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            mcp: Default::default(),
             root,
             home: env::var_os("HOME").unwrap_or_default().into(),
             cli: binary("openclaw"),
@@ -94,9 +98,6 @@ impl Market {
         let base = self.root.join("packages").join(id);
         let relative = fs::read_to_string(base.join("location")).map_err(|_| "扩展目录缺失")?;
         inside(&base, &relative)
-    }
-    fn package(&self, id: &str) -> Result<Package> {
-        Package::load(&self.package_root(id)?)
     }
     fn sdk(&self) -> PathBuf {
         self.home

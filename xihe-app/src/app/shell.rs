@@ -63,8 +63,10 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
           <button class="fold" aria-label="收起侧栏" title="收起侧栏" on:click=move|_|{ui.compact.set(true);ui.mobile.set(false)}>{icon("panel")}</button>
         </div>
         <button class="create" aria-label="新对话" on:click=move|_|ui.open(String::new(),ui.agent.get_untracked())>{icon("plus")}"新对话"<kbd>"⌘ N"</kbd></button>
-        <nav>{[("对话","chat"),("智能体","bot"),("工作中心","bolt"),("扩展市场","store"),("模型服务","layers")].into_iter().map(|(page,glyph)|view!{
-            <button class:picked=move||ui.page.get()==page on:click=move|_|ui.goto(page)>{icon(glyph)}{page}</button>
+        <nav aria-label="主导航">{Route::SIDEBAR.into_iter().map(|(page,label,glyph)|view!{
+            <button class:picked=move||ui.page.get().section()==page
+                aria-current=move||(ui.page.get().section()==page).then_some("page")
+                on:click=move|_|ui.goto(page)>{icon(glyph)}{label}</button>
         }).collect_view()}</nav>
         <div class="records">
           <Show when=move||ui.searching.get() fallback=||"最近会话">
@@ -83,13 +85,13 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
             if rooms.is_empty(){return view!{<p>{if keyword.is_empty(){"暂无会话"}else{"未找到会话"}}</p>}.into_any()}
             rooms.into_iter().map(|(id,agent,title,busy)|{
                 let key=id.clone();let del=id.clone();let name=title.clone();
-                view!{<div class="room" class:active=move||ui.room.get()==key&&ui.page.get()=="对话">
+                view!{<div class="room" class:active=move||ui.room.get()==key&&ui.page.get()==Route::Chat>
                     <button title=title.clone() on:click=move|_|ui.open(id.clone(),agent.clone())>{icon(if busy{"clock"}else{"chat"})}<span class="cut">{title.clone()}</span></button>
                     <button class="remove" aria-label="删除会话" on:click=move|_|ui.edit(Edit::Delete("room".into(),del.clone(),name.clone()))>{icon("delete")}</button>
                 </div>}
             }).collect_view().into_any()
         }}</div>
-        <div class="workspace"><div class="terminal">{icon("computer")}</div><span>"本机工作空间"</span><button title="模型服务" aria-label="工作空间设置" on:click=move|_|ui.goto("模型服务")>{icon("tune")}</button></div>
+        <div class="workspace"><div class="terminal">{icon("computer")}</div><span>"本机环境"</span><button title="模型服务" aria-label="配置模型服务" on:click=move|_|ui.goto(Route::Models)>{icon("tune")}</button></div>
       </aside>
     }
 }
@@ -109,11 +111,12 @@ pub(super) fn Header(ui: Ui) -> impl IntoView {
             <div class="agentsMenu popup">
               {move||ui.state.with(|s|s.data.agents.iter().map(|a|{
                   let id=a.id.clone();
+                  let draft_id=id.clone();
                   let current=id==ui.agent.get();
                   let model=s.data.models.iter().find(|m|m.id==a.model).map(|m|m.name.clone()).unwrap_or("未连接模型".into());
-                  view!{<button on:click=move|_|ui.choose(id.clone())>{icon("model")}<div><span class="cut">{a.name.clone()}</span><small class="cut">{model}</small></div>{current.then(||icon("check"))}</button>}
+                  view!{<button class:draft=move||ui.files.has_draft(&draft_id) on:click=move|_|ui.choose(id.clone())>{icon("model")}<div><span class="cut">{a.name.clone()}</span><small class="cut">{model}</small></div>{current.then(||icon("check"))}</button>}
               }).collect_view())}
-              <button class="more" on:click=move|_|ui.goto("智能体")>{icon("tune")}"管理智能体"</button>
+              <button class="more" on:click=move|_|ui.goto(Route::Agents)>{icon("tune")}"管理智能体"</button>
             </div>
           </Show>
         </div>
@@ -121,7 +124,7 @@ pub(super) fn Header(ui: Ui) -> impl IntoView {
           <b></b>{move||ui.state.with(|s|if s.data.agents.is_empty(){"尚未就绪"}else if s.busy.is_empty(){"引擎就绪"}else{"运行中"})}
         </div>
         <span class="sep"></span>
-        <button class="ext" title="管理扩展" on:click=move|_|ui.goto("扩展市场")>{icon("pack")}"扩展"<small>{move||ui.current().addons.len()}</small></button>
+        <button class="ext" title="管理当前智能体的技能与插件" on:click=move|_|ui.goto(Route::Skills)>{icon("pack")}"扩展"<small>{move||ui.current().addons.len()}</small></button>
         <button class="lamp" title="切换配色" aria-label="切换配色" on:click=move|_|window().toggle_theme()>{icon("sun")}{icon("moon")}</button>
       </header>
     }

@@ -16,7 +16,7 @@ if [[ -L "$output" || -L "$archive" || -d "$archive" ]]; then
 fi
 if [[ -e "$output" ]]; then
     case "$(bundle_identifier "$output")" in
-        co.app.xihe-app|local.xihe.desk) ;;
+        com.app.xihe-app|co.app.xihe-app|local.xihe.desk) ;;
         *) echo "Unrelated destination $output" >&2; exit 1 ;;
     esac
 fi
@@ -25,7 +25,7 @@ fi
     CARGO_TARGET_DIR="$desktop/target" cargo tauri build --ci --bundles app -- --locked
 )
 built="$desktop/target/release/bundle/macos/Xihe.app"
-[[ "$(bundle_identifier "$built")" == co.app.xihe-app ]]
+[[ "$(bundle_identifier "$built")" == com.app.xihe-app ]]
 stage="$(mktemp -d "$target/.xihe-stage.XXXXXXXX")"
 app="$stage/Xihe.app"
 zip="$stage/Xihe-macOS.zip"

@@ -29,11 +29,14 @@ target/debug/xihe-desk --db target/desk-model.sqlite --recover \
 | kind | 必需字段 | 执行范围 |
 | --- | --- | --- |
 | `command` | `program`、`args`、`description` | 沙箱内固定系统命令，不接受额外参数 |
-| `mcp` | `program`、`args`、`remote` | stdio 服务中的一个指定工具，任务服务统一要求审批 |
+| `mcp` | `program`、`remote`，可选 `args`、`env` | 受信 stdio 程序，保留临时 HOME |
+| `mcp_http` | `url`、`remote`，可选 `header_env` | Streamable HTTP。`header_env` 将请求头名映射到宿主环境变量名，变量值需包含认证方案 |
 | `page` | `chrome`、`url` | 临时浏览器配置执行固定页的脚本，读取 DOM |
 | `browser` | `node`、`recipe` | 按批准步骤填写、点击、等待、读取、跟随链接 |
 | `search` | `endpoint`、`key` | 工具必须命名为 `web_search`，向固定 JSON 端点发起查询 |
 | `script` | `relative`、`sha256`、`description` | 仅执行已核实技能包中单独批准的 Shell 脚本 |
+
+两种 MCP 配置都支持 `item`，可选 `tool`（默认）、`resource` 和 `prompt`。`remote` 对资源填写精确 URI，对工具或提示模板填写名称。设置 `modern: true` 可直接使用 `server/discover`。每个别名单独审批。只在受信宿主配置中设置这些字段。
 
 外部别名在同一任务中只能执行一次。任务服务用单任务账本绑定别名与执行结果。需要多步交互时把步骤登记在同一个浏览器配方中。工具返回、网页和技能说明都属于外部输入。MCP 服务在发现工具时就会启动，须由宿主信任其程序、参数与文件权限，不能靠调用审批来隔离服务进程。
 

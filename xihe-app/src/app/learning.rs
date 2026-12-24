@@ -1,7 +1,7 @@
 use super::*;
 
 impl Review {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Helpful => "有帮助",
             Self::Unhelpful => "没帮助",
@@ -76,7 +76,7 @@ pub(super) fn feedback(ui: Ui, index: usize, sequence: u64) -> Option<impl IntoV
                   EvolutionAction::Capture{room:capture_room.clone(),index}))>
                   {if submitted{"已加入训练集"}else{"加入训练集"}}</button>
           })}
-          {drafts.then(||view!{<button on:click=move|_|ui.goto("工作中心")>{icon("book")}"审核草稿"</button>})}
+          {drafts.then(||view!{<button on:click=move|_|ui.goto(Route::Review)>{icon("book")}"审核草稿"</button>})}
           <button class="log-link" on:click=move|_|ui.edit(Edit::Learning(agent.clone()))>{icon("brain")}"学习记录"</button>
         </div>
     })
@@ -100,26 +100,46 @@ pub(super) fn options(ui: Ui, room: String, index: usize) -> impl IntoView {
     }
 }
 
-fn history_entry(entry: LearningEntry, question: Option<String>) -> impl IntoView {
-    let task = if !entry.finished {
-        "未完成".into()
-    } else if entry.denied > 0 {
-        format!("工具调用被拒 {} 次", entry.denied)
-    } else if entry.tool_errors > 0 {
-        format!("工具出错 {} 次", entry.tool_errors)
-    } else if entry.tools.is_empty() {
+struct Source {
+    room: String,
+    agent: String,
+    title: String,
+    events: Vec<String>,
+}
+
+fn history_entry(ui: Ui, entry: LearningEntry, source: Option<Source>) -> impl IntoView {
+    let mut details = Vec::new();
+    if !entry.finished {
+        details.push("未完成".into());
+    }
+    if entry.denied > 0 {
+        details.push(format!("未获授权 {} 次", entry.denied));
+    }
+    if entry.tool_errors > 0 {
+        details.push(format!("工具出错 {} 次", entry.tool_errors));
+    }
+    if !entry.tools.is_empty() {
+        details.push(entry.tools.join(" → "));
+    }
+    let task = if details.is_empty() {
         "文本回答".into()
     } else {
-        entry.tools.join(" → ")
+        details.join(" · ")
     };
     let verdict = if entry.finished {
         entry.review.map(Review::label).unwrap_or("未反馈")
     } else {
         "—"
     };
-    let label = question.map(|text| {
-        let title = text.clone();
-        view! {<div class="cut" title=title>{text}</div>}
+    let label = source.map(|source| {
+        let title = source.title.clone();
+        view! {
+            <button class="learn-source cut" title=title
+                on:click=move|_|{ui.edit(Edit::Closed);ui.open(source.room.clone(),source.agent.clone());}>
+                {source.title}
+            </button>
+            {source.events.into_iter().map(|event|view!{<small class="learn-transition">{event}</small>}).collect_view()}
+        }
     });
     view! {
         <li>
@@ -131,10 +151,10 @@ fn history_entry(entry: LearningEntry, question: Option<String>) -> impl IntoVie
 }
 
 pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
-    let (name, summary, mut questions) = ui.state.with(|s| {
+    let (name, summary, mut sources) = ui.state.with(|s| {
         // Resolve labels from existing chat history, without copying questions into the learner.
         let summary = s.learning.get(&id).cloned().unwrap_or_default();
-        let mut questions = std::collections::HashMap::new();
+        let mut sources = std::collections::HashMap::new();
         if let Some(oldest) = summary.entries.last() {
             for room in s.data.rooms.iter().filter(|r| r.agent == id) {
                 for turn in room.turns.iter().rev() {
@@ -142,7 +162,23 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
                         if seq < oldest.sequence {
                             break;
                         }
-                        questions.insert(seq, turn.question.chars().take(80).collect::<String>());
+                        let events = turn
+                            .trace
+                            .iter()
+                            .filter(|e| {
+                                matches!(e, RunEvent::Strategy { .. } | RunEvent::Guidance { .. })
+                            })
+                            .map(|e| e.describe(turn).1)
+                            .collect();
+                        sources.insert(
+                            seq,
+                            Source {
+                                title: turn.question.chars().take(80).collect(),
+                                room: room.id.clone(),
+                                agent: room.agent.clone(),
+                                events,
+                            },
+                        );
                     }
                 }
             }
@@ -155,7 +191,7 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
                 .map(|a| a.name.clone())
                 .unwrap_or_default(),
             summary,
-            questions,
+            sources,
         )
     });
     let action = if summary.paused {
@@ -238,8 +274,8 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
           } else {
               view!{<ol class="learn-history">
                 {summary.entries.into_iter().map(|e|{
-                    let question=questions.remove(&e.sequence);
-                    history_entry(e, question)
+                    let source=sources.remove(&e.sequence);
+                    history_entry(ui,e,source)
                 }).collect_view()}
               </ol>}.into_any()
           }}
@@ -254,7 +290,7 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
 pub(super) fn confirm(ui: Ui, agent: String, action: LearningAction) -> impl IntoView {
     let (explain, label) = if action == LearningAction::Clear {
         (
-            "清除该智能体的全部经验、反馈、偏好和工具流程？聊天记录、工作中心的记忆和技能会保留，旧回答将无法再次反馈。此操作不可撤销。",
+            "清除该智能体的全部经验、反馈、偏好和工具流程？聊天记录、专属记忆和技能会保留，旧回答将无法再次反馈。此操作不可撤销。",
             "确认清除",
         )
     } else {

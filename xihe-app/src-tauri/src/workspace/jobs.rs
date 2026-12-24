@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(super) enum Origin {
     Chat,
     Manual(String),
+    Retry(String, usize),
     Scheduled(String, String),
     Incoming(String, String),
 }
@@ -42,6 +43,7 @@ impl State {
             return Err("请先补充协作模型凭据".into());
         }
         Ok(Advisor {
+            system: String::new(),
             agent,
             model,
             key,
@@ -51,12 +53,18 @@ impl State {
     pub(super) fn peers(&self, a: &Agent, plan: &Plan, origin: &Origin) -> Result<Vec<Advisor>> {
         match origin {
             Origin::Chat => return Ok(vec![]),
-            Origin::Manual(model) | Origin::Scheduled(model, _) | Origin::Incoming(model, _) => {
+            Origin::Manual(model)
+            | Origin::Retry(model, _)
+            | Origin::Scheduled(model, _)
+            | Origin::Incoming(model, _) => {
                 self.bound(&a.id, model)?;
             }
         }
         if plan.peers.len() > 4 || plan.text.trim().is_empty() || plan.text.len() > 16000 {
             return Err("任务限 16 KB，最多 4 位协作者".into());
+        }
+        if a.scene == Scene::Isolated && !plan.peers.is_empty() {
+            return Err("独立问答不允许协作，请切换场景".into());
         }
         let mut peers = vec![];
         for (i, key) in plan.peers.iter().enumerate() {
@@ -65,7 +73,13 @@ impl State {
                 return Err("协作者不能重复或包含自己".into());
             }
             let mut peer = self.advisor(id, model)?;
+            if peer.agent.scene == Scene::Isolated {
+                return Err("协作者处于独立问答场景".into());
+            }
             if plan.execute_peers {
+                if a.scene != Scene::Standard || peer.agent.scene != Scene::Standard {
+                    return Err("只有标准协作场景可以启用协作者工具".into());
+                }
                 if !matches!(origin, Origin::Manual(_)) {
                     return Err("子任务工具授权仅限手动执行".into());
                 }
@@ -77,19 +91,7 @@ impl State {
                     .unwrap_or_default();
                 connections.desktop = false;
                 connections.nodes.clear();
-                let packages = self
-                    .saved
-                    .data
-                    .addons
-                    .iter()
-                    .filter(|p| peer.agent.addons.contains(&p.id))
-                    .map(|p| {
-                        (
-                            p.clone(),
-                            self.config.get(&p.id).cloned().unwrap_or(json!({})),
-                        )
-                    })
-                    .collect();
+                let packages = self.packages(&peer.agent);
                 peer.execution = Some((connections, packages));
             }
             peers.push(peer);
@@ -99,12 +101,38 @@ impl State {
 }
 
 impl Workspace {
+    pub(super) fn retry_team(self: &Arc<Self>, room: String, index: usize) -> Result<Value> {
+        let (agent, model, plan) = {
+            let s = self.lock()?;
+            let r = s
+                .saved
+                .data
+                .rooms
+                .iter()
+                .find(|r| r.id == room)
+                .ok_or("会话已移除")?;
+            let turn = r
+                .turns
+                .get(index)
+                .filter(|t| t.retry_team && !t.error.is_empty())
+                .ok_or("本轮没有可重试的分支")?;
+            let plan = Plan {
+                text: turn.question.clone(),
+                peers: turn.consulted.iter().map(|c| c.peer.clone()).collect(),
+                ..Default::default()
+            };
+            (r.agent.clone(), turn.model.clone(), plan)
+        };
+        self.start(agent, room, plan, Origin::Retry(model, index))
+    }
+
     pub(super) fn commit(&self, s: &mut State, data: Library) -> Result<()> {
         let old = std::mem::replace(&mut s.saved.data, data);
         if let Err(e) = self.store(&s.saved) {
             s.saved.data = old;
             return Err(e);
         }
+        self.forget_removed_credentials(&old, &s.saved.data);
         Ok(())
     }
 
@@ -118,13 +146,12 @@ impl Workspace {
         if let DeskAction::Connect { connections } = &action {
             if connections.steps.len() > 8192
                 || connections.entry.len() > 4096
-                || json!(connections).to_string().len() > 128000
+                || json!(connections).to_string().len() > 512000
             {
                 return Err("工具配置过大".into());
             }
-            Toolbox::default()
-                .connect(&self.market, connections, true)
-                .await?;
+            connections.validate_mcp()?;
+            Toolbox::default().connect_other(&self.market, connections, true)?;
         }
         let mut s = self.lock()?;
         let a = s.bound(agent, model)?;
@@ -145,6 +172,14 @@ impl Workspace {
             DeskAction::Manage { id, delete: false } => Some(id.clone()),
             _ => None,
         };
+        let needs_check = matches!(
+            &action,
+            DeskAction::Write { skill: true, .. }
+                | DeskAction::Update {
+                    action: Change::Publish | Change::Rollback,
+                    ..
+                }
+        ) || matches!(&action,DeskAction::Update{id,action:Change::Toggle} if desk.entries.iter().any(|e|e.id==*id && e.skill && !e.active));
         desk.apply(action)?;
         if let Some(id) = update
             && let Some(t) = desk
@@ -156,6 +191,9 @@ impl Workspace {
             && t.plan.deliver
         {
             t.destination = s.destination(a, &Origin::Manual(model.into()))?.id;
+        }
+        if needs_check {
+            data.check_conflicts(agent)?
         }
         self.commit(&mut s, data)
     }

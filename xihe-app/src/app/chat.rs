@@ -67,8 +67,71 @@ impl Ui {
         })
     }
 }
+fn approval(ui: Ui, request: ToolApproval) -> impl IntoView {
+    let waiting = RwSignal::new(false);
+    let id = StoredValue::new(request.id);
+    let room = StoredValue::new(ui.room.get_untracked());
+    let decide = move |allow| {
+        if waiting.get_untracked() {
+            return;
+        }
+        waiting.set(true);
+        let request = Request::DecideMcp {
+            room: room.get_value(),
+            id: id.get_value(),
+            allow,
+        };
+        spawn_local(async move {
+            if let Err(e) = call::<()>(request).await {
+                ui.error.set(e);
+                waiting.try_set(false);
+            }
+        });
+    };
+    view! {
+        <section class="notice mcp-approval"><b>{format!("允许调用 {}？",request.name)}</b>
+            <pre>{request.arguments}</pre>
+            <small>"仅本次有效，90 秒后自动拒绝。"</small>
+            <div class="mcp-actions">
+                <button disabled=move||waiting.get() on:click=move|_|decide(false)>"拒绝"</button>
+                <button disabled=move||waiting.get() on:click=move|_|decide(true)>"允许一次"</button>
+            </div>
+        </section>
+    }
+}
+
+fn rate_match(ui: Ui, index: usize, usage: &SkillUse) -> AnyView {
+    if usage.confidence.is_none() {
+        return ().into_any();
+    }
+    if let Some(correct) = usage.matched {
+        return view!{<small class="trace">{if correct{"已标记 · 匹配正确"}else{"已标记 · 误触发"}}</small>}.into_any();
+    }
+    let room = ui.room.get_untracked();
+    let rate = move |matched| {
+        ui.apply(Request::RateSkill {
+            room: room.clone(),
+            index,
+            matched,
+        })
+    };
+    let hit = rate.clone();
+    view! {
+        <div class="match-verdict">
+            <span>{format!("/{} 选对了吗？",usage.name)}</span>
+            <button disabled=move||ui.pending.get() on:click=move|_|hit(true)>"匹配正确"</button>
+            <button disabled=move||ui.pending.get() on:click=move|_|rate(false)>"误触发"</button>
+        </div>
+    }
+    .into_any()
+}
+
 fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
     let active = index.is_none();
+    let timeline = trajectory::timeline(ui, &turn, index);
+    let rating = index
+        .zip(turn.skill_uses.first())
+        .map(|(i, u)| rate_match(ui, i, u));
     let feedback = index
         .zip(turn.experience)
         .and_then(|(i, seq)| learning::feedback(ui, i, seq));
@@ -88,10 +151,24 @@ fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
             <div class="author"><img src="public/mark.svg" alt=""/>{name}</div>
             {release.map(|label|view!{<small class="trace">{icon("trend")}{label}</small>})}
             {(!tool_log.is_empty()).then(||view!{<small class="trace">{icon("plug")}{tool_log}</small>})}
+            {turn.skill_log.into_iter().map(|message|view!{<small class="trace">{icon("skill")}{message}</small>}).collect_view()}
+            {turn.mcp_log.into_iter().map(|message|view!{<small class="trace">{message}</small>}).collect_view()}
+            {active.then_some(turn.approval).flatten().map(|a|approval(ui,a))}
+            {(!turn.progress.is_empty()).then(||view!{<small role="status" class="trace">{turn.progress}</small>})}
+            {turn.media.into_iter().filter_map(|m|{
+                let src=format!("data:{};base64,{}",m.mime,m.data);
+                match m.mime.as_str(){
+                    "image/png"|"image/jpeg"|"image/gif"|"image/webp"=>Some(view!{<img class="mcp-media" src=src alt="工具返回的图片"/>}.into_any()),
+                    "audio/wav"|"audio/mpeg"|"audio/ogg"|"audio/mp4"|"audio/webm"=>Some(view!{<audio controls preload="none" class="mcp-media" src=src></audio>}.into_any()),
+                    _=>None,
+                }
+            }).collect_view()}
             {(!recalled.is_empty()).then(||view!{<small class="trace">{icon("book")}{format!("参考了 {recalled}")}</small>})}
-            {turn.consulted.into_iter().map(|v|view!{<details class="consult"><summary>{format!("{} · 查看协作意见",v.name)}</summary><b>{v.assignment}</b><small>{v.tools.join(" → ")}</small><p>{v.reply}</p></details>}).collect_view()}
+            {turn.consulted.into_iter().map(|v|view!{<details class="consult"><summary>{format!("{} · {}",v.name,v.status.label())}</summary><b>{v.assignment}</b><small>{v.tools.join(" → ")}</small><p>{v.reply}</p></details>}).collect_view()}
             <div class="answer">{turn.answer}{active.then(||view!{<i class="cursor"></i>})}</div>
             {has_error.then(||view!{<div class="issue">{turn.error}<button on:click=move|_|ui.draft.set(retry.clone())>"重新编辑"</button></div>})}
+            {timeline}
+            {rating}
             {feedback}
         </article>
     }
@@ -105,27 +182,41 @@ impl Ui {
             self.apply(Request::SaveAgent { agent });
         }
     }
-    fn skills(self) -> Vec<String> {
-        let a = self.current();
-        let active = a.addons;
+    fn skills(self) -> Vec<SkillCommand> {
+        let agent = self.agent.get();
+        let draft = self.draft.get();
+        let text = draft.strip_prefix('/').unwrap_or_default();
+        let (chain, fragment) = if let Some((head, _)) = text.split_once(char::is_whitespace) {
+            (head, "")
+        } else {
+            text.rsplit_once('+').unwrap_or(("", text))
+        };
+        let chosen = chain
+            .split('+')
+            .map(|name| name.trim_start_matches('/'))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        let prefix = fragment.trim_start_matches('/').to_lowercase();
         self.state.with(|s| {
-            s.data
-                .addons
+            let Some(menu) = s.skill_menu.get(&agent) else {
+                return vec![];
+            };
+            let direct = menu
                 .iter()
-                .filter(|a| active.contains(&a.id))
-                .flat_map(|a| a.skills.iter().cloned())
-                .chain(
-                    s.data
-                        .desk(&a.id, &a.model)
-                        .into_iter()
-                        .filter(|_| !s.learning.get(&a.id).is_some_and(|p| p.paused))
-                        .flat_map(|d| {
-                            d.entries
-                                .iter()
-                                .filter(|e| e.skill && e.active)
-                                .map(|e| e.title.clone())
-                        }),
-                )
+                .any(|i| i.dispatch && chosen.contains(&i.name.as_str()));
+            menu.iter()
+                .filter(|i| {
+                    i.name.to_lowercase().starts_with(&prefix) && !chosen.contains(&i.name.as_str())
+                })
+                .cloned()
+                .map(|mut item| {
+                    if chosen.len() >= MAX_SKILL_STEPS {
+                        item.issue = "最多串联 4 个技能".into();
+                    } else if direct || (!chosen.is_empty() && item.dispatch) {
+                        item.issue = "直调工具需单独调用".into();
+                    }
+                    item
+                })
                 .collect()
         })
     }
@@ -166,8 +257,19 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
     };
     let pick_skill = move |name: &str| {
         let draft = ui.draft.get_untracked();
-        let tail = if draft == "/" { "" } else { draft.trim_start() };
-        fill(&format!("/{name} {tail}"));
+        if draft.starts_with('/') && !draft.contains(char::is_whitespace) {
+            let first = draft
+                .rsplit_once('+')
+                .map(|(head, _)| format!("{head}+"))
+                .unwrap_or_else(|| "/".to_owned());
+            fill(&format!("{first}{name} "));
+        } else if draft.starts_with('/')
+            && let Some((head, args)) = draft.split_once(char::is_whitespace)
+        {
+            fill(&format!("{head}+{name} {args}"));
+        } else {
+            fill(&format!("/{name} {}", draft.trim_start()));
+        }
     };
     view! {
       <section class="chat" class:empty=empty>
@@ -191,13 +293,13 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
             <textarea node_ref=text aria-label="消息" placeholder="输入消息，或按 / 选择技能" prop:value=move||ui.draft.get()
               on:input=move|e|{
                 let draft=event_target_value(&e);
-                ui.menu.set(if draft=="/"{Menu::Skills}else{Menu::Closed});
+                ui.menu.set(if draft.starts_with('/') && !draft.contains(char::is_whitespace){Menu::Skills}else{Menu::Closed});
                 ui.draft.set(draft)
               } on:keydown=move|e|{
                 if e.key()=="Enter"&&!e.shift_key()&&!e.is_composing()&&e.key_code()!=229{
                     e.prevent_default();
-                    if ui.menu.get_untracked()==Menu::Skills && ui.draft.get_untracked()=="/"{
-                        if let Some(name)=ui.skills().first(){pick_skill(name)}
+                    if ui.menu.get_untracked()==Menu::Skills && (ui.draft.get_untracked()=="/" || ui.draft.get_untracked().ends_with('+')){
+                        if let Some(item)=ui.skills().into_iter().find(|i|i.issue.is_empty()){pick_skill(&item.name)}
                     }else if !busy(){ui.submit()}
                 }
               }></textarea>
@@ -217,14 +319,18 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
             <Show when=move||ui.menu.get()==Menu::Models><ModelMenu ui/></Show>
             <Show when=move||ui.menu.get()==Menu::Skills>
               <div class="popup popover shown" data-cat="skill">
+                <p>"用 + 串联，最多 4 步。每步分别请求模型。"</p>
                 {move||{
                     let names=ui.skills();
-                    if names.is_empty(){return view!{<p>"当前智能体还没有启用技能"</p>}.into_any()}
-                    names.into_iter().map(|name|{let label=format!("/{name}");
-                        view!{<button on:click=move|_|pick_skill(&name)>{icon("skill")}<span class="cut">{label}</span></button>}
+                    if names.is_empty(){return view!{<p>{if ui.draft.get().len()>1{"没有匹配的技能"}else{"当前智能体还没有启用技能"}}</p>}.into_any()}
+                    names.into_iter().map(|item|{
+                        let label=format!("/{}",item.name);
+                        let blocked=!item.issue.is_empty();
+                        let help=if blocked{item.issue}else{item.source};
+                        view!{<button disabled=blocked title=help.clone() aria-label=label.clone() on:click=move|_|pick_skill(&item.name)>{icon("skill")}<div class="cut"><span>{label.clone()}</span><small class="cut">{help.clone()}</small></div></button>}
                     }).collect_view().into_any()
                 }}
-                <button class="more" on:click=move|_|ui.goto("扩展市场")>{icon("store")}"管理技能与插件"</button>
+                <button class="more" on:click=move|_|ui.goto(Route::Skills)>{icon("store")}"管理技能与插件"</button>
               </div>
             </Show>
           </div>

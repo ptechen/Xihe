@@ -9,7 +9,10 @@ use std::{
 use xihe_ecs_agent::{GraphTask, ReactAgent, TaskGraph, WorkerProfile, World};
 
 const MAX_FRAME: u64 = 256 * 1024;
-const VERSION: &str = "2025-06-18";
+const MODERN: &str = "2026-07-28";
+const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const GUIDE: &str = "xihe://planning/guide";
+const GUIDE_TEXT: &str = "Use xihe_validate_graph to check node dependencies. Use xihe_plan with a target and worker offers. xihe_simulate uses a mock worker and has no external effects.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,8 +151,12 @@ fn execute(tool: &str, args: Value) -> Result<Value, String> {
 enum Session {
     #[default]
     New,
-    Negotiating,
-    Ready,
+    Negotiating {
+        structured: bool,
+    },
+    Ready {
+        structured: bool,
+    },
 }
 
 fn error(id: &Value, code: i32, message: &str) -> Value {
@@ -170,8 +177,12 @@ impl Session {
             return Some(error(&Value::Null, -32600, "Invalid request"));
         };
         if v.get("id").is_none() {
-            if method == "notifications/initialized" && matches!(self, Self::Negotiating) {
-                *self = Self::Ready
+            if method == "notifications/initialized"
+                && let Self::Negotiating { structured } = self
+            {
+                *self = Self::Ready {
+                    structured: *structured,
+                }
             }
             return None;
         }
@@ -179,19 +190,55 @@ impl Session {
             return Some(error(&Value::Null, -32600, "Invalid request ID"));
         }
         let p = &v["params"];
-        let result = match method {
-            "initialize" if matches!(self, Self::New) => {
+        let revision = &p["_meta"]["io.modelcontextprotocol/protocolVersion"];
+        let modern = revision == MODERN;
+        if !revision.is_null() && !modern {
+            let mut e = error(id, -32022, "Unsupported protocol version");
+            e["error"]["data"] = json!({"requested":revision,"supported":[MODERN]});
+            return Some(e);
+        }
+        let capabilities = || json!({"tools":{"listChanged":false},"resources":{},"prompts":{}});
+        let info = || json!({"name":"xihe","version":env!("CARGO_PKG_VERSION")});
+        let mut result = match method {
+            "server/discover" if modern => json!({"supportedVersions":[MODERN],
+                "capabilities":capabilities(),"_meta":{"io.modelcontextprotocol/serverInfo":info()}}),
+            "initialize" if !modern && matches!(self, Self::New) => {
                 if !p["protocolVersion"].is_string()
                     || !p["clientInfo"].is_object()
                     || !p["capabilities"].is_object()
                 {
                     return Some(error(id, -32602, "Invalid parameters"));
                 }
-                *self = Self::Negotiating;
-                json!({"protocolVersion":VERSION,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"xihe","version":env!("CARGO_PKG_VERSION")}})
+                let version = p["protocolVersion"]
+                    .as_str()
+                    .filter(|v| LEGACY.contains(v))
+                    .unwrap_or(LEGACY[0]);
+                *self = Self::Negotiating {
+                    structured: version >= "2025-06-18",
+                };
+                json!({"protocolVersion":version,"capabilities":capabilities(),"serverInfo":info()})
             }
             "ping" => json!({}),
-            _ if !matches!(self, Self::Ready) => return Some(error(id, -32002, "Not initialized")),
+            _ if !modern && !matches!(self, Self::Ready { .. }) => {
+                return Some(error(id, -32002, "Not initialized"));
+            }
+            "resources/list" => {
+                json!({"resources":[{"name":"Planning guide","uri":GUIDE,"mimeType":"text/plain"}]})
+            }
+            "resources/read" if p["uri"] == GUIDE => {
+                json!({"contents":[{"uri":GUIDE,"mimeType":"text/plain","text":GUIDE_TEXT}]})
+            }
+            "resources/read" => return Some(error(id, -32002, "Resource not found")),
+            "prompts/list" => {
+                json!({"prompts":[{"name":"plan_task","description":"Draft a task graph for a goal.","arguments":[{"name":"goal","required":true}]}]})
+            }
+            "prompts/get" if p["name"] == "plan_task" => {
+                let Some(goal) = p["arguments"]["goal"].as_str().filter(|s| valid(s)) else {
+                    return Some(error(id, -32602, "Invalid goal"));
+                };
+                json!({"messages":[{"role":"user","content":{"type":"text","text":format!("Draft a dependency graph for {goal}. Check it using xihe_validate_graph.")}}]})
+            }
+            "prompts/get" => return Some(error(id, -32602, "Unknown prompt")),
             "tools/list" => {
                 let mut list = tools();
                 #[cfg(feature = "cluster")]
@@ -230,14 +277,29 @@ impl Session {
                     ) => execute(name, args),
                     _ => return Some(error(id, -32602, "Unknown tool")),
                 };
-                let (text, failed) = match response {
-                    Ok(v) => (v.to_string(), false),
-                    Err(e) => (e, true),
-                };
-                json!({"content":[{"type":"text","text":text}],"isError":failed})
+                match response {
+                    Ok(v) => {
+                        let text = v.to_string();
+                        let mut out =
+                            json!({"content":[{"type":"text","text":text}],"isError":false});
+                        // Retain the text fallback without doubling large frames.
+                        if (modern || matches!(self, Self::Ready { structured: true }))
+                            && v.is_object()
+                            && out.to_string().len() + text.len() + id.to_string().len() + 128
+                                < MAX_FRAME as usize
+                        {
+                            out["structuredContent"] = v;
+                        }
+                        out
+                    }
+                    Err(e) => json!({"content":[{"type":"text","text":e}],"isError":true}),
+                }
             }
             _ => return Some(error(id, -32601, "Method not found")),
         };
+        if modern {
+            result["resultType"] = json!("complete");
+        }
         Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
     }
 }

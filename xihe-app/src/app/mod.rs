@@ -1,11 +1,15 @@
 mod center;
 mod chat;
+mod documents;
 mod evolution;
 mod forms;
 mod icons;
 mod learning;
 mod market;
+mod navigation;
 mod shell;
+mod skills;
+mod trajectory;
 use crate::shared::*;
 use chat::Chat;
 use forms::{Editor, Manage};
@@ -13,6 +17,7 @@ use gloo_timers::future::TimeoutFuture;
 use icons::icon;
 use leptos::{prelude::*, task::spawn_local};
 use market::Market;
+use navigation::{Navigate, Route};
 use serde::{Serialize, de::DeserializeOwned};
 use shell::{Appearance, Header, Sidebar};
 use wasm_bindgen::prelude::*;
@@ -47,6 +52,13 @@ enum Edit {
     ImportSamples(String),
     ConfirmEvolution(String, EvolutionAction),
     Install(Listing),
+    Skills(String),
+    Binding(String),
+    RemoveBinding(String),
+    Uninstall(String),
+    Compare(String, Box<UpdatePreview>, bool),
+    Export(SkillSource),
+    PublishSkill(String),
     Local,
     Config(String),
     Delete(String, String, String),
@@ -57,16 +69,19 @@ enum Menu {
     #[default]
     Closed,
     Agents,
+    Files,
+    FileHelp,
     Models,
     Skills,
 }
 #[derive(Clone, Copy)]
 struct Ui {
     menu: RwSignal<Menu>,
+    files: documents::Files,
     compact: RwSignal<bool>,
     searching: RwSignal<bool>,
     state: RwSignal<Snapshot>,
-    page: RwSignal<&'static str>,
+    page: RwSignal<Route>,
     dialog: RwSignal<Edit>,
     agent: RwSignal<String>,
     room: RwSignal<String>,
@@ -102,12 +117,6 @@ impl Ui {
         self.error.set(String::new());
         self.dialog.set(e);
     }
-    fn goto(self, p: &'static str) {
-        self.menu.set(Menu::Closed);
-        self.page.set(p);
-        self.mobile.set(false);
-        self.error.set(String::new());
-    }
     fn open(self, id: String, agent: String) {
         self.agent.set(agent);
         if self.state.with_untracked(|s| s.busy.contains(&id)) {
@@ -116,7 +125,7 @@ impl Ui {
         self.room.set(id.clone());
         self.live.set(None);
         self.draft.set(String::new());
-        self.goto("对话");
+        self.goto(Route::Chat);
         scroll();
     }
     fn refresh(self, s: Snapshot) {
@@ -138,6 +147,7 @@ impl Ui {
             self.room.set(String::new());
             self.live.set(None);
         }
+        self.files.prune(&s.data.agents);
         self.state.set(s);
     }
     fn apply(self, r: Request) {
@@ -147,8 +157,17 @@ impl Ui {
         self.pending.set(true);
         self.error.set(String::new());
         spawn_local(async move {
+            let scheduling = matches!(
+                &r,
+                Request::Desk {
+                    action: DeskAction::Schedule { .. },
+                    ..
+                }
+            );
             let next = match &r {
-                Request::Learning { agent, .. } => Edit::Learning(agent.clone()),
+                Request::Learning { agent, .. } if self.page.get_untracked() != Route::Learning => {
+                    Edit::Learning(agent.clone())
+                }
                 Request::Evolution {
                     action: EvolutionAction::Capture { .. },
                     ..
@@ -164,7 +183,10 @@ impl Ui {
                         self.poll_training(id.clone());
                     }
                     self.refresh(data);
-                    self.edit(next)
+                    self.edit(next);
+                    if scheduling && self.page.get_untracked().section() == Route::Overview {
+                        self.goto(Route::Plans);
+                    }
                 }
                 Err(e) => self.error.set(e),
             }
@@ -208,7 +230,7 @@ impl Ui {
         if self.agent.get_untracked() == agent {
             return;
         }
-        if self.page.get_untracked() == "对话" {
+        if self.page.get_untracked() == Route::Chat {
             self.open(String::new(), agent)
         } else {
             self.agent.set(agent);
@@ -232,9 +254,10 @@ fn scroll() {
 pub fn App() -> impl IntoView {
     let ui = Ui {
         state: RwSignal::new(Snapshot::default()),
-        page: RwSignal::new("对话"),
+        page: RwSignal::new(Route::Chat),
         dialog: RwSignal::new(Edit::Closed),
         menu: RwSignal::new(Menu::Closed),
+        files: documents::Files::new(),
         compact: RwSignal::new(false),
         searching: RwSignal::new(false),
         room: RwSignal::new(String::new()),
@@ -252,6 +275,9 @@ pub fn App() -> impl IntoView {
             return;
         }
         if ev.key() == "Escape" {
+            if ui.menu.get_untracked() == Menu::Closed {
+                ui.files.focus.set(false);
+            }
             ui.menu.set(Menu::Closed);
             if !ui.pending.get_untracked() {
                 ui.edit(Edit::Closed);
@@ -261,13 +287,22 @@ pub fn App() -> impl IntoView {
         }
         if (ev.meta_key() || ev.ctrl_key()) && ui.dialog.get_untracked() == Edit::Closed {
             match ev.key().as_str() {
+                "s" if ui.page.get_untracked().is_editor() => {
+                    ev.prevent_default();
+                    if let Some(button) = document()
+                        .get_element_by_id("save")
+                        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                    {
+                        button.click();
+                    }
+                }
                 "n" => {
                     ev.prevent_default();
                     ui.open(String::new(), ui.agent.get_untracked());
                 }
                 "k" => {
                     ev.prevent_default();
-                    ui.goto("扩展市场");
+                    ui.goto(Route::Market);
                     request_animation_frame(|| {
                         if let Some(input) = document()
                             .get_element_by_id("market-search")
@@ -293,12 +328,18 @@ pub fn App() -> impl IntoView {
         }
     });
     view! {
-        <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get()>
+        <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get() class:immersive=move||ui.files.focus.get()>
           <div class="backdrop" on:click=move|_|ui.mobile.set(false)></div>
           <Sidebar ui/>
           <main>
             <Header ui/>
-            {move||match ui.page.get(){"对话"=>view!{<Chat ui/>}.into_any(),"扩展市场"=>view!{<Market ui/>}.into_any(),"工作中心"=>view!{<center::Center ui/>}.into_any(),_=>view!{<Manage ui/>}.into_any()}}
+            {move||match ui.page.get(){
+                Route::Chat=>view!{<Chat ui/>}.into_any(),
+                Route::Market=>view!{<Market ui/>}.into_any(),
+                Route::Agents|Route::Models=>view!{<Manage ui/>}.into_any(),
+                page if page.is_editor()=>view!{<documents::Workspace ui/>}.into_any(),
+                page=>view!{<center::Center ui page/>}.into_any(),
+            }}
           </main>
           {move||{let edit=ui.dialog.get();(edit!=Edit::Closed).then(||view!{<Editor ui edit/>})}}
           <Show when=move||!ui.error.get().is_empty()><button class="toast" role="alert" on:click=move|_|ui.error.set(String::new())>{move||ui.error.get()}{icon("close")}</button></Show>

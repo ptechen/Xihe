@@ -202,3 +202,28 @@ async fn skill_script_requires_separate_pin_and_tool_permission() {
         .unwrap();
     assert_eq!(r.payload["stdout"], "healthy");
 }
+
+#[tokio::test]
+async fn profile_mcp_only_grants_the_named_resource() {
+    let profile:TaskProfile=serde_json::from_value(json!({
+        "allow":["check"],"external":{"check":{"kind":"mcp","program":env!("CARGO_BIN_EXE_xihe-mcp"),
+        "modern":true,"item":"resource","remote":"xihe://planning/guide"},
+        "unlisted":{"kind":"mcp_http","url":"https://unused.invalid/mcp","remote":"unused"}}
+    })).unwrap();
+    let spec = task();
+    let tools = profile
+        .prepare(&spec, &Workspace::new(&spec).unwrap())
+        .await
+        .unwrap()
+        .tools;
+    assert_eq!(tools.names(), ["check"]);
+    assert!(tools.requires_approval("check"));
+    let result = tools
+        .execute(
+            &ToolContext::new(Entity::from_raw(1, 1)),
+            &ToolCall::new("1", "check", json!({})),
+        )
+        .await
+        .unwrap();
+    assert!(result.ok && result.text.contains("xihe_validate_graph"));
+}

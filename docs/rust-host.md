@@ -18,6 +18,30 @@ cargo run --locked -p xihe-ecs-agent --features host --example host
 | 从其他语言提交任务、审批、验收和定时派发 | [xihe-desk](../crates/xihe-ecs-agent/src/bin/xihe-desk/main.rs) 和 `xihe-task` | `desk` |
 | 在 Rust 中生成并检查训练指令 | [TrainingAgent](../crates/xihe-ecs-agent/src/model_evolution/program.rs) | 默认即可，桌面端用本机模型生成 |
 
+## 为智能体加载 Markdown 工作空间
+
+默认功能包含 [agent_workspace](../crates/xihe-ecs-agent/src/agent_workspace/mod.rs)。宿主传入可信的根目录和稳定的智能体 ID，每次构建请求时按需加载。下面的 `personal` 只适用于允许读取个人资料的对话。
+
+```rust
+use std::{io, path::Path};
+use xihe_ecs_agent::{
+    ReactAgent,
+    agent_workspace::{AgentWorkspace, WorkspacePrompt},
+};
+
+fn writer(studio: &Path, private: bool) -> io::Result<ReactAgent> {
+    let files = AgentWorkspace::open(studio, "writer")?;
+    files.initialize(false)?;
+    let mut prompt = files.role("编辑")?;
+    if private {
+        files.personal(&mut prompt, true)?;
+    }
+    Ok(ReactAgent::new("writer", prompt))
+}
+```
+
+`initialize(false)` 只补齐缺失文件。创建新智能体时传入 `true` 可生成首次引导词。`role` 读取身份、人格和工作规则，`personal` 追加用户偏好，第二个参数决定是否附上长期记忆。首次引导的消费时机和日志检索由宿主决定，参见[桌面端实现](../xihe-app/src-tauri/src/workspace/documents.rs)。通过 `WorkspaceFiles::read` 和 `save` 读写时，宿主应串行处理写入，并把读到的原文作为 `previous` 传给 `save`，避免覆盖外部修改。
+
 ## 使用任务服务
 
 ```sh

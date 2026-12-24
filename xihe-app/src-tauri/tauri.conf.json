@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Xihe",
   "version": "0.1.0",
-  "identifier": "co.app.xihe-app",
+  "identifier": "com.app.xihe-app",
   "build": {
     "beforeDevCommand": "trunk serve",
     "devUrl": "http://localhost:1422",
@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: https://clawhub.ai/api/v1/skill-icons/; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: https://clawhub.ai/api/v1/skill-icons/; style-src 'self' 'unsafe-inline'; media-src 'self' data:; object-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {
