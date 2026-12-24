@@ -2,6 +2,25 @@
 
 独立的 Tauri 2 + Leptos 桌面工作台。对话和工具调用使用仓库中的 `xihe-ecs-agent`，无需先启动旧版工作台或 OpenClaw Gateway。当前验收平台为 Apple Silicon macOS。
 
+## 自动发布
+
+PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按合并提交并行构建五个平台。全部成功后，在 [GitHub Releases](https://github.com/ptechen/Xihe/releases) 创建 `main-pr-<PR 编号>`，附上五个安装包和 `SHA256SUMS`。直接推送、关闭未合并的 PR 都不会发布。调整打包流程的 PR 会先生成临时构建产物供检查。
+
+| 平台 | 产物 | 安装说明 |
+| --- | --- | --- |
+| Android ARM64 | APK | 文件名含 `test` 时，每次构建使用独立测试密钥。无法覆盖安装旧版，卸载会清除本地数据，请先备份。 |
+| iOS ARM64 | IPA | 真机包。文件名含 `unsigned` 时，安装前需用有效证书和描述文件签名。 |
+| macOS Apple Silicon | ZIP | 解压得到 `Xihe.app`，采用本地临时签名，未经 Apple 公证。 |
+| Windows x64 | EXE | NSIS 安装程序，未配置发布者签名。 |
+| Linux amd64 | DEB | 在 Ubuntu 24.04 上构建，适用于满足依赖的 Debian 系发行版。 |
+
+**维护者配置**　移动端沿用已提交的原生工程标识。需要稳定签名时，在仓库的 Actions Secrets 中按平台设置下列值。未配置时使用表中的测试签名或未签名方式，配置不完整会使该平台构建失败。
+
+- Android 使用 `ANDROID_KEYSTORE_BASE64`（密钥库文件的 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`。私钥密码与密钥库密码不同时还需 `ANDROID_KEY_PASSWORD`。保留同一密钥才能覆盖安装 `co.app.xihe_app` 的旧版。
+- iOS 使用 `IOS_CERTIFICATE`（含私钥的 P12 文件的 Base64）、`IOS_CERTIFICATE_PASSWORD` 和 `IOS_MOBILE_PROVISION`（匹配 `co.app.xihe-app` 的描述文件的 Base64）。导出方式为 `release-testing`，需要分发证书和包含测试设备的 Ad Hoc 描述文件。
+
+构建失败时，可在 Actions 中重跑失败的任务。发布步骤只收集当前运行的产物，重试不会覆盖已经公开的版本。
+
 ## 工作台
 
 - 首次启动使用石墨黑与熔金配色，点右上角太阳或月亮图标切换到另一套配色。主题选择保存在本机，浅色主题使用雾银白与朱红。开启系统的「减弱动态效果」后，日轮轨道停止动画。

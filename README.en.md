@@ -28,6 +28,8 @@ Two verified successes make a tool sequence a candidate. Task 3 independently va
 
 ## Desktop and web
 
+[GitHub Releases](https://github.com/ptechen/Xihe/releases) provides Android, iOS, macOS, Windows and Linux packages with SHA-256 checksums. Android builds marked `test` use a one-time key and cannot update an earlier installation. Sign an `unsigned` iOS IPA before installing it on a device. The macOS ZIP is ad hoc signed and has no Apple notarization.
+
 ### macOS desktop app
 
 The standalone desktop app uses Tauri 2 and Leptos. It has been tested on Apple Silicon Macs. Install stable Rust and the Xcode Command Line Tools, then run the following commands for the first build.

@@ -45,8 +45,10 @@ jobs:
           node-version: 26
       - run: rustup update stable --no-self-update && rustup default stable
       - run: rustup component add clippy rustfmt && rustup target add wasm32-unknown-unknown
-      - run: cargo install --locked trunk --version 0.22.2
-      - run: cargo install --locked tauri-cli --version 2.13.0
+      - name: Install verified Trunk and Tauri CLI binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_tauri_tools.py
       - run: scripts/build_macos.sh
       - name: Check the Tauri host and Leptos frontend
         working-directory: xihe-app

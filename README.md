@@ -28,6 +28,8 @@ cargo run --locked -p xihe-ecs-agent --example learning
 
 ## 桌面端与网页端
 
+[GitHub Releases](https://github.com/ptechen/Xihe/releases) 提供 Android、iOS、macOS、Windows 和 Linux 安装包及 SHA-256 校验文件。安装前请查阅[平台与签名说明](xihe-app/README.md#自动发布)，特别是 Android 测试签名和 iOS 真机签名要求。
+
 ### macOS 桌面端
 
 桌面端基于 Tauri 2 和 Leptos，可独立运行，已在 Apple Silicon Mac 上验证。首次构建前请安装 Rust 稳定版和 Xcode 命令行工具，然后运行以下命令。

@@ -383,7 +383,7 @@ fn summary(rows: &[Row]) -> Value {
             arm,
             json!({"passed":passed,"tasks":cases.len(),"tokens":tokens,
             "tools":cases.iter().map(|r|r.spend.tool_calls).sum::<usize>(),
-            "tokens_per_success":(passed>0).then(||tokens as f64/passed as f64)}),
+            "tokens_per_success":(passed>0).then_some(tokens as f64/passed as f64)}),
         );
     }
     json!({"arms":metrics,"same_actual_model":valid,"C_vs_A":valid.then(||compare("A")),"C_vs_B":valid.then(||compare("B")),
