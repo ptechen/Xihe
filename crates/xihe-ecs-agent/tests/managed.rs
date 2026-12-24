@@ -562,7 +562,13 @@ async fn workflow_author_runs_after_evidence_and_uses_a_bounded_budget() {
         .build()
         .await
         .unwrap();
-    for q in ["one", "two", "three", "four"] {
+    for q in ["one", "two"] {
+        rt.submit(id, q).unwrap();
+        assert_eq!(rt.run(4).await.unwrap(), StopReason::Settled);
+    }
+    // 最后一次同步验收已经凑齐证据，无需等下一次外部提交。
+    assert_eq!(author.call_count(), 1);
+    for q in ["three", "four"] {
         rt.submit(id, q).unwrap();
         rt.run(2).await.unwrap();
     }
@@ -999,6 +1005,353 @@ async fn manual_review_wakes_reflection_only_once() {
     assert!(!rt.review(id, key, Feedback::Rejected));
     assert!(!rt.rollback(id));
     assert!(!rt.app().busy());
+}
+
+fn repair_system(id: Entity, author: &MockProvider, ids: [&str; 2]) -> WorkflowSystem {
+    let cases = ids.map(|k| WorkflowCase {
+        id: k.into(),
+        inputs: json!({"value":k}),
+        expected: vec![("echo".into(), json!({"text":k}), ToolOutcome::text(k))],
+    });
+    WorkflowSystem::new(id, 2, cases.into()).with_author(
+        LlmService::from_provider(author.clone()),
+        "echo value",
+        ["echo"],
+        2,
+    )
+}
+
+async fn reviewed_tasks(author: &MockProvider, ids: [&str; 2]) -> (AgentRuntime, Entity) {
+    reviewed_tasks_with_learning(Learning::new(), author, ids).await
+}
+
+async fn reviewed_tasks_with_learning(
+    learning: Learning,
+    author: &MockProvider,
+    ids: [&str; 2],
+) -> (AgentRuntime, Entity) {
+    let mut builder = AgentRuntime::configure(model("good"), tools());
+    let id = builder
+        .register(ReactAgent::new("qa", ""), learning, profile())
+        .unwrap();
+    let mut rt = builder
+        .workflow(repair_system(id, author, ids))
+        .build()
+        .await
+        .unwrap();
+    for q in ["one", "two"] {
+        rt.submit(id, q).unwrap();
+        rt.run(4).await.unwrap();
+        let key = rt
+            .app()
+            .world()
+            .get::<Learning>(id)
+            .unwrap()
+            .experiences()
+            .back()
+            .unwrap()
+            .key();
+        assert!(rt.review(id, key, Feedback::Accepted));
+    }
+    (rt, id)
+}
+
+#[tokio::test]
+async fn repeated_program_must_pass_the_current_workflow_cases() {
+    let tools = tools();
+    let compiler = SkillCompiler::new(&tools, ["echo"]);
+    let old = r#"[{"tool":"echo","inputs":{"text":"/old"}}]"#;
+    let current = r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#;
+    for (program, field, expected_calls, expected_version) in
+        [(old, "old", 2, 2), (current, "value", 1, 1)]
+    {
+        let cases = ["a", "b"].map(|k| WorkflowCase {
+            id: k.into(),
+            inputs: json!({(field): k}),
+            expected: vec![("echo".into(), json!({"text": k}), ToolOutcome::text(k))],
+        });
+        let mut learning = Learning::new();
+        let flow = compiler.compile(program).unwrap();
+        assert_eq!(learning.publish_program(flow, &tools, &cases), Some(1));
+
+        // 生成器先返回已发布的程序。当前用例只提供 /value。
+        let author = MockProvider::with_script([Reply::text(program), Reply::text(current)]);
+        let (mut rt, id) = reviewed_tasks_with_learning(learning, &author, ["a", "b"]).await;
+        assert_eq!(rt.run(4).await.unwrap(), StopReason::Settled);
+        assert_eq!(author.call_count(), expected_calls);
+        let learning = rt.app().world().get::<Learning>(id).unwrap();
+        assert_eq!(learning.workflow_version(), Some(expected_version));
+    }
+}
+
+#[cfg(feature = "persist")]
+#[tokio::test]
+async fn event_loop_resumes_a_checkpointed_repair_with_the_remaining_budget() {
+    let author = MockProvider::echo("invalid");
+    let (mut rt, _) = reviewed_tasks(&author, ["a", "b"]).await;
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    let cp = SqliteCheckpoint::open(":memory:", "repair").unwrap();
+    cp.save(rt.app().world()).await.unwrap();
+    drop(rt);
+    let mut app = App::new();
+    app.insert_resource(model("good")).insert_resource(tools());
+    let id = cp.restore(app.world_mut()).await.unwrap()["qa"];
+    let mut resumed = AgentRuntime::builder(app)
+        .workflow(repair_system(id, &author, ["a", "b"]))
+        .build()
+        .await
+        .unwrap();
+    assert!(resumed.app().busy());
+    tokio::time::timeout(std::time::Duration::from_secs(2), resumed.listen(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(author.call_count(), 2);
+    assert!(!resumed.app().busy());
+    let request = author.last_request().unwrap();
+    assert!(
+        request
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("InvalidProgram")
+    );
+}
+
+#[tokio::test]
+async fn delayed_generation_respects_manual_workflow_publication_and_withdrawal() {
+    let tools = tools();
+    let program = SkillCompiler::new(&tools, ["echo"])
+        .compile(r#"[{"tool":"echo","inputs":{"text":"/manual"}}]"#)
+        .unwrap();
+    let cases = ["a", "b"].map(|k| WorkflowCase {
+        id: k.into(),
+        inputs: json!({"manual": k}),
+        expected: vec![("echo".into(), json!({"text":k}), ToolOutcome::text(k))],
+    });
+    for withdraw in [false, true] {
+        let author = MockProvider::echo(r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#)
+            .with_latency(std::time::Duration::from_millis(5));
+        let (mut rt, id) = reviewed_tasks(&author, ["a", "b"]).await;
+        let publish = |l: &mut Learning| {
+            assert_eq!(l.publish_program(program.clone(), &tools, &cases), Some(1));
+        };
+        if withdraw {
+            publish(rt.app_mut().world_mut().get_mut::<Learning>(id).unwrap());
+            rt.submit(id, "additional evidence").unwrap();
+            rt.run(2).await.unwrap();
+            let key = rt
+                .app()
+                .world()
+                .get::<Learning>(id)
+                .unwrap()
+                .experiences()
+                .back()
+                .unwrap()
+                .key();
+            assert!(rt.review(id, key, Feedback::Accepted));
+        }
+        let ctx = SystemContext::new(WorldHandle::new(rt.into_app().into_world()));
+        let mut system = repair_system(id, &author, ["a", "b"]);
+        let mut pending = system.run(ctx.clone());
+        assert!(futures::poll!(&mut pending).is_pending());
+        ctx.world
+            .with_component_mut::<Learning, _>(id, |l| {
+                if withdraw {
+                    assert!(l.unwrap().withdraw_workflow());
+                } else {
+                    publish(l.unwrap());
+                }
+            })
+            .await;
+        pending.await.unwrap();
+        assert_eq!(author.call_count(), 1);
+        assert_eq!(
+            ctx.world
+                .read()
+                .await
+                .get::<Learning>(id)
+                .unwrap()
+                .workflow_version(),
+            (!withdraw).then_some(1)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_missing_readonly_tool_does_not_spend_the_last_repair_attempt() {
+    let author = MockProvider::with_script([
+        Reply::text("invalid"),
+        Reply::text(r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#),
+    ]);
+    let (mut rt, id) = reviewed_tasks(&author, ["a", "b"]).await;
+    rt.run(1).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    rt.app_mut().insert_resource(ToolRegistry::new());
+    assert_eq!(rt.run(1).await.unwrap(), StopReason::Settled);
+    assert_eq!(author.call_count(), 1);
+    rt.app_mut().insert_resource(tools());
+    assert_eq!(rt.run(1).await.unwrap(), StopReason::Settled);
+    assert_eq!(author.call_count(), 2);
+    assert_eq!(
+        rt.app()
+            .world()
+            .get::<Learning>(id)
+            .unwrap()
+            .workflow_version(),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn generation_and_repair_wait_for_every_expected_readonly_tool() {
+    let author = MockProvider::with_script([
+        Reply::text("invalid"),
+        Reply::text(
+            r#"[{"tool":"echo","inputs":{"text":"/value"}},{"tool":"lookup","inputs":{"term":"/value"}}]"#,
+        ),
+    ]);
+    let (rt, id) = reviewed_tasks(&author, ["a", "b"]).await;
+    let ctx = SystemContext::new(WorldHandle::new(rt.into_app().into_world()));
+    let system = |allowed: Vec<&str>| {
+        let cases = ["a", "b"].map(|k| WorkflowCase {
+            id: k.into(),
+            inputs: json!({"value":k}),
+            expected: vec![
+                ("echo".into(), json!({"text":k}), ToolOutcome::text(k)),
+                ("lookup".into(), json!({"term":k}), ToolOutcome::text("ok")),
+            ],
+        });
+        WorkflowSystem::new(id, 2, cases.into()).with_author(
+            LlmService::from_provider(author.clone()),
+            "echo then lookup",
+            allowed,
+            2,
+        )
+    };
+    let mut workflow = system(vec!["echo", "lookup"]);
+    let mut partial = ToolRegistry::new();
+    partial.register(EchoTool);
+    ctx.insert_resource(partial.clone()).await;
+    workflow.run(ctx.clone()).await.unwrap();
+    assert_eq!(author.call_count(), 0);
+    ctx.insert_resource(tools()).await;
+    workflow.run(ctx.clone()).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+
+    system(vec!["echo"]).run(ctx.clone()).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    partial.register(FnTool::new("lookup", "", |_, _| ToolOutcome::text("write")));
+    ctx.insert_resource(partial).await;
+    workflow.run(ctx.clone()).await.unwrap();
+    assert_eq!(author.call_count(), 1);
+    ctx.insert_resource(tools()).await;
+    workflow.run(ctx.clone()).await.unwrap();
+    assert_eq!(author.call_count(), 2);
+    assert_eq!(
+        ctx.world
+            .read()
+            .await
+            .get::<Learning>(id)
+            .unwrap()
+            .workflow_version(),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn invalid_workflow_fixtures_never_consume_generation_budget() {
+    let author = MockProvider::echo("invalid");
+    for ids in [["a", " a "], ["a", " "]] {
+        let (mut rt, _) = reviewed_tasks(&author, ids).await;
+        assert_eq!(rt.run(4).await.unwrap(), StopReason::Settled);
+        assert_eq!(author.call_count(), 0);
+    }
+}
+
+#[tokio::test]
+async fn only_recoverable_workflow_fixtures_can_spend_an_attempt() {
+    let author = MockProvider::echo(
+        r#"[{"tool":"echo","inputs":{"text":"/value"},"pass":true,"recover":1},{"tool":"echo","inputs":{"text":"/value"}}]"#,
+    );
+    let (rt, id) = reviewed_tasks(&author, ["a", "b"]).await;
+    let ctx = SystemContext::new(WorldHandle::new(rt.into_app().into_world()));
+    let workflow = |first: ToolOutcome, retry: bool, args: serde_json::Value| {
+        let cases = ["a", "b"].map(|k| {
+            let success = || ("echo".into(), json!({"text":k}), ToolOutcome::text(k));
+            let mut expected = vec![success()];
+            if k == "b" {
+                expected[0] = ("echo".into(), args.clone(), first.clone());
+                if retry {
+                    expected.push(success());
+                }
+            }
+            WorkflowCase {
+                id: k.into(),
+                inputs: json!({"value": k}),
+                expected,
+            }
+        });
+        WorkflowSystem::new(id, 2, cases.into()).with_author(
+            LlmService::from_provider(author.clone()),
+            "retry echo once on failure",
+            ["echo"],
+            1,
+        )
+    };
+    let args = json!({"text":"b"});
+    for mut system in [
+        workflow(ToolOutcome::error("final"), false, args.clone()),
+        workflow(ToolOutcome::refused("denied"), true, args.clone()),
+        workflow(
+            ToolOutcome::awaiting_approval("pending"),
+            true,
+            args.clone(),
+        ),
+        workflow(ToolOutcome::text("b"), false, json!({})),
+    ] {
+        system.run(ctx.clone()).await.unwrap();
+        assert_eq!(author.call_count(), 0);
+    }
+    // 修正用例后，同一批证据和唯一的一次生成预算仍然可用。
+    workflow(ToolOutcome::error("retry"), true, args)
+        .run(ctx.clone())
+        .await
+        .unwrap();
+    assert_eq!(author.call_count(), 1);
+    assert_eq!(
+        ctx.world
+            .read()
+            .await
+            .get::<Learning>(id)
+            .unwrap()
+            .workflow_version(),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn workflow_repair_runs_until_publication_or_budget_exhaustion() {
+    for (second, version) in [
+        (r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#, Some(1)),
+        ("invalid", None),
+    ] {
+        let author = MockProvider::with_script([Reply::text("invalid"), Reply::text(second)]);
+        let (mut rt, id) = reviewed_tasks(&author, ["a", "b"]).await;
+        assert_eq!(rt.run(8).await.unwrap(), StopReason::Settled);
+        assert_eq!(author.call_count(), 2);
+        assert_eq!(
+            rt.app()
+                .world()
+                .get::<Learning>(id)
+                .unwrap()
+                .workflow_version(),
+            version
+        );
+        assert!(!rt.app().busy());
+    }
 }
 
 #[tokio::test]

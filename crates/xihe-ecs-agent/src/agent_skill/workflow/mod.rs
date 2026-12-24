@@ -8,7 +8,7 @@ mod compiler;
 mod validation;
 pub use compiler::SkillCompiler;
 pub use validation::WorkflowCase;
-pub(crate) use validation::{Repair, WorkflowRejection};
+pub(crate) use validation::{Repair, SkillValidator, WorkflowRejection};
 
 /// 仅允许宿主提供的值，字段名和工具名均不能由参数替换。
 #[derive(Clone, Debug, PartialEq)]

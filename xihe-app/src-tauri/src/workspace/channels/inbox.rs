@@ -1,0 +1,446 @@
+//! Inbound text is deliberately dispatched through Origin::Incoming. It cannot
+//! grant itself the desktop's memory, history, tools, adapters or task API.
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::collections::VecDeque;
+use tokio::sync::Mutex as AsyncMutex;
+
+const FEISHU: &str = "https://open.feishu.cn/open-apis";
+const WEIXIN: &str = "https://ilinkai.weixin.qq.com/ilink/bot";
+
+#[derive(Default)]
+pub(super) struct Session {
+    tenant: AsyncMutex<(u64, String)>,
+    context: Mutex<String>,
+    #[cfg(test)]
+    endpoint: Option<String>,
+}
+
+struct Text {
+    id: String,
+    body: String,
+    context: String,
+}
+
+pub(super) fn valid(service: &str, secret: &str, address: &str) -> bool {
+    let ident = |s: &str, p: &str| {
+        s.starts_with(p)
+            && s.len() > p.len()
+            && s.len() < 160
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    };
+    let credential = |s: &str| s.len() >= 12 && s.bytes().all(|b| b.is_ascii_graphic());
+    match service {
+        "weixin" => {
+            credential(secret)
+                && address.ends_with("@im.wechat")
+                && address.len() < 160
+                && address
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-@.".contains(&b))
+        }
+        "feishu_app" => {
+            secret
+                .split_once(':')
+                .is_some_and(|(app, key)| ident(app, "cli_") && credential(key))
+                && address
+                    .split_once(':')
+                    .is_some_and(|(chat, user)| ident(chat, "oc_") && ident(user, "ou_"))
+        }
+        _ => false,
+    }
+}
+
+async fn json_response(request: reqwest::RequestBuilder) -> Result<Value> {
+    let mut response = request
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| "渠道请求失败")?;
+    let mut body = vec![];
+    while let Some(bytes) = response.chunk().await.map_err(|_| "读取中断")? {
+        if body.len() + bytes.len() > 2 * 1024 * 1024 {
+            return Err("事件过大".into());
+        }
+        body.extend_from_slice(&bytes);
+    }
+    let data: Value = serde_json::from_slice(&body).map_err(|_| "渠道返回格式错误")?;
+    if !data.is_object()
+        || ["ret", "errcode", "code"]
+            .iter()
+            .any(|k| data.get(k).is_some_and(|v| *v != 0))
+    {
+        return Err(if data["ret"] == -14 || data["errcode"] == -14 {
+            "登录已失效，请重新连接"
+        } else {
+            "渠道拒绝请求"
+        }
+        .into());
+    }
+    Ok(data)
+}
+
+impl Channel {
+    fn endpoint(&self, base: &'static str) -> &str {
+        #[cfg(test)]
+        if let Some(url) = self.session.endpoint.as_deref() {
+            return url;
+        }
+        base
+    }
+    async fn ilink(&self, method: &str, mut payload: Value) -> Result<Value> {
+        payload["base_info"] = json!({"channel_version":"2.4.8","bot_agent":"Xihe/0.1.0"});
+        let uin = STANDARD.encode((Uuid::new_v4().as_u128() as u32).to_string());
+        json_response(
+            self.http
+                .post(format!("{}/{method}", self.endpoint(WEIXIN)))
+                .bearer_auth(&self.secret)
+                .header("AuthorizationType", "ilink_bot_token")
+                .header("X-WECHAT-UIN", uin)
+                .header("iLink-App-Id", "bot")
+                .header("iLink-App-ClientVersion", "132104")
+                .json(&payload),
+        )
+        .await
+    }
+    async fn tenant(&self) -> Result<String> {
+        let mut token = self.session.tenant.lock().await;
+        if jobs::now() < token.0 {
+            return Ok(token.1.clone());
+        }
+        let (app, key) = self.secret.split_once(':').ok_or("应用配置错误")?;
+        let data = json_response(
+            self.http
+                .post(format!(
+                    "{}/auth/v3/tenant_access_token/internal",
+                    self.endpoint(FEISHU)
+                ))
+                .json(&json!({"app_id":app,"app_secret":key})),
+        )
+        .await?;
+        let access = data["tenant_access_token"]
+            .as_str()
+            .ok_or("授权失败")?
+            .to_owned();
+        *token = (
+            jobs::now().saturating_add(
+                data["expire"]
+                    .as_u64()
+                    .unwrap_or(60)
+                    .saturating_sub(60)
+                    .min(6900),
+            ),
+            access.clone(),
+        );
+        Ok(access)
+    }
+    fn parse_message(&self, item: &Value, after: u64) -> Option<Text> {
+        let msg = if self.info.service == "weixin" {
+            if item["from_user_id"] != self.address
+                || item["message_type"] != 1
+                || item["create_time_ms"].as_u64()? < after
+                || item["group_id"].as_str().is_some_and(|s| !s.is_empty())
+                || matches!(item["message_state"].as_u64(), Some(0 | 1))
+            {
+                return None;
+            }
+            let message = item["item_list"]
+                .as_array()?
+                .iter()
+                .find(|v| v["type"] == 1)?;
+            Text {
+                id: item["message_id"].as_u64()?.to_string(),
+                body: message["text_item"]["text"].as_str()?.trim().to_owned(),
+                context: item["context_token"].as_str()?.to_owned(),
+            }
+        } else {
+            let (chat, user) = self.address.split_once(':')?;
+            if item["chat_id"] != chat
+                || item["sender"]["id"] != user
+                || item["sender"]["sender_type"] != "user"
+                || item["msg_type"] != "text"
+                || item["deleted"] == true
+                || item["create_time"].as_str()?.parse::<u64>().ok()? < after
+            {
+                return None;
+            }
+            let body: Value = serde_json::from_str(item["body"]["content"].as_str()?).ok()?;
+            Text {
+                id: item["message_id"].as_str()?.to_owned(),
+                body: body["text"].as_str()?.trim().to_owned(),
+                context: String::new(),
+            }
+        };
+        (!msg.body.is_empty()
+            && msg.body.len() <= 16000
+            && !msg.id.is_empty()
+            && msg.id.len() < 256)
+            .then_some(msg)
+    }
+    async fn fetch(&self, cursor: &mut String, after: u64) -> Result<Vec<Value>> {
+        if self.info.service == "weixin" {
+            let v = self
+                .ilink("getupdates", json!({"get_updates_buf":cursor}))
+                .await?;
+            if let Some(next) = v["get_updates_buf"].as_str().filter(|s| !s.is_empty()) {
+                *cursor = next.to_owned()
+            }
+            return Ok(v["msgs"].as_array().cloned().unwrap_or_default());
+        }
+        let (chat, _) = self.address.split_once(':').ok_or("会话无效")?;
+        let token = self.tenant().await?;
+        let mut req = self
+            .http
+            .get(format!("{}/im/v1/messages", self.endpoint(FEISHU)))
+            .bearer_auth(token)
+            .query(&[
+                ("container_id_type", "chat"),
+                ("container_id", chat),
+                ("page_size", "50"),
+                ("sort_type", "ByCreateTimeAsc"),
+                ("start_time", &(after / 1000).to_string()),
+            ]);
+        if !cursor.is_empty() {
+            req = req.query(&[("page_token", &*cursor)]);
+        }
+        let v = json_response(req).await?;
+        if v["code"] != 0 {
+            return Err("消息获取失败".into());
+        }
+        *cursor = if v["data"]["has_more"] == true {
+            v["data"]["page_token"]
+                .as_str()
+                .ok_or("缺少游标")?
+                .to_owned()
+        } else {
+            String::new()
+        };
+        Ok(v["data"]["items"].as_array().cloned().unwrap_or_default())
+    }
+    pub(super) async fn send_text(&self, text: String) -> Result<Value> {
+        if self.info.service == "weixin" {
+            let context = self.session.context.lock().map_err(|_| "会话失效")?.clone();
+            if context.is_empty() {
+                return Err("请先私聊机器人".into());
+            }
+            return self.ilink("sendmessage",json!({"msg":{"from_user_id":"","to_user_id":self.address,
+                "client_id":Uuid::new_v4().to_string(),"message_type":2,"message_state":2,"context_token":context,
+                "item_list":[{"type":1,"text_item":{"text":text}}]}})).await;
+        }
+        let (chat, _) = self.address.split_once(':').ok_or("会话无效")?;
+        let v = json_response(
+            self.http
+                .post(format!(
+                    "{}/im/v1/messages?receive_id_type=chat_id",
+                    self.endpoint(FEISHU)
+                ))
+                .bearer_auth(self.tenant().await?)
+                .json(&json!({"receive_id":chat,"msg_type":"text",
+                "content":json!({"text":text}).to_string(),"uuid":Uuid::new_v4().to_string()})),
+        )
+        .await?;
+        if v["code"] != 0 {
+            return Err("飞书发送未确认".into());
+        }
+        Ok(v)
+    }
+    pub(super) async fn inbox(self, workspace: std::sync::Weak<Workspace>) {
+        let mut cancel = self.cancel.subscribe();
+        let mut cursor = String::new();
+        let mut seen = VecDeque::new();
+        let mut after = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let mut watermark = after;
+        let wx = self.info.service == "weixin";
+        while !*cancel.borrow_and_update() {
+            let result =
+                tokio::select! {_=cancel.changed()=>break,v=self.fetch(&mut cursor,after)=>v};
+            let Some(host) = workspace.upgrade() else {
+                break;
+            };
+            let delay = match result {
+                Err(e) => {
+                    host.channel_status(&self, &e);
+                    if e.starts_with("登录") {
+                        break;
+                    }
+                    self.session.tenant.lock().await.0 = 0;
+                    25
+                }
+                Ok(items) => {
+                    host.channel_status(&self, "正在监听指定会话");
+                    for item in items {
+                        if !wx
+                            && let Some(t) = item["create_time"]
+                                .as_str()
+                                .and_then(|s| s.parse::<u64>().ok())
+                        {
+                            watermark = watermark.max(t);
+                        }
+                        let Some(msg) = self.parse_message(&item, after) else {
+                            continue;
+                        };
+                        if seen.contains(&msg.id) {
+                            continue;
+                        }
+                        seen.push_back(msg.id);
+                        if seen.len() > 1024 {
+                            seen.pop_front();
+                        }
+                        if wx && let Ok(mut context) = self.session.context.lock() {
+                            *context = msg.context;
+                        }
+                        let plan = Plan {
+                            text: msg.body,
+                            deliver: true,
+                            ..Default::default()
+                        };
+                        let Ok(Value::String(room)) = host.start(
+                            self.info.agent.clone(),
+                            String::new(),
+                            plan,
+                            Origin::Incoming(self.info.model.clone(), self.id.clone()),
+                        ) else {
+                            host.channel_status(&self, "入站任务未启动，请检查模型连接");
+                            continue;
+                        };
+                        while host.lock().is_ok_and(|s| s.running.contains_key(&room)) {
+                            tokio::select! {_=cancel.changed()=>return,_=tokio::time::sleep(Duration::from_millis(150))=>{}}
+                        }
+                    }
+                    if !wx && cursor.is_empty() {
+                        after = watermark;
+                        5
+                    } else {
+                        1
+                    }
+                }
+            };
+            drop(host);
+            tokio::select! {_=cancel.changed()=>return,_=tokio::time::sleep(Duration::from_secs(delay))=>{}}
+        }
+    }
+}
+
+#[test]
+fn filter_inbox() {
+    let mut wx = json!({"message_id":44,"message_type":1,"create_time_ms":1200,"context_token":"ticket",
+        "from_user_id":"friend@im.wechat","item_list":[{"type":1,"text_item":{"text":"ok"}}]});
+    let channel = Channel::new(
+        "a".into(),
+        "m".into(),
+        "weixin".into(),
+        "abcdefghijklmnopqrst".into(),
+        "friend@im.wechat".into(),
+    )
+    .unwrap();
+    assert_eq!(channel.parse_message(&wx, 1200).unwrap().body, "ok");
+    assert!(channel.parse_message(&wx, 1300).is_none());
+    wx["group_id"] = json!("group");
+    assert!(channel.parse_message(&wx, 1000).is_none());
+    let fs = Channel::new(
+        "a".into(),
+        "m".into(),
+        "feishu_app".into(),
+        "cli_test:abcdefghijkl".into(),
+        "oc_1:ou_2".into(),
+    )
+    .unwrap();
+    let mut msg = json!({"chat_id":"oc_1","sender":{"id":"ou_2","sender_type":"user"},"message_id":"m1",
+        "msg_type":"text","body":{"content":"{\"text\":\"你好\"}"},"create_time":"1000"});
+    assert_eq!(fs.parse_message(&msg, 1000).unwrap().body, "你好");
+    msg["sender"]["id"] = json!("ou_other");
+    assert!(fs.parse_message(&msg, 1000).is_none());
+}
+
+#[tokio::test]
+async fn local_protocol_round_trip() {
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+    let mock = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = format!("http://{}", mock.local_addr().unwrap());
+    let job = tokio::spawn(async move {
+        let mut captured = vec![];
+        for reply in [
+            json!({"ret":0,"get_updates_buf":"position","msgs":[{"message_id":7,"message_type":1,"create_time_ms":42,
+                "from_user_id":"xyz@im.wechat","context_token":"reply-ticket","item_list":[{"type":1,"text_item":{"text":"ping"}}]}]}),
+            json!({"ret":0}),
+            json!({"code":0,"expire":7200,"tenant_access_token":"tenant-fixture"}),
+            json!({"code":0,"data":{"items":[{"message_id":"m1","chat_id":"oc_chat","sender":{"sender_type":"user","id":"ou_user"},
+                "create_time":"42","msg_type":"text","body":{"content":"{\"text\":\"ping\"}"}}]}}),
+            json!({"code":0,"data":{"message_id":"success"}}),
+        ] {
+            let (socket, _) = mock.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut lines = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length: ") {
+                    length = value.trim().parse().unwrap()
+                }
+                lines.push_str(&line);
+            }
+            let mut data = vec![0; length];
+            reader.read_exact(&mut data).await.unwrap();
+            captured.push((
+                lines,
+                serde_json::from_slice::<Value>(&data).unwrap_or_default(),
+            ));
+            let payload = reply.to_string();
+            reader.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",payload.len(),payload).as_bytes()).await.unwrap();
+        }
+        captured
+    });
+    for (service, credentials, address) in [
+        ("weixin", "mock-credentials", "xyz@im.wechat"),
+        ("feishu_app", "cli_mock:mock-credentials", "oc_chat:ou_user"),
+    ] {
+        let mut c = Channel::new(
+            "a".into(),
+            "m".into(),
+            service.into(),
+            credentials.into(),
+            address.into(),
+        )
+        .unwrap();
+        c.http = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        Arc::get_mut(&mut c.session).unwrap().endpoint = Some(endpoint.clone());
+        let mut cursor = String::new();
+        let items = c.fetch(&mut cursor, 40).await.unwrap();
+        let msg = c.parse_message(&items[0], 40).unwrap();
+        assert_eq!(msg.body, "ping");
+        if service == "weixin" {
+            assert_eq!(cursor, "position");
+        }
+        *c.session.context.lock().unwrap() = msg.context;
+        c.send_text("reply".into()).await.unwrap();
+    }
+    let data = job.await.unwrap();
+    assert!(data[0].0.starts_with("POST /getupdates "));
+    assert!(
+        data[0]
+            .0
+            .to_lowercase()
+            .contains("authorizationtype: ilink_bot_token")
+    );
+    assert_eq!(data[1].1["msg"]["context_token"], "reply-ticket");
+    assert_eq!(data[1].1["msg"]["to_user_id"], "xyz@im.wechat");
+    assert_eq!(data[2].1["app_id"], "cli_mock");
+    assert!(data[3].0.contains("container_id=oc_chat"));
+    assert!(data[4].0.contains("Bearer tenant-fixture"));
+    assert_eq!(data[4].1["receive_id"], "oc_chat");
+}

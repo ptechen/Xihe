@@ -1807,13 +1807,13 @@ async fn migration_revalidates_memory_and_never_transfers_local_votes_or_permiss
         .compile(r#"[{"tool":"echo","inputs":{"text":"/value"}}]"#)
         .unwrap();
     assert_eq!(origin.publish_program(flow, &registry, &cases), Some(1));
-    let fresh = || {
+    let fresh = |scopes: Vec<Scope>| {
         Learning::new()
             .with_layers(4, 10)
-            .with_knowledge([scope.clone()], 10, 10)
+            .with_knowledge(scopes, 10, 10)
     };
     let mut foreign = Review(origin.experiences().back().unwrap().key());
-    let mut denied = fresh();
+    let mut denied = fresh(vec![scope.clone()]);
     let report = denied.migrate_from(origin, &ToolRegistry::new(), &mut foreign, &cases);
     assert_eq!(
         report,
@@ -1826,7 +1826,8 @@ async fn migration_revalidates_memory_and_never_transfers_local_votes_or_permiss
     assert!(denied.fact("private").is_none());
 
     let model = MockProvider::with_script([Reply::text("42")].into_iter().chain(echo("42")));
-    let (mut target, to) = setup(model, fresh(), check()).await;
+    // 双方都启用私有域时，Review::evidence 也只能收到共享项目的证据。
+    let (mut target, to) = setup(model, fresh(vec![scope, Scope::Personal]), check()).await;
     ask(&mut target, to).await;
     let l = learner(&mut target, to);
     let mut review = Review(l.experiences()[0].key());

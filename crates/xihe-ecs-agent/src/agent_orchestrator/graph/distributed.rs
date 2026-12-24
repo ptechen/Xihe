@@ -74,6 +74,22 @@ impl TaskGraph {
             .values_mut()
             .find(|g| g.nodes.get(node).is_some_and(|t| g.remote_id(t) == job.id))
     }
+    // 派发前校验失败与远程回执都在下一帧写回，让图先重规划，再由目标系统判定终态。
+    fn enqueue_remote(
+        commands: &CommandBuffer,
+        node: String,
+        job: Job,
+        outcome: Result<String, String>,
+    ) {
+        commands.enqueue(move |world| {
+            if let Some(graph) = world.resource_mut::<TaskGraph>()
+                && let Some(g) = graph.job_owner(&node, &job)
+            {
+                g.receive_remote(&node, &job, outcome);
+            }
+        });
+    }
+
     fn receive_remote(&mut self, node: &str, job: &Job, outcome: Result<String, String>) {
         let Some(task) = self.nodes.get(node) else {
             return;
@@ -86,7 +102,9 @@ impl TaskGraph {
         {
             return;
         }
+        // 派发前的校验失败没有外部副作用，单次执行任务仍可换用其他工作者。
         if outcome.is_err()
+            && remote.dispatched
             && remote.attempts == 1
             && let Some(goal) = &mut self.goal
         {
@@ -163,15 +181,7 @@ async fn watch(
     recovered: bool,
 ) {
     use tokio::time::Instant;
-    let deliver = |node: String, job: Job, outcome| {
-        commands.enqueue(move |world| {
-            if let Some(graph) = world.resource_mut::<TaskGraph>()
-                && let Some(g) = graph.job_owner(&node, &job)
-            {
-                g.receive_remote(&node, &job, outcome);
-            }
-        });
-    };
+    let deliver = |node, job, outcome| TaskGraph::enqueue_remote(&commands, node, job, outcome);
     let mut pending = jobs;
     let mut uncertain = HashMap::<String, Instant>::new();
     let mut delay = interval;
@@ -293,12 +303,12 @@ impl System for ClusterDriver {
                     if self.watching.iter().any(|w| w.ids.contains(&job.id)) {
                         continue;
                     }
-                    let owner = graph.job_owner(&node, &job).unwrap();
                     // 依赖输出和运行标识拼接后才知道最终长度。无效节点不能阻塞整批预留。
                     if let Err(err) = job.validate() {
-                        owner.receive_remote(&node, &job, Err(err.to_string()));
+                        TaskGraph::enqueue_remote(&self.commands, node, job, Err(err.to_string()));
                         continue;
                     }
+                    let owner = graph.job_owner(&node, &job).unwrap();
                     let remote = owner.nodes.get_mut(&node).unwrap().remote.as_mut().unwrap();
                     batches[usize::from(remote.dispatched)].push((node, job));
                     if ctx.effect_barriers.is_empty() {
@@ -381,4 +391,25 @@ impl System for ClusterDriver {
         }
         Ok(())
     }
+}
+
+#[test]
+fn dispatched_single_attempt_job_blocks_replanning_after_failure() {
+    let mut world = World::new();
+    world.spawn_with((
+        ReactAgent::new("proxy", ""),
+        WorkerProfile::default().remote_offer("goal", 1, &[], "write", 1),
+    ));
+    world.spawn_with((
+        ReactAgent::new("local", ""),
+        WorkerProfile::default().offer("goal", 2, &[], "write"),
+    ));
+    let mut graph = TaskGraph::plan(&world, "goal", "work", 1).unwrap();
+    graph.tick(&mut world).unwrap();
+    let (node, job) = graph.jobs().unwrap().pop().unwrap();
+    let task = graph.nodes.get_mut(&node).unwrap();
+    task.remote.as_mut().unwrap().dispatched = true;
+    graph.receive_remote(&node, &job, Err("unknown outcome".into()));
+    assert!(matches!(graph.state(&node), Some(TaskState::Failed(_))));
+    assert!(!graph.replan(&world));
 }

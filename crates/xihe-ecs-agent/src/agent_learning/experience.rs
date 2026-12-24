@@ -95,6 +95,11 @@ pub struct Experience {
 }
 
 impl Experience {
+    /// 本组件内按启动顺序分配的持久序号。反馈仍须使用当前实例的 [Experience::key]。
+    pub fn sequence(&self) -> u64 {
+        self.id
+    }
+
     /// 用于 [`FeedbackReceiver::feedback`]，防止延迟反馈误评新任务。
     pub fn key(&self) -> ExperienceId {
         self.key
@@ -138,23 +143,33 @@ impl Learning {
         if agent.status() != AgentStatus::Working || agent.turns() != 0 {
             return;
         }
+        self.trial = Some(self.start_trial(agent.task_id(), replay, || {
+            agent
+                .conversation()
+                .turns()
+                .iter()
+                .rev()
+                .find(|t| t.speaker == crate::agent_memory::Speaker::User)
+                .map_or("", |t| t.content.as_str())
+        }));
+    }
+
+    pub(super) fn start_trial<'a>(
+        &mut self,
+        task: u64,
+        replay: bool,
+        question: impl FnOnce() -> &'a str,
+    ) -> Trial {
         Arc::make_mut(&mut self.identity);
         self.started += 1;
         if let Some(memory) = &mut self.layers {
             memory.expire(self.started);
         }
         if let Some(memory) = &mut self.knowledge {
-            let question = agent
-                .conversation()
-                .turns()
-                .iter()
-                .rev()
-                .find(|t| t.speaker == crate::agent_memory::Speaker::User)
-                .map_or("", |t| t.content.as_str());
-            memory.begin(self.started, question);
+            memory.begin(self.started, question());
         }
-        self.trial = Some(Trial {
-            task: agent.task_id(),
+        Trial {
+            task,
             revision: self.evolution.revision(),
             style: self.preference(),
             reflection: self
@@ -191,7 +206,7 @@ impl Learning {
             trace: ToolTrace::default(),
             failed_step: None,
             replay,
-        });
+        }
     }
 
     // 同一会话的轮号会在每个任务开始时归零。序号用于区分裁剪历史后完全相同的请求。
@@ -203,7 +218,14 @@ impl Learning {
     }
 
     pub(crate) fn advice(&self, turn: usize, request: &GenerationRequest) -> Option<String> {
-        let trial = self.trial.as_ref()?;
+        Self::trial_advice(self.trial.as_ref()?, turn, request)
+    }
+
+    pub(super) fn trial_advice(
+        trial: &Trial,
+        turn: usize,
+        request: &GenerationRequest,
+    ) -> Option<String> {
         let mut hints = Vec::new();
         match trial.style {
             AnswerStyle::Default => {}
@@ -274,10 +296,6 @@ impl ExperienceRecorder for Learning {
         if trial.task != agent.task_id() || trial.replay {
             return None;
         }
-        let control = self.canary.is_some()
-            && trial.suggestion.is_none()
-            && trial.revision == self.evolution.revision()
-            && self.evolution.active().is_some();
         let workflow_version = agent.workflow.as_ref().map(|run| run.version());
         if agent
             .workflow
@@ -288,14 +306,39 @@ impl ExperienceRecorder for Learning {
         {
             w.withdraw(v, self.started);
         }
-        let spend = agent.spend();
-        let finished = agent.status() == AgentStatus::Finished;
+        self.record_trial(
+            trial,
+            self.started,
+            agent.status() == AgentStatus::Finished,
+            agent.spend(),
+            agent.tool_errors(),
+            agent.elapsed(),
+            workflow_version,
+        )
+    }
+}
+
+impl Learning {
+    pub(super) fn record_trial(
+        &mut self,
+        trial: Trial,
+        id: u64,
+        finished: bool,
+        spend: Spend,
+        tool_errors: usize,
+        elapsed: Duration,
+        workflow_version: Option<u64>,
+    ) -> Option<&Experience> {
+        let control = self.canary.is_some()
+            && trial.suggestion.is_none()
+            && trial.revision == self.evolution.revision()
+            && self.evolution.active().is_some();
         // 只有实际执行过的完整同名流程才能归因。审批拒绝和模型超时不计为策略失败。
         let mut skill = trial
             .trace
             .finish(spend.tool_calls)
             .filter(|_| spend.denied == 0);
-        let recovered = if finished && agent.tool_errors() == 1 {
+        let recovered = if finished && tool_errors == 1 {
             skill
                 .clone()
                 .zip(trial.failed_step)
@@ -303,40 +346,45 @@ impl ExperienceRecorder for Learning {
         } else {
             None
         };
-        if agent.tool_errors() > 0 && trial.revision == self.evolution.revision() {
+        if tool_errors > 0 && trial.revision == self.evolution.revision() {
             self.progress = None;
         }
-        if agent.tool_errors() > 0
+        if tool_errors > 0
             && let Some(attempt) = skill.take()
             && !(control && self.evolution.active().is_some_and(|s| s.skill == attempt))
             && trial.revision == self.evolution.revision()
         {
-            self.evolution.reject(&attempt, self.started, self.started);
+            self.evolution.reject(&attempt, id, self.started);
         }
         if !finished {
             skill = None;
         }
-        self.records.push_back(Experience {
-            id: self.started,
-            benchmarked: false,
-            key: next_key(),
-            revision: trial.revision,
-            finished,
-            spend,
-            tool_errors: agent.tool_errors(),
-            elapsed: agent.elapsed(),
-            recovered,
-            control,
-            workflow_version,
-            reused: skill.is_some() && skill == trial.suggestion,
-            skill,
-            feedback: None,
-        });
+        // 并行会话可能乱序完成。偏好、过期与新任务验证都按启动顺序计算。
+        let index = self.records.partition_point(|e| e.id < id);
+        self.records.insert(
+            index,
+            Experience {
+                id,
+                benchmarked: false,
+                key: next_key(),
+                revision: trial.revision,
+                finished,
+                spend,
+                tool_errors,
+                elapsed,
+                recovered,
+                control,
+                workflow_version,
+                reused: skill.is_some() && skill == trial.suggestion,
+                skill,
+                feedback: None,
+            },
+        );
         while self.records.len() > self.policy.max_experiences.max(1) {
             let evicted = self.records.pop_front().expect("over capacity");
             self.evolution.retire(&evicted);
         }
         self.review_active_strategy();
-        self.records.back()
+        self.records.iter().rev().find(|e| e.id == id)
     }
 }

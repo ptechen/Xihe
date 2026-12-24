@@ -5,7 +5,6 @@ from unittest.mock import patch
 import check_deployment
 import check_planning
 import endurance
-import public_study
 import model_suite
 
 
@@ -68,7 +67,7 @@ class Acceptance(unittest.TestCase):
                 observe(counts)
 
     def test_token_budgets_are_checked_before_launch_and_keep_prompts_identical(self):
-        with patch.object(model_suite, "Xihe") as client:
+        with patch.object(model_suite, "McpProbe") as client:
             for baseline, candidate in ((64, 0), (0, 64), (-1, None), (64, -1), (True, 128), (64, 2**32)):
                 with self.subTest(baseline=baseline, candidate=candidate), self.assertRaises(ValueError):
                     model_suite.evaluate("mock", 1, "test", baseline_tokens=baseline,
@@ -95,7 +94,7 @@ class Acceptance(unittest.TestCase):
                 model_suite.read_cases(path)
         self.assertFalse(model_suite.meets_policy({},0,False))
         self.assertEqual(len(set(model_suite.chain_cases())), 20)
-        with patch.object(model_suite,"Xihe") as client:
+        with patch.object(model_suite,"McpProbe") as client:
             api = client.return_value.__enter__.return_value
             api.run.return_value = dict(status="finished",clean=True,answer="1")
             model_suite.evaluate("mock",1,"test",repeats=2,compare=True,cases_by_domain=cases)
@@ -119,13 +118,16 @@ class Acceptance(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             check(summary, counters, previous=1250)
 
-    def test_public_metadata_is_bound_to_the_expected_project(self):
-        self.assertEqual(public_study.extract("release",
-            '{"info":{"name":"requests","version":"2.32.3"}}'),"2.32.3")
-        for raw in ('[]', '{}', '{"tag_name":"v2.32.3"}',
-                    '{"info":{"name":"other","version":"2.32.3"}}'):
-            with self.assertRaises(ValueError):
-                public_study.extract("release",raw)
+    def test_planner_preserves_valid_orders_and_only_repairs_unique_chains(self):
+        from unittest.mock import Mock
+        client = Mock()
+        nodes = [dict(id="a"), dict(id="b", after=["a"])]
+        client.call.return_value = {"order": ["a", "b"]}
+        self.assertEqual(check_planning.verify_order(client, nodes, ["b", "a"]), ["a", "b"])
+        nodes.append(dict(id="c", after=["a"]))
+        client.call.return_value = {"order": ["a", "b", "c"]}
+        self.assertEqual(check_planning.verify_order(client, nodes, ["a", "c", "b"]), ["a", "c", "b"])
+        self.assertIsNone(check_planning.verify_order(client, nodes, ["c", "a", "b"]))
 
     def test_planner_scores_proposal_before_correction_and_retries_once(self):
         from unittest.mock import Mock
@@ -133,7 +135,7 @@ class Acceptance(unittest.TestCase):
         client.run.side_effect = [dict(status="failed"),
                                   dict(status="finished",clean=True,answer="X"),
                                   dict(status="failed"),dict(status="failed")]
-        client.verify_order.return_value = next(check_planning.plans(10,1))[1]
+        client.call.return_value = {"order": next(check_planning.plans(10, 1))[1]}
         result = check_planning.evaluate(client,10,2,retry=True)
         self.assertEqual((result["raw"],result["verified"],result["failed"]),(0,1,1))
         self.assertFalse(result["qualified"])
@@ -141,7 +143,7 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(client.reset.call_count,4)
 
     def test_incomplete_attempt_is_not_success_or_feedback(self):
-        with patch.object(model_suite, "Xihe") as client:
+        with patch.object(model_suite, "McpProbe") as client:
             api = client.return_value.__enter__.return_value
             api.run.return_value = dict(status="failed")
             results = model_suite.evaluate("mock", 1, "test", planning=True)
@@ -152,7 +154,7 @@ class Acceptance(unittest.TestCase):
 
     def test_paired_quality_rejects_regression_despite_equal_total(self):
         with patch.object(model_suite, "CASES", {"test": [("a", "1"), ("b", "2")]}), \
-                patch.object(model_suite, "Xihe") as client:
+                patch.object(model_suite, "McpProbe") as client:
             api = client.return_value.__enter__.return_value
             api.run.side_effect = [dict(status="finished", clean=True, answer=a)
                                    for a in ("1", "x", "2", "y")]

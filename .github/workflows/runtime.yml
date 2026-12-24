@@ -22,13 +22,58 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-features
+      - run: cargo build --locked -p xihe-ecs-agent --features workbench --bin xihe-workbench
+      - run: npm install --prefix "$RUNNER_TEMP/xihe-web" --no-save playwright@1.65.2
+      - run: |
+          export NODE_PATH="$RUNNER_TEMP/xihe-web/node_modules"
+          export XIHE_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          node scripts/test_desk_ui.cjs
       - run: cargo test --locked -p xihe-ecs-agent --no-default-features
+      - run: cargo check --locked -p xihe-ecs-agent --no-default-features --features anthropic --lib
       - run: cargo test --locked -p xihe-ecs-agent --lib measure_world_lock_scaling -- --ignored
       - run: cargo doc --locked --no-deps -p xihe-ecs-agent --all-features
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo package --locked -p xihe-ecs-agent
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: rustup component add clippy rustfmt && rustup target add wasm32-unknown-unknown
+      - run: cargo install --locked trunk --version 0.22.2
+      - run: cargo install --locked tauri-cli --version 2.13.0
+      - run: scripts/build_macos.sh
+      - name: Check the Tauri host and Leptos frontend
+        working-directory: xihe-app
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked -p xihe-app --tests -- -D warnings
+          cargo clippy --locked -p xihe-app-ui --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked -p xihe-app --lib
+      - name: Test the desktop UI and browser tool
+        working-directory: xihe-app
+        run: |
+          npm install --prefix "$HOME/.local/share/xihe/browser" --no-save --ignore-scripts playwright@1.65.2
+          export NODE_PATH="$HOME/.local/share/xihe/browser/node_modules"
+          export XIHE_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          export XIHE_TEST_WORKER="$PWD/target/release/xihe-app"
+          python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
+          node scripts/ui.cjs
+          cargo test --locked -p xihe-app --lib browser_recipe -- --ignored
+  native-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo run --locked -p xihe-ecs-agent --features host --example host
+      - run: cargo test --locked -p xihe-ecs-agent --features desk --test native_desk --test native_host
   integration:
+    name: Deployment, model evaluation and failover
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -36,15 +81,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python3 -m pip install numpy==2.0.2
       - run: echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
-      - run: cargo build --locked -p xihe-ecs-agent --features postgres,openai --example failover --example produce --bin xihe-mcp
-      - run: XIHE_TEST_CLUSTER=1 XIHE_TEST_INFERENCE=1 python3 -S -B sdk/python/test_xihe.py
-      - run: XIHE_TEST_INFERENCE=1 python3 -S -B sdk/python/test_evolution.py
-      - run: python3 -B -W error sdk/python/test_training.py
+      - run: cargo build --locked -p xihe-ecs-agent --features postgres --example failover --bin xihe-mcp
+      - run: python3 -B scripts/test_field_report.py
+      - run: cargo test --locked -p xihe-ecs-agent --features tasks,openai --example field_eval
+      - run: cargo test --locked -p xihe-ecs-agent --features cluster --test mcp
       - run: python3 -B scripts/test_acceptance.py
-      - run: python3 -B sdk/python/test_autonomy.py
-      - run: python3 -B sdk/python/test_console.py
       - run: python3 -B scripts/failover.py
       - run: cargo test --locked -p xihe-ecs-agent --features postgres --lib physical_standby_recovers_jobs_and_fences_old_attempts -- --ignored
       - run: cargo run --locked -p xihe-ecs-agent --example relay -- 100000 1000
@@ -64,6 +106,7 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
       - run: python3 -m pip install numpy==2.0.2 transformers==4.57.6 safetensors==0.7.0
-      - run: cargo build --locked -p xihe-ecs-agent --features persist --example produce --bin xihe-mcp
-      - run: HF_HUB_OFFLINE=1 XIHE_TEST_RECOVERY=1 python3 -B sdk/python/test_transformer.py
+      - run: cargo build --locked -p xihe-ecs-agent --example produce
+      - run: python3 -B -W error sdk/python/test_training.py
+      - run: HF_HUB_OFFLINE=1 python3 -B sdk/python/test_transformer.py
       - run: GLOO_SOCKET_IFNAME=lo HF_HUB_OFFLINE=1 python3 -B sdk/python/test_distributed.py

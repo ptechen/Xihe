@@ -3,11 +3,9 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
-from xihe import Xihe
+from _mcp import McpProbe
 
 
 def inspect(pods, usage, workers, label, minimum, *, identities=None):
@@ -113,11 +111,11 @@ def main():
                                "--namespace=" + args.namespace, *cmd, "--selector=" + args.selector],
                               capture_output=True, text=True, timeout=30, check=True).stdout
 
-    with Xihe(args.binary, remote_cluster=(args.config, args.capability), allow_monitor=True) as c:
+    with McpProbe(args.binary, "--remote-cluster", args.config, args.capability, "--allow-monitor") as c:
         def sample():
             pods = json.loads(read("get", "pods", "-o", "json"))["items"]
             usage = read("top", "pod", "--no-headers")
-            view = c.monitor()
+            view = c.call("xihe_cluster", action="monitor", after=0)
             if view["workers_more"]:
                 raise ValueError("incomplete worker snapshot")
             return pods, usage, view["workers"]

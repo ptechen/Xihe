@@ -1,0 +1,8839 @@
+{
+  "experiment": "routing-1",
+  "model": "glimmer_1_5",
+  "seed": 42761,
+  "rows": [
+    {
+      "id": "audit-North-discovery-0",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1004,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 103
+      }
+    },
+    {
+      "id": "audit-North-discovery-1",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1238,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 138
+      }
+    },
+    {
+      "id": "audit-North-discovery-2",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 886,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "audit-North-discovery-3",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 850,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 112
+      }
+    },
+    {
+      "id": "audit-North-validation-0",
+      "split": "validation",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 776,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "audit-North-validation-1",
+      "split": "validation",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 742,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 89
+      }
+    },
+    {
+      "id": "audit-South-discovery-0",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 885,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "audit-South-discovery-1",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 969,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "audit-South-discovery-2",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 889,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "audit-South-discovery-3",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 930,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 120
+      }
+    },
+    {
+      "id": "audit-South-validation-0",
+      "split": "validation",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 859,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "audit-South-validation-1",
+      "split": "validation",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 797,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "catalog-North-discovery-0",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 928,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 115
+      }
+    },
+    {
+      "id": "catalog-North-discovery-1",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1004,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "catalog-North-discovery-2",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 861,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "catalog-North-discovery-3",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1059,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 121
+      }
+    },
+    {
+      "id": "catalog-North-validation-0",
+      "split": "validation",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1011,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 116
+      }
+    },
+    {
+      "id": "catalog-North-validation-1",
+      "split": "validation",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 838,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "catalog-South-discovery-0",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1053,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 110
+      }
+    },
+    {
+      "id": "catalog-South-discovery-1",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1045,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 135
+      }
+    },
+    {
+      "id": "catalog-South-discovery-2",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 793,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "catalog-South-discovery-3",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1161,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 140
+      }
+    },
+    {
+      "id": "catalog-South-validation-0",
+      "split": "validation",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1260,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 132
+      }
+    },
+    {
+      "id": "catalog-South-validation-1",
+      "split": "validation",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 715,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 88
+      }
+    },
+    {
+      "id": "configuration-North-discovery-0",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1046,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 118
+      }
+    },
+    {
+      "id": "configuration-North-discovery-1",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1296,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 136
+      }
+    },
+    {
+      "id": "configuration-North-discovery-2",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 845,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "configuration-North-discovery-3",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 926,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 126
+      }
+    },
+    {
+      "id": "configuration-North-validation-0",
+      "split": "validation",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1294,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 124
+      }
+    },
+    {
+      "id": "configuration-North-validation-1",
+      "split": "validation",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 649,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 83
+      }
+    },
+    {
+      "id": "configuration-South-discovery-0",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 727,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "configuration-South-discovery-1",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 965,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "configuration-South-discovery-2",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 622,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 80
+      }
+    },
+    {
+      "id": "configuration-South-discovery-3",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 746,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 111
+      }
+    },
+    {
+      "id": "configuration-South-validation-0",
+      "split": "validation",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1090,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 137
+      }
+    },
+    {
+      "id": "configuration-South-validation-1",
+      "split": "validation",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 635,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "document-North-discovery-0",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 931,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "document-North-discovery-1",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 638,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 89
+      }
+    },
+    {
+      "id": "document-North-discovery-2",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 978,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 108
+      }
+    },
+    {
+      "id": "document-North-discovery-3",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 786,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 120
+      }
+    },
+    {
+      "id": "document-North-validation-0",
+      "split": "validation",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1261,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 143
+      }
+    },
+    {
+      "id": "document-North-validation-1",
+      "split": "validation",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 608,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "document-South-discovery-0",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 821,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "document-South-discovery-1",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 852,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 115
+      }
+    },
+    {
+      "id": "document-South-discovery-2",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 777,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "document-South-discovery-3",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1161,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 130
+      }
+    },
+    {
+      "id": "document-South-validation-0",
+      "split": "validation",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 904,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 115
+      }
+    },
+    {
+      "id": "document-South-validation-1",
+      "split": "validation",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1012,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 113
+      }
+    },
+    {
+      "id": "inventory-North-discovery-0",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 749,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "inventory-North-discovery-1",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 932,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 124
+      }
+    },
+    {
+      "id": "inventory-North-discovery-2",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 689,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "inventory-North-discovery-3",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 967,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 121
+      }
+    },
+    {
+      "id": "inventory-North-validation-0",
+      "split": "validation",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 971,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 129
+      }
+    },
+    {
+      "id": "inventory-North-validation-1",
+      "split": "validation",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 629,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "inventory-South-discovery-0",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 808,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "inventory-South-discovery-1",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 934,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 122
+      }
+    },
+    {
+      "id": "inventory-South-discovery-2",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 662,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 90
+      }
+    },
+    {
+      "id": "inventory-South-discovery-3",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 895,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 124
+      }
+    },
+    {
+      "id": "inventory-South-validation-0",
+      "split": "validation",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 834,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "inventory-South-validation-1",
+      "split": "validation",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 844,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "configuration-North-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 726,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 204,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "configuration-North-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 642,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 84
+      }
+    },
+    {
+      "id": "configuration-North-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 581,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "configuration-North-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 694,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 84
+      }
+    },
+    {
+      "id": "configuration-North-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 794,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "configuration-North-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 761,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "configuration-North-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 644,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 82
+      }
+    },
+    {
+      "id": "configuration-North-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1040,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 202,
+        "output_tokens": 126
+      }
+    },
+    {
+      "id": "configuration-North-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 659,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 83
+      }
+    },
+    {
+      "id": "configuration-North-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 842,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "configuration-North-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 898,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 117
+      }
+    },
+    {
+      "id": "configuration-North-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 554,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "configuration-North-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 865,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "configuration-North-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 636,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 87
+      }
+    },
+    {
+      "id": "configuration-North-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 830,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "configuration-North-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1022,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 134
+      }
+    },
+    {
+      "id": "configuration-North-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 739,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "configuration-North-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 973,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 122
+      }
+    },
+    {
+      "id": "configuration-North-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 836,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "configuration-North-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 980,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 115
+      }
+    },
+    {
+      "id": "configuration-North-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 629,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "configuration-North-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 681,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "configuration-North-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 875,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "configuration-North-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 861,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 113
+      }
+    },
+    {
+      "id": "configuration-North-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 746,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 108
+      }
+    },
+    {
+      "id": "configuration-North-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 658,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "configuration-North-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 775,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "configuration-North-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 823,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 202,
+        "output_tokens": 106
+      }
+    },
+    {
+      "id": "configuration-North-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 696,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "configuration-North-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 674,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "configuration-South-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 777,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 111
+      }
+    },
+    {
+      "id": "configuration-South-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 607,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "configuration-South-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 775,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 103
+      }
+    },
+    {
+      "id": "configuration-South-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 854,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 124
+      }
+    },
+    {
+      "id": "configuration-South-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 866,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "configuration-South-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 633,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "configuration-South-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 766,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "configuration-South-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 664,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "configuration-South-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 779,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 111
+      }
+    },
+    {
+      "id": "configuration-South-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 593,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 83
+      }
+    },
+    {
+      "id": "configuration-South-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 681,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "configuration-South-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 717,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 204,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "configuration-South-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 557,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "configuration-South-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 777,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "configuration-South-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 592,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 85
+      }
+    },
+    {
+      "id": "configuration-South-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 825,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "configuration-South-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 931,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 125
+      }
+    },
+    {
+      "id": "configuration-South-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 781,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 110
+      }
+    },
+    {
+      "id": "configuration-South-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 691,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 82
+      }
+    },
+    {
+      "id": "configuration-South-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 631,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 90
+      }
+    },
+    {
+      "id": "configuration-South-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 663,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 202,
+        "output_tokens": 80
+      }
+    },
+    {
+      "id": "configuration-South-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 942,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 112
+      }
+    },
+    {
+      "id": "configuration-South-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 742,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 103
+      }
+    },
+    {
+      "id": "configuration-South-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1046,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 127
+      }
+    },
+    {
+      "id": "configuration-South-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 643,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "configuration-South-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1004,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "configuration-South-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1083,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 144
+      }
+    },
+    {
+      "id": "configuration-South-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 740,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 98
+      }
+    },
+    {
+      "id": "configuration-South-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 775,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 87
+      }
+    },
+    {
+      "id": "configuration-South-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 587,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 83
+      }
+    },
+    {
+      "id": "audit-North-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 986,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 113
+      }
+    },
+    {
+      "id": "audit-North-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 662,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "audit-North-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1188,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 144
+      }
+    },
+    {
+      "id": "audit-North-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 685,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "audit-North-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 976,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "audit-North-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1214,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 122
+      }
+    },
+    {
+      "id": "audit-North-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1120,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 135
+      }
+    },
+    {
+      "id": "audit-North-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1272,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 135
+      }
+    },
+    {
+      "id": "audit-North-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 725,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 204,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "audit-North-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 959,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 112
+      }
+    },
+    {
+      "id": "audit-North-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 773,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "audit-North-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1029,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 122
+      }
+    },
+    {
+      "id": "audit-North-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 846,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "audit-North-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 803,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 112
+      }
+    },
+    {
+      "id": "audit-North-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 953,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 116
+      }
+    },
+    {
+      "id": "audit-North-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 926,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 108
+      }
+    },
+    {
+      "id": "audit-North-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1189,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 131
+      }
+    },
+    {
+      "id": "audit-North-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 770,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "audit-North-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 624,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 88
+      }
+    },
+    {
+      "id": "audit-North-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 728,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 204,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-North-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 845,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "audit-North-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 823,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "audit-North-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 806,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "audit-North-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 801,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 102
+      }
+    },
+    {
+      "id": "audit-North-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 849,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "audit-North-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 776,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "audit-North-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 748,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "audit-North-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 862,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-North-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 799,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 204,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-North-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1252,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 123
+      }
+    },
+    {
+      "id": "audit-South-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 840,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-South-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 863,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-South-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 754,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-South-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1255,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 142
+      }
+    },
+    {
+      "id": "audit-South-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 825,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 110
+      }
+    },
+    {
+      "id": "audit-South-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 788,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "audit-South-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 985,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "audit-South-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 907,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "audit-South-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1243,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 131
+      }
+    },
+    {
+      "id": "audit-South-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1018,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 102
+      }
+    },
+    {
+      "id": "audit-South-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 941,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "audit-South-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 717,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "audit-South-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 990,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 111
+      }
+    },
+    {
+      "id": "audit-South-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 813,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 112
+      }
+    },
+    {
+      "id": "audit-South-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 727,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "audit-South-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 935,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "audit-South-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 788,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-South-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1089,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 127
+      }
+    },
+    {
+      "id": "audit-South-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 712,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "audit-South-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 782,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "audit-South-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 756,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-South-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 824,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "audit-South-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 722,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "audit-South-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 792,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "audit-South-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 758,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 106
+      }
+    },
+    {
+      "id": "audit-South-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 740,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "audit-South-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 958,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 117
+      }
+    },
+    {
+      "id": "audit-South-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 676,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 89
+      }
+    },
+    {
+      "id": "audit-South-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 826,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "audit-South-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 704,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "catalog-North-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 865,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 108
+      }
+    },
+    {
+      "id": "catalog-North-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1173,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 133
+      }
+    },
+    {
+      "id": "catalog-North-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 802,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "catalog-North-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1376,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 141
+      }
+    },
+    {
+      "id": "catalog-North-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 781,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "catalog-North-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 796,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 111
+      }
+    },
+    {
+      "id": "catalog-North-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 715,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "catalog-North-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1248,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 127
+      }
+    },
+    {
+      "id": "catalog-North-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 957,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 127
+      }
+    },
+    {
+      "id": "catalog-North-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1047,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 133
+      }
+    },
+    {
+      "id": "catalog-North-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 677,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "catalog-North-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 744,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "catalog-North-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 839,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 115
+      }
+    },
+    {
+      "id": "catalog-North-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 697,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "catalog-North-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 563,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 85
+      }
+    },
+    {
+      "id": "catalog-North-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 699,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 102
+      }
+    },
+    {
+      "id": "catalog-North-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 784,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "catalog-North-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 896,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 108
+      }
+    },
+    {
+      "id": "catalog-North-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 747,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "catalog-North-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 684,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "catalog-North-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 739,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "catalog-North-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 770,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "catalog-North-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 790,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "catalog-North-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 755,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 103
+      }
+    },
+    {
+      "id": "catalog-North-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 750,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "catalog-North-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 796,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 218,
+        "output_tokens": 98
+      }
+    },
+    {
+      "id": "catalog-North-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 845,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 218,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "catalog-North-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 822,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "catalog-North-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 703,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "catalog-North-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 713,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "catalog-South-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 960,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 115
+      }
+    },
+    {
+      "id": "catalog-South-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 709,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "catalog-South-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 861,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "catalog-South-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 839,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "catalog-South-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 973,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 129
+      }
+    },
+    {
+      "id": "catalog-South-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1157,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 137
+      }
+    },
+    {
+      "id": "catalog-South-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1014,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 123
+      }
+    },
+    {
+      "id": "catalog-South-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 918,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 122
+      }
+    },
+    {
+      "id": "catalog-South-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 683,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "catalog-South-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 908,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "catalog-South-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 754,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "catalog-South-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1410,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 159
+      }
+    },
+    {
+      "id": "catalog-South-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 702,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "catalog-South-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 713,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 102
+      }
+    },
+    {
+      "id": "catalog-South-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 879,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 120
+      }
+    },
+    {
+      "id": "catalog-South-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1102,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 134
+      }
+    },
+    {
+      "id": "catalog-South-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 784,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 106
+      }
+    },
+    {
+      "id": "catalog-South-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 715,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "catalog-South-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 818,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "catalog-South-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 705,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "catalog-South-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 937,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "catalog-South-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 691,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "catalog-South-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 941,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 119
+      }
+    },
+    {
+      "id": "catalog-South-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1003,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 116
+      }
+    },
+    {
+      "id": "catalog-South-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1011,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 119
+      }
+    },
+    {
+      "id": "catalog-South-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1403,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 147
+      }
+    },
+    {
+      "id": "catalog-South-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 797,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "catalog-South-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 836,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "catalog-South-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 764,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 106
+      }
+    },
+    {
+      "id": "catalog-South-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 961,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 120
+      }
+    },
+    {
+      "id": "inventory-North-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 852,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "inventory-North-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 879,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "inventory-North-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 965,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 116
+      }
+    },
+    {
+      "id": "inventory-North-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 772,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "inventory-North-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1071,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 122
+      }
+    },
+    {
+      "id": "inventory-North-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 711,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "inventory-North-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 921,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 121
+      }
+    },
+    {
+      "id": "inventory-North-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 665,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 204,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "inventory-North-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 820,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 118
+      }
+    },
+    {
+      "id": "inventory-North-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 747,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "inventory-North-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 656,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "inventory-North-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 918,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 118
+      }
+    },
+    {
+      "id": "inventory-North-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 593,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 85
+      }
+    },
+    {
+      "id": "inventory-North-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 987,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 122
+      }
+    },
+    {
+      "id": "inventory-North-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 785,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "inventory-North-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 744,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "inventory-North-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 724,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 84
+      }
+    },
+    {
+      "id": "inventory-North-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 855,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "inventory-North-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 762,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 204,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "inventory-North-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 860,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 98
+      }
+    },
+    {
+      "id": "inventory-North-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 670,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 211,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "inventory-North-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 851,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "inventory-North-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 843,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "inventory-North-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 892,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 111
+      }
+    },
+    {
+      "id": "inventory-North-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 864,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "inventory-North-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 678,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 88
+      }
+    },
+    {
+      "id": "inventory-North-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 752,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "inventory-North-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 787,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "inventory-North-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 746,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "inventory-North-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 953,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 117
+      }
+    },
+    {
+      "id": "inventory-South-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 833,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 113
+      }
+    },
+    {
+      "id": "inventory-South-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 839,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "inventory-South-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 747,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "inventory-South-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1176,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 128
+      }
+    },
+    {
+      "id": "inventory-South-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 821,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "inventory-South-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 943,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 121
+      }
+    },
+    {
+      "id": "inventory-South-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 792,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "inventory-South-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 899,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 124
+      }
+    },
+    {
+      "id": "inventory-South-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 917,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 121
+      }
+    },
+    {
+      "id": "inventory-South-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 559,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "inventory-South-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 569,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "inventory-South-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 837,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "inventory-South-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 860,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 103
+      }
+    },
+    {
+      "id": "inventory-South-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 796,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "inventory-South-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 719,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 103
+      }
+    },
+    {
+      "id": "inventory-South-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1154,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 114
+      }
+    },
+    {
+      "id": "inventory-South-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 678,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "inventory-South-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 686,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "inventory-South-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 674,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "inventory-South-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 609,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "inventory-South-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 781,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 203,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "inventory-South-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 933,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "inventory-South-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 816,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 96
+      }
+    },
+    {
+      "id": "inventory-South-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 803,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "inventory-South-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 934,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 105
+      }
+    },
+    {
+      "id": "inventory-South-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 729,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "inventory-South-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 763,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "inventory-South-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 826,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "inventory-South-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 757,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 112
+      }
+    },
+    {
+      "id": "inventory-South-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 860,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "document-North-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 704,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "document-North-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 885,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 117
+      }
+    },
+    {
+      "id": "document-North-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 574,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "document-North-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1095,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 125
+      }
+    },
+    {
+      "id": "document-North-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1051,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 137
+      }
+    },
+    {
+      "id": "document-North-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 840,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 111
+      }
+    },
+    {
+      "id": "document-North-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 957,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 110
+      }
+    },
+    {
+      "id": "document-North-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 573,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 84
+      }
+    },
+    {
+      "id": "document-North-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 945,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 120
+      }
+    },
+    {
+      "id": "document-North-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 768,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "document-North-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 801,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 103
+      }
+    },
+    {
+      "id": "document-North-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1004,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 125
+      }
+    },
+    {
+      "id": "document-North-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 913,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 123
+      }
+    },
+    {
+      "id": "document-North-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 791,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "document-North-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 571,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 83
+      }
+    },
+    {
+      "id": "document-North-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 828,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 107
+      }
+    },
+    {
+      "id": "document-North-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1057,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 216,
+        "output_tokens": 140
+      }
+    },
+    {
+      "id": "document-North-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 778,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 209,
+        "output_tokens": 101
+      }
+    },
+    {
+      "id": "document-North-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 629,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "document-North-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 711,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "document-North-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 774,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "document-North-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 802,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "document-North-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 667,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "document-North-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 605,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 84
+      }
+    },
+    {
+      "id": "document-North-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 636,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 83
+      }
+    },
+    {
+      "id": "document-North-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 808,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 100
+      }
+    },
+    {
+      "id": "document-North-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1107,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 135
+      }
+    },
+    {
+      "id": "document-North-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 744,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 91
+      }
+    },
+    {
+      "id": "document-North-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 931,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "document-North-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 645,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "document-South-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 789,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 106
+      }
+    },
+    {
+      "id": "document-South-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 649,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "document-South-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 750,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "document-South-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 744,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "document-South-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 820,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "document-South-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 758,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "document-South-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 963,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 118
+      }
+    },
+    {
+      "id": "document-South-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 864,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 206,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "document-South-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1071,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 213,
+        "output_tokens": 119
+      }
+    },
+    {
+      "id": "document-South-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 761,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "document-South-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 754,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 99
+      }
+    },
+    {
+      "id": "document-South-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1044,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 121
+      }
+    },
+    {
+      "id": "document-South-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 711,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 86
+      }
+    },
+    {
+      "id": "document-South-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 862,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 215,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "document-South-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 816,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 208,
+        "output_tokens": 109
+      }
+    },
+    {
+      "id": "document-South-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 1197,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 148
+      }
+    },
+    {
+      "id": "document-South-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 927,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 210,
+        "output_tokens": 104
+      }
+    },
+    {
+      "id": "document-South-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 908,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 217,
+        "output_tokens": 118
+      }
+    },
+    {
+      "id": "document-South-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 898,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 108
+      }
+    },
+    {
+      "id": "document-South-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 655,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "document-South-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 619,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 90
+      }
+    },
+    {
+      "id": "document-South-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 642,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 76
+      }
+    },
+    {
+      "id": "document-South-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 857,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 94
+      }
+    },
+    {
+      "id": "document-South-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 773,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 95
+      }
+    },
+    {
+      "id": "document-South-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 657,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 89
+      }
+    },
+    {
+      "id": "document-South-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 722,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 207,
+        "output_tokens": 93
+      }
+    },
+    {
+      "id": "document-South-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 740,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 214,
+        "output_tokens": 92
+      }
+    },
+    {
+      "id": "document-South-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 1041,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 205,
+        "output_tokens": 120
+      }
+    },
+    {
+      "id": "document-South-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 819,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 97
+      }
+    },
+    {
+      "id": "document-South-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "glimmer_1_5"
+      ],
+      "hint": "B",
+      "trace": [
+        "B"
+      ],
+      "elapsed_ms": 929,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 212,
+        "output_tokens": 105
+      }
+    }
+  ],
+  "strategies": {
+    "audit-North": {
+      "candidate": "B",
+      "selected": true,
+      "support": {
+        "B": 2
+      }
+    },
+    "audit-South": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 2
+      }
+    },
+    "catalog-North": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 2
+      }
+    },
+    "catalog-South": {
+      "candidate": "B",
+      "selected": true,
+      "support": {
+        "B": 2
+      }
+    },
+    "configuration-North": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 2
+      }
+    },
+    "configuration-South": {
+      "candidate": "B",
+      "selected": true,
+      "support": {
+        "B": 2
+      }
+    },
+    "document-North": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 2
+      }
+    },
+    "document-South": {
+      "candidate": "B",
+      "selected": true,
+      "support": {
+        "B": 2
+      }
+    },
+    "inventory-North": {
+      "candidate": "B",
+      "selected": true,
+      "support": {
+        "B": 2
+      }
+    },
+    "inventory-South": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 2
+      }
+    }
+  },
+  "provider": "chat",
+  "manifest": "5da2c08f862ef87afe6524310989f1a65c15379528568033340f0ee7da3eb875",
+  "summary": {
+    "policy": {
+      "offered": 100,
+      "matching_traces": 100,
+      "fallback": 0
+    },
+    "preparation": {
+      "tokens": 19290,
+      "turns": 60,
+      "tokens_per_success": 482.25,
+      "tool_calls": 60,
+      "outcomes": {
+        "fail": 20,
+        "pass": 40
+      },
+      "statuses": {
+        "Finished": 60
+      },
+      "p95_ms": 1260,
+      "denied": 0
+    },
+    "cases": 100,
+    "clusters": 5,
+    "model_attribution": true,
+    "arms": {
+      "A": {
+        "tokens": 30554,
+        "turns": 100,
+        "tokens_per_success": 611.08,
+        "tool_calls": 100,
+        "outcomes": {
+          "pass": 50,
+          "fail": 50
+        },
+        "statuses": {
+          "Finished": 100
+        },
+        "p95_ms": 1018,
+        "denied": 0
+      },
+      "B": {
+        "tokens": 31979,
+        "turns": 100,
+        "tokens_per_success": 639.58,
+        "tool_calls": 100,
+        "outcomes": {
+          "pass": 50,
+          "fail": 50
+        },
+        "statuses": {
+          "Finished": 100
+        },
+        "p95_ms": 1188,
+        "denied": 0
+      },
+      "C": {
+        "tokens": 32035,
+        "turns": 100,
+        "tokens_per_success": 320.35,
+        "tool_calls": 100,
+        "outcomes": {
+          "pass": 100
+        },
+        "statuses": {
+          "Finished": 100
+        },
+        "p95_ms": 1189,
+        "denied": 0
+      }
+    },
+    "C_vs_A": {
+      "gains": 50,
+      "regressions": 0,
+      "net_pp": 50.0,
+      "conservative_95_pp": [
+        -71.47229238166103,
+        100
+      ],
+      "positive_evidence": false
+    },
+    "C_vs_B": {
+      "gains": 50,
+      "regressions": 0,
+      "net_pp": 50.0,
+      "conservative_95_pp": [
+        -71.47229238166103,
+        100
+      ],
+      "positive_evidence": false
+    },
+    "families": {
+      "configuration": {
+        "A": 10,
+        "B": 10,
+        "C": 20
+      },
+      "audit": {
+        "A": 10,
+        "B": 10,
+        "C": 20
+      },
+      "catalog": {
+        "A": 10,
+        "B": 10,
+        "C": 20
+      },
+      "inventory": {
+        "A": 10,
+        "B": 10,
+        "C": 20
+      },
+      "document": {
+        "A": 10,
+        "B": 10,
+        "C": 20
+      }
+    }
+  }
+}

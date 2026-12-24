@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Xihe · 羲和</title>
+    <link rel="stylesheet" href="/workspace.css" />
+    <script defer src="/workspace.js"></script>
+  </head>
+  <body>
+    <div id="veil"></div>
+    <aside id="rail">
+      <div class="brand">
+        <span class="mark"></span>Xihe<button
+          class="icon end"
+          data-do="collapse"
+          aria-label="收起侧栏"
+          data-icon="sidebar"
+        ></button>
+      </div>
+      <nav>
+        <button class="new" data-do="new">
+          <i data-icon="compose"></i>新建对话<kbd>⌘ N</kbd>
+        </button>
+        <button data-do="search">
+          <i data-icon="search"></i>搜索会话<kbd>⌘ K</kbd>
+        </button>
+        <button data-do="agents"><i data-icon="agents"></i>智能体</button>
+        <button data-do="models"><i data-icon="layers"></i>模型服务</button>
+        <button data-do="snippets"><i data-icon="book"></i>指令库</button>
+        <button data-do="usage"><i data-icon="chart"></i>用量统计</button>
+      </nav>
+      <div class="sidehead">最近会话</div>
+      <div id="rooms"></div>
+      <button class="account" data-do="settings">
+        <span class="user"><i data-icon="monitor"></i></span
+        ><span>本地工作空间</span><i class="end" data-icon="gear"></i>
+      </button>
+    </aside>
+    <section id="stage">
+      <header>
+        <button
+          class="icon"
+          id="openRail"
+          data-do="collapse"
+          data-icon="sidebar"
+          aria-label="展开侧栏"
+        ></button>
+        <button id="current" data-do="pick">
+          <i data-icon="bot"></i>选择智能体
+        </button>
+        <div class="spacer"></div>
+        <button id="health" data-do="usage"><b></b><span>连接中</span></button>
+        <button
+          class="icon"
+          id="theme"
+          data-do="theme"
+          aria-label="切换主题"
+          data-icon="moon"
+        ></button>
+        <button
+          class="icon"
+          data-do="panel"
+          aria-label="会话详情"
+          data-icon="panel"
+        ></button>
+      </header>
+      <main class="empty" id="main">
+        <div id="landscape" aria-hidden="true"></div>
+        <div id="feed"><div id="messages"></div></div>
+        <div id="center">
+          <div id="welcome">
+            <span class="mark"></span>
+            <h1>今天想探索什么？</h1>
+          </div>
+          <div id="compose">
+            <div id="team"></div>
+            <div id="attachment"></div>
+            <textarea
+              rows="2"
+              aria-label="输入消息"
+              placeholder="输入消息，或键入 / 选择指令…"
+              id="text"
+              maxlength="65536"
+            ></textarea>
+            <div id="tools">
+              <input
+                id="file"
+                type="file"
+                accept=".txt,.md,.csv,.json,.log,.js,.py,.rs,.ts,.html,.css"
+                hidden
+              />
+              <button
+                class="icon"
+                data-do="file"
+                data-icon="clip"
+                aria-label="添加文本文件"
+              ></button>
+              <div class="rule"></div>
+              <button id="model" data-do="model">
+                <i data-icon="layers"></i>连接模型
+              </button>
+              <div class="spacer"></div>
+              <button id="multi" data-do="multi" aria-label="并行对话">
+                <i data-icon="branch"></i><span>并行对话</span>
+              </button>
+              <button
+                id="send"
+                data-do="send"
+                data-icon="up"
+                aria-label="发送"
+                disabled
+              ></button>
+            </div>
+          </div>
+          <div id="ideas">
+            <button data-do="idea" data-id="0">
+              <i data-icon="bulb"></i>头脑风暴
+            </button>
+            <button data-do="idea" data-id="1">
+              <i data-icon="pen"></i>写作润色
+            </button>
+            <button data-do="idea" data-id="2">
+              <i data-icon="code"></i>编写代码
+            </button>
+            <button data-do="idea" data-id="3">
+              <i data-icon="compare"></i>对比分析
+            </button>
+          </div>
+        </div>
+      </main>
+    </section>
+    <aside id="details"></aside>
+    <div id="popover" hidden></div>
+    <dialog id="dialog" aria-labelledby="title"></dialog>
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>

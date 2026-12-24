@@ -1,0 +1,307 @@
+mod center;
+mod chat;
+mod evolution;
+mod forms;
+mod icons;
+mod learning;
+mod market;
+mod shell;
+use crate::shared::*;
+use chat::Chat;
+use forms::{Editor, Manage};
+use gloo_timers::future::TimeoutFuture;
+use icons::icon;
+use leptos::{prelude::*, task::spawn_local};
+use market::Market;
+use serde::{Serialize, de::DeserializeOwned};
+use shell::{Appearance, Header, Sidebar};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch,js_namespace=["window","__TAURI__","core"])]
+    async fn invoke(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
+}
+
+async fn call<T: DeserializeOwned>(request: Request) -> Result<T, String> {
+    let args = serde_json::json!({"request":request})
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|e| e.to_string())?;
+    let value = invoke("dispatch", args).await.map_err(|e| {
+        e.as_string()
+            .unwrap_or("请从 Xihe 桌面应用打开工作台".into())
+    })?;
+    serde_wasm_bindgen::from_value(value).map_err(|e| e.to_string())
+}
+#[derive(Clone, PartialEq, Default)]
+enum Edit {
+    #[default]
+    Closed,
+    Agent(Agent),
+    Center(center::Panel),
+    Feedback(String, usize),
+    Learning(String),
+    ConfirmLearning(String, LearningAction),
+    Model(Model),
+    Evolution(String),
+    ImportSamples(String),
+    ConfirmEvolution(String, EvolutionAction),
+    Install(Listing),
+    Local,
+    Config(String),
+    Delete(String, String, String),
+    Enable(Addon),
+}
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Menu {
+    #[default]
+    Closed,
+    Agents,
+    Models,
+    Skills,
+}
+#[derive(Clone, Copy)]
+struct Ui {
+    menu: RwSignal<Menu>,
+    compact: RwSignal<bool>,
+    searching: RwSignal<bool>,
+    state: RwSignal<Snapshot>,
+    page: RwSignal<&'static str>,
+    dialog: RwSignal<Edit>,
+    agent: RwSignal<String>,
+    room: RwSignal<String>,
+    draft: RwSignal<String>,
+    error: RwSignal<String>,
+    mobile: RwSignal<bool>,
+    pending: RwSignal<bool>,
+    live: RwSignal<Option<Turn>>,
+}
+impl Ui {
+    fn current(self) -> Agent {
+        let id = self.agent.get();
+        self.state.with(|s| {
+            s.data
+                .agents
+                .iter()
+                .find(|a| a.id == id)
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
+    fn model(self) -> Option<Model> {
+        let id = self.current().model;
+        self.state
+            .with(|s| s.data.models.iter().find(|m| m.id == id).cloned())
+    }
+    fn toggle(self, menu: Menu) {
+        self.menu
+            .update(|current| *current = if *current == menu { Menu::Closed } else { menu });
+    }
+    fn edit(self, e: Edit) {
+        self.menu.set(Menu::Closed);
+        self.error.set(String::new());
+        self.dialog.set(e);
+    }
+    fn goto(self, p: &'static str) {
+        self.menu.set(Menu::Closed);
+        self.page.set(p);
+        self.mobile.set(false);
+        self.error.set(String::new());
+    }
+    fn open(self, id: String, agent: String) {
+        self.agent.set(agent);
+        if self.state.with_untracked(|s| s.busy.contains(&id)) {
+            self.watch(id.clone());
+        }
+        self.room.set(id.clone());
+        self.live.set(None);
+        self.draft.set(String::new());
+        self.goto("对话");
+        scroll();
+    }
+    fn refresh(self, s: Snapshot) {
+        if !s
+            .data
+            .agents
+            .iter()
+            .any(|a| a.id == self.agent.get_untracked())
+            && let Some(a) = s.data.agents.first()
+        {
+            self.agent.set(a.id.clone())
+        }
+        if !s
+            .data
+            .rooms
+            .iter()
+            .any(|r| r.id == self.room.get_untracked())
+        {
+            self.room.set(String::new());
+            self.live.set(None);
+        }
+        self.state.set(s);
+    }
+    fn apply(self, r: Request) {
+        if self.pending.get_untracked() {
+            return;
+        }
+        self.pending.set(true);
+        self.error.set(String::new());
+        spawn_local(async move {
+            let next = match &r {
+                Request::Learning { agent, .. } => Edit::Learning(agent.clone()),
+                Request::Evolution {
+                    action: EvolutionAction::Capture { .. },
+                    ..
+                } => Edit::Closed,
+                Request::Evolution { model, .. } => Edit::Evolution(model.clone()),
+                _ => Edit::Closed,
+            };
+            match call::<Snapshot>(r).await {
+                Ok(data) => {
+                    if let Edit::Evolution(id) = &next
+                        && data.evolution.get(id).is_some_and(|s| s.running)
+                    {
+                        self.poll_training(id.clone());
+                    }
+                    self.refresh(data);
+                    self.edit(next)
+                }
+                Err(e) => self.error.set(e),
+            }
+            self.pending.set(false);
+        });
+    }
+    fn watch(self, id: String) {
+        spawn_local(async move {
+            loop {
+                TimeoutFuture::new(220).await;
+                let result = call::<Option<Turn>>(Request::Status { room: id.clone() }).await;
+                match result {
+                    Ok(Some(t)) => {
+                        if self.room.get_untracked() == id
+                            && self.live.get_untracked().as_ref() != Some(&t)
+                        {
+                            self.live.set(Some(t));
+                            scroll();
+                        }
+                    }
+                    Ok(None) => {
+                        if let Ok(s) = call::<Snapshot>(Request::Load).await {
+                            self.refresh(s)
+                        }
+                        if self.room.get_untracked() == id {
+                            self.live.set(None);
+                            scroll();
+                        }
+                        return;
+                    }
+                    Err(e) => {
+                        self.error.set(e);
+                        return;
+                    }
+                }
+            }
+        });
+    }
+    fn choose(self, agent: String) {
+        self.menu.set(Menu::Closed);
+        if self.agent.get_untracked() == agent {
+            return;
+        }
+        if self.page.get_untracked() == "对话" {
+            self.open(String::new(), agent)
+        } else {
+            self.agent.set(agent);
+            self.room.set(String::new());
+            self.live.set(None)
+        }
+    }
+}
+fn scroll() {
+    spawn_local(async {
+        TimeoutFuture::new(16).await;
+        if let Some(el) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|doc| doc.get_element_by_id("messages"))
+        {
+            el.set_scroll_top(el.scroll_height())
+        }
+    })
+}
+#[component]
+pub fn App() -> impl IntoView {
+    let ui = Ui {
+        state: RwSignal::new(Snapshot::default()),
+        page: RwSignal::new("对话"),
+        dialog: RwSignal::new(Edit::Closed),
+        menu: RwSignal::new(Menu::Closed),
+        compact: RwSignal::new(false),
+        searching: RwSignal::new(false),
+        room: RwSignal::new(String::new()),
+        agent: RwSignal::new("main".into()),
+        draft: RwSignal::new(String::new()),
+        mobile: RwSignal::new(false),
+        error: RwSignal::new(String::new()),
+        pending: RwSignal::new(false),
+        live: RwSignal::new(None),
+    };
+    window().restore_theme();
+    ui.apply(Request::Load);
+    window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.is_composing() {
+            return;
+        }
+        if ev.key() == "Escape" {
+            ui.menu.set(Menu::Closed);
+            if !ui.pending.get_untracked() {
+                ui.edit(Edit::Closed);
+            }
+            ui.mobile.set(false);
+            ui.searching.set(false);
+        }
+        if (ev.meta_key() || ev.ctrl_key()) && ui.dialog.get_untracked() == Edit::Closed {
+            match ev.key().as_str() {
+                "n" => {
+                    ev.prevent_default();
+                    ui.open(String::new(), ui.agent.get_untracked());
+                }
+                "k" => {
+                    ev.prevent_default();
+                    ui.goto("扩展市场");
+                    request_animation_frame(|| {
+                        if let Some(input) = document()
+                            .get_element_by_id("market-search")
+                            .and_then(|el| el.dyn_into::<web_sys::HtmlInputElement>().ok())
+                        {
+                            let _ = input.focus();
+                            input.select();
+                        }
+                    });
+                }
+                _ => (),
+            }
+        }
+    });
+    window_event_listener(leptos::ev::pointerdown, move |ev| {
+        if ui.menu.get_untracked() != Menu::Closed
+            && !ev
+                .target()
+                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|el| el.closest(".popup, .menu-trigger").ok().flatten().is_some())
+        {
+            ui.menu.set(Menu::Closed)
+        }
+    });
+    view! {
+        <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get()>
+          <div class="backdrop" on:click=move|_|ui.mobile.set(false)></div>
+          <Sidebar ui/>
+          <main>
+            <Header ui/>
+            {move||match ui.page.get(){"对话"=>view!{<Chat ui/>}.into_any(),"扩展市场"=>view!{<Market ui/>}.into_any(),"工作中心"=>view!{<center::Center ui/>}.into_any(),_=>view!{<Manage ui/>}.into_any()}}
+          </main>
+          {move||{let edit=ui.dialog.get();(edit!=Edit::Closed).then(||view!{<Editor ui edit/>})}}
+          <Show when=move||!ui.error.get().is_empty()><button class="toast" role="alert" on:click=move|_|ui.error.set(String::new())>{move||ui.error.get()}{icon("close")}</button></Show>
+        </div>
+    }
+}

@@ -1,0 +1,27 @@
+{
+  "default": {
+    "profile": {"allow": ["read_file", "search_files", "write_file"]}
+  },
+  "health": {
+    "match": ["合成健康检查"],
+    "profile": {
+      "allow": ["check"],
+      "external": {
+        "check": {
+          "kind": "command",
+          "program": "/bin/sh",
+          "args": ["-c", "printf healthy"],
+          "description": "读取合成测试健康状态"
+        }
+      }
+    },
+    "target": {
+      "answer": "healthy",
+      "exits": {"check": 0},
+      "required": [
+        {"op": "receipt", "tool": "check", "pointer": "/stdout", "expected": "healthy"}
+      ]
+    },
+    "auto_review": true
+  }
+}

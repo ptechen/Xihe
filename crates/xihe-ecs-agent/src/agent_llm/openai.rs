@@ -274,6 +274,7 @@ impl Provider for OpenAiProvider {
         let mut bytes = response.bytes_stream();
         tokio::spawn(async move {
             let mut decoder = StreamDecoder::default();
+            let mut finished = false;
             let mut pending = Vec::new();
             loop {
                 let next = tokio::select! {
@@ -293,6 +294,11 @@ impl Provider for OpenAiProvider {
                         if decoder.has_pending_calls() {
                             let _ = sender
                                 .send(Err(LlmError::decode("stream ended during a tool call")))
+                                .await;
+                        } else if !finished {
+                            // [DONE] exits at the decoder below. A bare EOF is not a successful reply.
+                            let _ = sender
+                                .send(Err(LlmError::decode("stream ended before a finish marker")))
                                 .await;
                         }
                         return;
@@ -320,6 +326,7 @@ impl Provider for OpenAiProvider {
                     }
                     match decoder.push(&line) {
                         Ok(Some(chunk)) => {
+                            finished |= chunk.is_last();
                             if sender.send(Ok(chunk)).await.is_err() || line == "[DONE]" {
                                 return;
                             }
@@ -493,6 +500,38 @@ mod tests {
             respond(socket).await;
         });
         format!("http://{addr}/v1")
+    }
+
+    #[tokio::test]
+    async fn partial_text_followed_by_eof_requires_a_finish_marker() {
+        for finished in [false, true] {
+            let base = spawn_server(move |mut socket| async move {
+                socket.write_all(SSE_HEAD).await.unwrap();
+                socket.write_all(SSE_FRAME).await.unwrap();
+                if finished {
+                    socket
+                        .write_all(b"data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n")
+                        .await
+                        .unwrap();
+                }
+            })
+            .await;
+            let provider = OpenAiProvider::new(
+                OpenAiConfig::build(Some(&base), Some("k"), Some("m")).unwrap(),
+            );
+            let mut stream = provider
+                .stream(&GenerationRequest::new("m").with_user("hi"))
+                .await
+                .unwrap();
+            assert_eq!(stream.next().await.unwrap().unwrap().text, "tok");
+            let terminal = stream.next().await.unwrap();
+            if finished {
+                assert!(terminal.unwrap().is_last());
+            } else {
+                assert!(matches!(terminal, Err(LlmError::Decode { .. })));
+            }
+            assert!(stream.next().await.is_none());
+        }
     }
 
     #[tokio::test]

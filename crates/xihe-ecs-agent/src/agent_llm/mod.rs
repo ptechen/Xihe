@@ -64,7 +64,8 @@
 //!
 //! ## 真实提供方
 //!
-//! 启用 `openai` feature 即可获得 [`OpenAiProvider`]，它使用 OpenAI、
+//! 启用 `anthropic` feature 可通过 `AnthropicProvider` 原生调用 Messages API。
+//! 启用 `openai` feature 即可获得 `OpenAiProvider`，它使用 OpenAI、
 //! DashScope 兼容模式、Ollama、vLLM 与 LiteLLM 共享的
 //! `/chat/completions` 方言。`OpenAiConfig::from_env()` 读取 `OPENAI_API_KEY`、
 //! `OPENAI_BASE_URL` 与 `XIHE_MODEL`。
@@ -100,6 +101,11 @@ pub use provider::{Capabilities, DynProvider, Provider, StreamBox, collect_strea
 pub use request::{Correlation, GenerationRequest, RequestPatch};
 pub use wire::{error_from_status, parse_completion, parse_stream_event, to_wire};
 
+#[cfg(feature = "anthropic")]
+pub mod anthropic;
+#[cfg(feature = "anthropic")]
+pub use anthropic::{AnthropicConfig, AnthropicProvider};
+
 #[cfg(feature = "openai")]
 pub mod openai;
 
@@ -114,6 +120,8 @@ pub fn estimate_tokens(chars: usize) -> usize {
 
 /// 调用者通常需要的一切。
 pub mod prelude {
+    #[cfg(feature = "anthropic")]
+    pub use super::{AnthropicConfig, AnthropicProvider};
     pub use super::{
         Capabilities, ChatClient, ChatMessage, DynProvider, Exhausted, FinishReason,
         GenerationParams, GenerationRequest, GenerationResponse, GenerationStep, LlmError,

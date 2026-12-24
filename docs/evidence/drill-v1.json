@@ -1,0 +1,941 @@
+{
+  "experiment": "drill-v1",
+  "limit": 768,
+  "manifest": "f2511f08b37ca32f6e4367d3073036527e6f3837573abbeb9ff11d32b4ac1804",
+  "model": "glimmer_1_5",
+  "rows": [
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2650,
+      "id": "R83-01",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1559,
+        "output_tokens": 296,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2397,
+      "id": "R83-02",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1578,
+        "output_tokens": 287,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2255,
+      "id": "R83-03",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1592,
+        "output_tokens": 279,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2017,
+      "id": "R83-04",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1572,
+        "output_tokens": 287,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 3668,
+      "id": "R83-05",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1692,
+        "output_tokens": 462,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1602,
+      "id": "R83-05",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1714,
+        "output_tokens": 237,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1574,
+      "id": "R83-06",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1713,
+        "output_tokens": 237,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 3157,
+      "id": "R83-06",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1691,
+        "output_tokens": 395,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2446,
+      "id": "R83-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1693,
+        "output_tokens": 306,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1693,
+      "id": "R83-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1702,
+        "output_tokens": 269,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1941,
+      "id": "R83-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1711,
+        "output_tokens": 252,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1443,
+      "id": "R83-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1702,
+        "output_tokens": 194,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1641,
+      "id": "R83-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1710,
+        "output_tokens": 229,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2981,
+      "id": "R83-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1692,
+        "output_tokens": 380,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1559,
+      "id": "R83-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1711,
+        "output_tokens": 230,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2703,
+      "id": "R83-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1689,
+        "output_tokens": 334,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1889,
+      "id": "R83-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1704,
+        "output_tokens": 271,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2186,
+      "id": "R83-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1691,
+        "output_tokens": 292,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1802,
+      "id": "R83-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1704,
+        "output_tokens": 271,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1649,
+      "id": "R83-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1711,
+        "output_tokens": 231,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 1998,
+      "id": "Z25-01",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1562,
+        "output_tokens": 251,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2245,
+      "id": "Z25-02",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1608,
+        "output_tokens": 275,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2221,
+      "id": "Z25-03",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1561,
+        "output_tokens": 298,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2161,
+      "id": "Z25-04",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1608,
+        "output_tokens": 300,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 5494,
+      "id": "Z25-05",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1691,
+        "output_tokens": 626,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 2057,
+      "id": "Z25-05",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1725,
+        "output_tokens": 273,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1902,
+      "id": "Z25-06",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1721,
+        "output_tokens": 264,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2527,
+      "id": "Z25-06",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1691,
+        "output_tokens": 303,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2085,
+      "id": "Z25-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1692,
+        "output_tokens": 279,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1805,
+      "id": "Z25-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1705,
+        "output_tokens": 272,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1631,
+      "id": "Z25-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1722,
+        "output_tokens": 258,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1734,
+      "id": "Z25-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1698,
+        "output_tokens": 245,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1780,
+      "id": "Z25-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1725,
+        "output_tokens": 252,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2583,
+      "id": "Z25-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1692,
+        "output_tokens": 337,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1651,
+      "id": "Z25-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1722,
+        "output_tokens": 250,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2953,
+      "id": "Z25-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1693,
+        "output_tokens": 338,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1817,
+      "id": "Z25-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1705,
+        "output_tokens": 274,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 2556,
+      "id": "Z25-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1691,
+        "output_tokens": 336,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1750,
+      "id": "Z25-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1701,
+        "output_tokens": 269,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1849,
+      "id": "Z25-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1722,
+        "output_tokens": 261,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    }
+  ],
+  "strategies": [
+    {
+      "candidate": [
+        "change_blue"
+      ],
+      "selected": true
+    },
+    {
+      "candidate": [
+        "change_amber"
+      ],
+      "selected": true
+    }
+  ],
+  "summary": {
+    "C_vs_A": {
+      "gains": 4,
+      "net_pp": 50.0,
+      "regressions": 0
+    },
+    "C_vs_B": {
+      "gains": 4,
+      "net_pp": 50.0,
+      "regressions": 0
+    },
+    "arms": {
+      "A": {
+        "passed": 4,
+        "tasks": 8,
+        "tokens": 16135,
+        "tokens_per_success": 4033.75,
+        "tools": 8
+      },
+      "B": {
+        "passed": 4,
+        "tasks": 8,
+        "tokens": 15686,
+        "tokens_per_success": 3921.5,
+        "tools": 8
+      },
+      "C": {
+        "passed": 8,
+        "tasks": 8,
+        "tokens": 15697,
+        "tokens_per_success": 1962.125,
+        "tools": 8
+      }
+    },
+    "conclusion": "exploratory only: one holdout template, insufficient independent clusters",
+    "same_actual_model": true,
+    "setup_tokens": 31348
+  },
+  "temperature": 0
+}

@@ -1,0 +1,65 @@
+[
+  {
+    "active": 100,
+    "calls_per_success": 3.0,
+    "e2e_us": {
+      "p95": 39318,
+      "p99": 39350
+    },
+    "errors": 0,
+    "first_model_us": {
+      "p95": 12180,
+      "p99": 12200
+    },
+    "model_peak": 64,
+    "real_file_fraction": 1,
+    "simulated_model_fraction": 1,
+    "single_lane_restore_us": 70,
+    "success": 100,
+    "throughput_s": 2540.456774127988,
+    "tool_peak": 32,
+    "peak_rss_bytes": 18120704
+  },
+  {
+    "active": 300,
+    "calls_per_success": 3.0,
+    "e2e_us": {
+      "p95": 100185,
+      "p99": 100271
+    },
+    "errors": 0,
+    "first_model_us": {
+      "p95": 41622,
+      "p99": 41663
+    },
+    "model_peak": 64,
+    "real_file_fraction": 1,
+    "simulated_model_fraction": 1,
+    "single_lane_restore_us": 87,
+    "success": 300,
+    "throughput_s": 2991.2953305879887,
+    "tool_peak": 32,
+    "peak_rss_bytes": 28590080
+  },
+  {
+    "active": 1000,
+    "calls_per_success": 3.0,
+    "e2e_us": {
+      "p95": 294840,
+      "p99": 298536
+    },
+    "errors": 0,
+    "first_model_us": {
+      "p95": 138537,
+      "p99": 144862
+    },
+    "model_peak": 64,
+    "real_file_fraction": 1,
+    "simulated_model_fraction": 1,
+    "single_lane_restore_us": 73,
+    "success": 1000,
+    "throughput_s": 3286.8463695138425,
+    "tool_peak": 32,
+    "peak_rss_bytes": 62619648
+  }
+]

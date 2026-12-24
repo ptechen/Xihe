@@ -6,6 +6,7 @@ use super::experience::ExperienceRecorder;
 #[derive(Clone, Default)]
 pub struct LearningSystem {
     evaluator: Option<Assessment>,
+    pub(crate) workflows: WorkflowSchedule,
     training: Option<TrainingBridge>,
     extractor: Option<Arc<dyn Fn(Entity, &Experience, &str) -> Vec<Claim> + Send + Sync>>,
     revisions: [Option<Arc<()>>; Shard::COUNT],
@@ -90,7 +91,12 @@ impl System for LearningSystem {
     }
 
     fn access(&self) -> Access {
-        Access::read_component::<ReactAgent>().and_write_component::<Learning>()
+        let access = Access::read_component::<ReactAgent>().and_write_component::<Learning>();
+        if self.workflows.enabled() {
+            access.and_write_resource::<crate::Work>()
+        } else {
+            access
+        }
     }
 
     async fn run(&mut self, ctx: SystemContext) -> SysResult {
@@ -176,23 +182,33 @@ impl System for LearningSystem {
                         (Some(extract), Feedback::Accepted) => extract(entity, &sample, &answer),
                         _ => Vec::new(),
                     };
-                    let recorded = ctx
+                    let Some(wake) = ctx
                         .world
                         .with_component_mut::<Learning, _>(entity, |learning| {
-                            if let Some(learning) = learning
-                                && learning.feedback(sample.key(), feedback)
-                            {
-                                for claim in claims {
-                                    learning.learn_fact(sample.key(), claim);
-                                }
-                                true
-                            } else {
-                                false
+                            let learning = learning?;
+                            if !learning.feedback(sample.key(), feedback) {
+                                return None;
                             }
+                            for claim in claims {
+                                learning.learn_fact(sample.key(), claim);
+                            }
+                            Some(
+                                feedback == Feedback::Accepted
+                                    && self.workflows.ready(entity, learning),
+                            )
                         })
-                        .await;
-                    if recorded
-                        && feedback == Feedback::Accepted
+                        .await
+                    else {
+                        continue;
+                    };
+                    if wake {
+                        ctx.world
+                            .with_resource_or_default::<crate::Work, _>(|work| {
+                                WorkflowSchedule::set(work, entity, true);
+                            })
+                            .await;
+                    }
+                    if feedback == Feedback::Accepted
                         && let (Some(bridge), Some(q)) = (&self.training, question)
                     {
                         bridge.capture(entity, &q, &answer);

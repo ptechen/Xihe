@@ -1,7 +1,6 @@
 """Three-process takeover drill. Uses disposable keys and a private Unix socket."""
 import os
 import json
-import sys
 import signal
 import socket
 import subprocess
@@ -9,8 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
-from xihe import Xihe
+from _mcp import McpProbe
 
 BINARY = Path("target/debug/examples/failover").resolve()
 
@@ -73,15 +71,16 @@ def probe(root):
                                           ca="server.der", certificate="control.der",
                                           key="control-key.der")), encoding="utf-8")
         def client():
-            return Xihe("target/debug/xihe-mcp", remote_cluster=(config, "xihe-probe"),
-                        allow_submit=True, allow_manage=True, allow_monitor=True)
+            return McpProbe("target/debug/xihe-mcp", "--remote-cluster", config, "xihe-probe",
+                            "--allow-submit", "--allow-manage", "--allow-monitor")
 
         with client() as c:
-            if c.monitor()["cursor"] != 0:
+            if c.call("xihe_cluster", action="monitor", after=0)["cursor"] != 0:
                 raise RuntimeError("unexpected prior events")
-            if c.capacity()["pending"] != 16 or not c.dispatch("cancel", "probe")["inserted"]:
+            if (c.call("xihe_cluster", action="capacity")["pending"] != 16
+                    or not c.call("xihe_cluster", action="submit", id="cancel", prompt="probe")["inserted"]):
                 raise RuntimeError("remote dispatch failed")
-            if not c.cancel_job("cancel")["cancelled"]:
+            if not c.call("xihe_cluster", action="cancel", id="cancel")["cancelled"]:
                 raise RuntimeError("remote cancellation failed")
         standby = start("coordinator", root, "second", b, "run")
         worker = start("worker", root, "localhost", a, b)
@@ -96,12 +95,13 @@ def probe(root):
 
         wait_for(listening, [standby, worker])
         with client() as c:
-            events = c.monitor()
+            events = c.call("xihe_cluster", action="monitor", after=0)
             if events["cursor"] < 4 or events["gap"] or not events["workers"]:
                 raise RuntimeError("lost cluster events across failover")
-            if c.job("cancel")["state"] != "failed" or not c.retry_job("cancel", "retry")["inserted"]:
+            if (c.call("xihe_cluster", action="status", id="cancel")["state"] != "failed"
+                    or not c.call("xihe_cluster", action="retry", id="cancel", new_id="retry")["inserted"]):
                 raise RuntimeError("control state lost after takeover")
-            if not c.cancel_job("retry")["cancelled"]:
+            if not c.call("xihe_cluster", action="cancel", id="retry")["cancelled"]:
                 raise RuntimeError("standby cancellation failed")
         if standby.wait(timeout=90) != 0:
             raise RuntimeError("standby failed")

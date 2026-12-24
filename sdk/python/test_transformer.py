@@ -1,4 +1,4 @@
-"""Offline Llama fixtures. No checkpoint or tokenizer downloads."""
+"""Offline causal LM fixtures. No checkpoint or tokenizer downloads."""
 import os
 from pathlib import Path
 import subprocess
@@ -9,19 +9,23 @@ import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 from xihe_pipeline import EvolutionPipeline
-from xihe_train import read_data
-from xihe_transformer import Canary, generate, train
+from xihe_samples import read_data
+from xihe_transformer import Canary, StaleReviewTicket, generate, train
 
 
-def fixture(path, width, *, warmup=40, distinct_ids=False):
+def fixture_tokenizer(distinct_ids=False):
     vocab = {v: i for i, v in enumerate(["<unk>", "<eos>", "sample", "color", "red", "blue", "R", "B"])}
     if distinct_ids:
         vocab.update({str(i): len(vocab) + i for i in range(250)})
     tk = Tokenizer(models.WordLevel(vocab, unk_token="<unk>"))
     tk.pre_tokenizer = pre_tokenizers.Whitespace()
-    tok = PreTrainedTokenizerFast(tokenizer_object=tk, unk_token="<unk>", eos_token="<eos>")
+    return PreTrainedTokenizerFast(tokenizer_object=tk, unk_token="<unk>", eos_token="<eos>")
+
+
+def fixture(path, width, *, warmup=40, distinct_ids=False):
+    tok = fixture_tokenizer(distinct_ids)
     tok.save_pretrained(path)
-    model = LlamaForCausalLM(LlamaConfig(vocab_size=len(vocab), hidden_size=width,
+    model = LlamaForCausalLM(LlamaConfig(vocab_size=len(tok), hidden_size=width,
         intermediate_size=2*width, num_hidden_layers=1, num_attention_heads=2,
         num_key_value_heads=2, max_position_embeddings=64, eos_token_id=1, bos_token_id=None))
     # Give both frozen fixtures a known response format without opening any held-out data.
@@ -36,6 +40,26 @@ def fixture(path, width, *, warmup=40, distinct_ids=False):
 
 
 class Transformer(unittest.TestCase):
+    def test_fused_projection_probe_and_fit(self):
+        from transformers import GPTNeoXConfig, GPTNeoXForCausalLM
+        from xihe_transformer import adapter_shape, attach, fit, probe_adapter
+        tok = fixture_tokenizer()
+        model = GPTNeoXForCausalLM(GPTNeoXConfig(vocab_size=len(tok), hidden_size=16,
+            num_hidden_layers=1, num_attention_heads=2, intermediate_size=32,
+            max_position_embeddings=64, rotary_pct=0.5, eos_token_id=1, bos_token_id=None)).eval()
+        self.assertEqual(adapter_shape(model), (["fused"], 16))
+        adapters = attach(model, 4, target="fused")
+        self.assertEqual(list(adapters), ["gpt_neox.layers.0.attention.query_key_value"])
+        before = {name: p.detach().clone() for name, p in model.named_parameters()}
+        probe_adapter(model, adapters, tok, 64)
+        for name, p in model.named_parameters():
+            self.assertIsNone(p.grad)
+            self.assertTrue(torch.equal(p, before[name]), name)
+        fit(model, adapters, tok, [("color red", "R")], 1, 0.0003, 64)
+        changed = [name for name, p in model.named_parameters() if not torch.equal(p, before[name])]
+        self.assertTrue(changed)
+        self.assertTrue(all(name.endswith((".left.weight", ".right.weight")) for name in changed))
+
     def test_generation_requires_nonblank_content_before_eos(self):
         from unittest.mock import Mock
         model = Mock()
@@ -55,30 +79,19 @@ class Transformer(unittest.TestCase):
                 self.assertEqual(generate(model, tokenizer, "question", 4), expected)
                 tokenizer.decode.assert_called_with(tokens[:-1], skip_special_tokens=True)
 
-    def test_previous_model_failure_does_not_forward_the_question_to_mcp(self):
+    def test_previous_model_failure_still_counts_as_routed(self):
         from contextlib import closing
         from unittest.mock import Mock
-        from xihe import Xihe
         with tempfile.TemporaryDirectory() as tmp, closing(
                 EvolutionPipeline(tmp, "", "", lambda q,a: (q,a))) as pipeline:
-            client = Xihe.__new__(Xihe)
-            client.submit, client.feedback = Mock(return_value=1), Mock()
-            client.run = Mock(return_value=dict(status="finished", task=1, answer="ok", clean=True))
-            verify = Mock(return_value=True)
             pipeline.current = Mock(state="canary", percent=1)
             pipeline.previous = Mock()
             pipeline.previous.predict.return_value = None, None
             session = next(str(i) for i in range(100) if pipeline._serving(str(i)) is pipeline.previous)
-            result = client.solve("local only", session=session, pipeline=pipeline, verify=verify, learn=False)
+            self.assertEqual(pipeline.predict_routed(session, "local only"), (None, None, True))
             pipeline.previous.predict.assert_called_once_with(session, "local only", reviewable=False)
-            self.assertIsNone(result["task"])
-            self.assertFalse(result["accepted"])
-            client.submit.assert_not_called()
-            verify.assert_not_called()
             pipeline.previous = None
-            result = client.solve("baseline", session=session, pipeline=pipeline, verify=verify, learn=False)
-            client.submit.assert_called_once_with("baseline")
-            self.assertTrue(result["accepted"])
+            self.assertEqual(pipeline.predict_routed(session, "baseline"), (None, None, False))
 
     def test_audited_holdout_and_transient_retry(self):
         import hashlib
@@ -129,40 +142,31 @@ class Transformer(unittest.TestCase):
             run.close()
 
     def test_failed_queue_survives_restart_and_repeated_evidence(self):
-        from unittest.mock import Mock, patch
-        from xihe_autonomy import StudyLoop, Topic
+        from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as root:
-            def open_pair():
-                pipeline = EvolutionPipeline(root, "", "", lambda q,a: (q,a))
-                topic = Topic("sample 2 color red", ("https://a.example", "https://b.example"),
-                              train=True, ttl=2)
-                study = StudyLoop(root,"campaign",{"topic":topic},lambda n,t:t,
-                                  lambda q,a:True, budget=2, pipeline=pipeline)
-                return pipeline, study
-            with patch("xihe_autonomy.fetch",return_value="R"), patch("xihe_autonomy.time.time") as now:
-                now.return_value = 10
-                pipeline, study = open_pair()
-                pipeline.advance = Mock(side_effect=OSError("transient"))
-                self.assertEqual(study.tick(),"scheduled")
-                with self.assertRaises(OSError):
-                    pipeline.future.result(timeout=5)
-                self.assertEqual(pipeline.training_status(),dict(state="failed",failures=1))
-                study.close()
-                with self.assertRaises(OSError):
-                    pipeline.close()
-                now.return_value = 20
-                pipeline, study = open_pair()
-                self.assertEqual(study.tick(),"scheduled")
-                self.assertEqual(pipeline.future.result(timeout=5),"waiting")
-                self.assertIsNone(pipeline.recover())
-                with patch.object(pipeline,"revoke_source",side_effect=OSError("busy")), self.assertRaises(OSError):
-                    study.revoke("topic")
-                study.close()
+            def open_pipeline():
+                return EvolutionPipeline(root, "", "", lambda q, a: (q, a))
+
+            pipeline = open_pipeline()
+            self.assertTrue(pipeline.capture("sample 2 color red", "R", accepted=True, source="topic"))
+            pipeline.advance = Mock(side_effect=OSError("transient"))
+            with self.assertRaises(OSError):
+                pipeline.recover().result(timeout=5)
+            self.assertEqual(pipeline.training_status(), dict(state="failed", failures=1))
+            with self.assertRaises(OSError):
                 pipeline.close()
-                pipeline, study = open_pair()
-                self.assertEqual(pipeline.db.execute("SELECT count(*) FROM samples").fetchone()[0],0)
-                study.close()
-                pipeline.close()
+
+            pipeline = open_pipeline()
+            self.assertFalse(pipeline.capture("sample 2 color red", "R", accepted=True, source="topic"))
+            self.assertEqual(pipeline.recover().result(timeout=5), "waiting")
+            self.assertIsNone(pipeline.recover())
+            self.assertTrue(pipeline.revoke_source("topic"))
+            pipeline.close()
+
+            pipeline = open_pipeline()
+            self.assertEqual(pipeline.db.execute("SELECT count(*) FROM samples").fetchone()[0], 0)
+            self.assertFalse(pipeline.capture("new sample", "R", accepted=True, source="topic"))
+            pipeline.close()
 
     def test_epoch_resume_matches_uninterrupted_weights(self):
         from unittest.mock import patch
@@ -191,75 +195,6 @@ class Transformer(unittest.TestCase):
             for name in reference:
                 self.assertTrue(torch.equal(reference[name], resumed[name]))
 
-    @unittest.skipUnless(os.environ.get("XIHE_TEST_RECOVERY"),"requires persist feature")
-    def test_coordinated_recovery(self):
-        from contextlib import contextmanager
-        from threading import Event
-        from unittest.mock import patch
-        from xihe import Xihe
-        from xihe_autonomy import StudyLoop, Topic
-        import xihe_recovery
-        with tempfile.TemporaryDirectory() as tmp:
-            def open_pair():
-                pipeline = EvolutionPipeline(tmp, "", "", lambda q,a: (q,a))
-                topic = Topic("practice", ("https://one.example", "https://two.example"))
-                study = StudyLoop(tmp,"campaign",{"item":topic},lambda n,t:t,lambda q,a:True,
-                                  budget=5,pipeline=pipeline)
-                return pipeline, study
-            def session():
-                return Xihe(os.environ.get("XIHE_MCP","target/debug/xihe-mcp"), demo=True,
-                            session_db=Path(tmp)/"world.db")
-            pipeline, study = open_pair()
-            with session() as client:
-                with self.assertRaisesRegex(ValueError, "no committed recovery point"):
-                    xihe_recovery.restore(client, study, pipeline)
-                task = client.submit("question")
-                with self.assertRaises(ValueError):
-                    xihe_recovery.save(client,study,pipeline)
-                client.run()
-                client.feedback(task,True)
-                study.pause()
-                reading, saving = Event(), Event()
-                fit_lock = pipeline.fit_lock
-
-                def validation_source():
-                    reading.set()
-                    self.assertTrue(saving.wait(5))
-                    self.assertTrue(study.lock.acquire(timeout=2), "checkpoint blocked the validation source")
-                    try:
-                        self.assertTrue(study._paused())
-                    finally:
-                        study.lock.release()
-                    return []
-
-                @contextmanager
-                def checkpoint_lock():
-                    saving.set()
-                    with fit_lock:
-                        yield
-
-                pipeline.validation_source = validation_source
-                pending = pipeline.schedule()
-                self.assertTrue(reading.wait(5))
-                with patch.object(pipeline, "fit_lock", checkpoint_lock()):
-                    xihe_recovery.save(client,study,pipeline)
-                self.assertEqual(pending.result(timeout=5), "waiting")
-            study.close()
-            pipeline.close()
-            pipeline, study = open_pair()
-            with session() as client:
-                status = xihe_recovery.restore(client,study,pipeline)
-                self.assertEqual(status["learning"]["accepted"],1)
-                self.assertTrue(study._paused())
-                self.assertEqual(client.submit("second"),task+1)
-                self.assertEqual(client.run()["answer"],"ok")
-            pipeline.capture("remove","answer",accepted=True)
-            pipeline.withdraw("remove")
-            with session() as client, self.assertRaisesRegex(ValueError,"stale"):
-                xihe_recovery.restore(client,study,pipeline)
-            study.close()
-            pipeline.close()
-
     def test_coalesce_and_retry(self):
         import threading
         from unittest.mock import Mock
@@ -284,11 +219,9 @@ class Transformer(unittest.TestCase):
             self.assertEqual(run.schedule().result(timeout=5), "waiting")
             run.close()
 
-    def test_autonomous_study_to_canary_without_self_promotion(self):
-        import json
+    def test_approved_source_to_canary_without_self_promotion(self):
         from unittest.mock import patch
-        from xihe import Xihe
-        from xihe_autonomy import StudyLoop, Topic
+        from sqlite3 import OperationalError
 
         torch.manual_seed(10)
         torch.set_num_threads(1)
@@ -308,57 +241,44 @@ class Transformer(unittest.TestCase):
             pipeline = EvolutionPipeline(root / "pipeline", teacher, student, lambda q,a: (q,a),
                                          validation_source=lambda: held, audit=verify, batch=1,
                                          minimum=2, percent=99, max_tokens=4, rank=2)
-            topics = {"color": Topic(question, ("https://one.example/a", "https://two.example/b"),
-                                     train=True)}
-            study = StudyLoop(root, "trial", topics, lambda name, raw: json.loads(raw)["answer"],
-                              verify, budget=1, pipeline=pipeline)
             try:
-                with Xihe(os.environ.get("XIHE_MCP", "target/debug/xihe-mcp"), demo=True) as client:
-                    with patch("xihe_autonomy.fetch", return_value=json.dumps(dict(answer=answer))) as get:
-                        self.assertEqual(study.tick(client=client, session="trial"), "scheduled")
-                        self.assertEqual(get.call_count, 2)
-                    self.assertEqual(pipeline.future.result(timeout=45), "canary")
-                    self.assertEqual(pipeline.versions()[0][2], 1)
-                    self.assertEqual(study.recall("color")["answer"], answer)
-                    for _ in range(3):
-                        self.assertTrue(study.practice(client, "color", session="trial")["accepted"])
-                    self.assertFalse(pipeline.current.pending)
-                    # Practice must not evict a customer's outstanding review even at capacity.
-                    tickets = {str(i): True for i in range(4096)}
-                    pipeline.current.pending.update(tickets)
+                self.assertTrue(pipeline.capture(question, answer, accepted=True, source="color"))
+                self.assertEqual(pipeline.schedule().result(timeout=45), "canary")
+                self.assertEqual(pipeline.versions()[0][2], 1)
+                for _ in range(3):
                     self.assertEqual(pipeline.probe("trial", question), (answer, True))
-                    self.assertEqual(pipeline.current.pending, tickets)
-                    self.assertEqual(pipeline.route["reviewed"], 0)
-                    self.assertEqual(pipeline.route["state"], "canary")
-                    from sqlite3 import OperationalError
-                    ticket = pipeline.predict("trial", question)[1]
-                    with patch.object(pipeline, "_save", side_effect=OperationalError("busy")):
-                        with self.assertRaises(OperationalError):
-                            pipeline.review(ticket, True)
-                    self.assertEqual(pipeline.current.reviewed, 0)
-                    self.assertEqual(pipeline.review(ticket, True), "canary")
-                    ticket = pipeline.predict("trial", question)[1]
-                    with patch.object(pipeline, "_save", side_effect=OperationalError("busy")):
-                        with self.assertRaises(OperationalError):
-                            pipeline.review(ticket, True)
-                    self.assertEqual(pipeline.current.state, "canary")
+                self.assertFalse(pipeline.current.pending)
+                # Practice must not evict a customer's outstanding review even at capacity.
+                tickets = {str(i): True for i in range(4096)}
+                pipeline.current.pending.update(tickets)
+                self.assertEqual(pipeline.probe("trial", question), (answer, True))
+                self.assertEqual(pipeline.current.pending, tickets)
+                self.assertEqual(pipeline.route["reviewed"], 0)
+                self.assertEqual(pipeline.route["state"], "canary")
+                ticket = pipeline.predict("trial", question)[1]
+                with patch.object(pipeline, "_save", side_effect=OperationalError("busy")):
+                    with self.assertRaises(OperationalError):
+                        pipeline.review(ticket, True)
+                self.assertEqual(pipeline.current.reviewed, 0)
+                self.assertEqual(pipeline.review(ticket, True), "canary")
+                ticket = pipeline.predict("trial", question)[1]
+                with patch.object(pipeline, "_save", side_effect=OperationalError("busy")):
+                    with self.assertRaises(OperationalError):
+                        pipeline.review(ticket, True)
+                self.assertEqual(pipeline.current.state, "canary")
 
-                    def promote_during_verification(q, a):
-                        self.assertEqual(pipeline.review(ticket, True), "active")
-                        return a == answer
-
-                    result = client.solve(question, session="trial", pipeline=pipeline, learn=False,
-                                          verify=promote_during_verification)
-                    self.assertTrue(result["accepted"])
-                    self.assertEqual(pipeline.current.reviewed, 0)
-                    self.assertFalse(pipeline.current.pending)
-                    study.revoke("color")
-                    self.assertIsNone(study.recall("color"))
-                    self.assertFalse(pipeline.capture(question, answer, accepted=True))
-                    self.assertEqual(pipeline.versions()[0][-1], "withdrawn")
-                    self.assertEqual(pipeline.predict("trial", question), (None, None))
+                prediction, stale = pipeline.predict("trial", question)
+                self.assertEqual(prediction, answer)
+                self.assertEqual(pipeline.review(ticket, True), "active")
+                with self.assertRaises(StaleReviewTicket):
+                    pipeline.review(stale, True)
+                self.assertEqual(pipeline.current.reviewed, 0)
+                self.assertFalse(pipeline.current.pending)
+                self.assertTrue(pipeline.revoke_source("color"))
+                self.assertFalse(pipeline.capture(question, answer, accepted=True))
+                self.assertEqual(pipeline.versions()[0][-1], "withdrawn")
+                self.assertEqual(pipeline.predict("trial", question), (None, None))
             finally:
-                study.close()
                 pipeline.close()
 
     def test_cold_student(self):
@@ -467,7 +387,6 @@ class Transformer(unittest.TestCase):
             self.assertEqual(run.advance(), "waiting")
             import threading
             from unittest.mock import patch
-            from xihe import Xihe
             import hashlib
             added = 0
             for i in range(200, 230):
@@ -486,9 +405,11 @@ class Transformer(unittest.TestCase):
                     raise RuntimeError("inference blocked")
                 return train(*args, **kwargs)
             with patch("xihe_pipeline.train", blocked):
-                with Xihe(os.environ.get("XIHE_MCP", "target/debug/xihe-mcp"), demo=True) as client:
-                    decision = client.solve(q, session="trial", pipeline=run, verify=lambda q,a: a=="R")
-                self.assertTrue(decision["captured"])
+                answer, ticket = run.predict("trial", q)
+                self.assertEqual(answer, "R")
+                run.review(ticket, True)
+                self.assertTrue(run.capture(q, answer, accepted=True, online=True))
+                run.schedule()
                 self.assertTrue(started.wait(5))
                 try:
                     self.assertEqual(run.predict("trial", q)[0], "R")

@@ -1,0 +1,833 @@
+{
+  "experiment": "replica-v1",
+  "limit": 768,
+  "manifest": "60e92cf201e08d9be70060e34552be9dffda51b04bd90bd4ff511cfbb5652aa5",
+  "model": "glimmer_1_5",
+  "rows": [
+    {
+      "arm": "discovery",
+      "elapsed_ms": 4771,
+      "id": "H17-01",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1517,
+        "output_tokens": 415,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 5206,
+      "id": "H17-02",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1567,
+        "output_tokens": 541,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 4505,
+      "id": "H17-03",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1517,
+        "output_tokens": 404,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 5511,
+      "id": "H17-04",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1567,
+        "output_tokens": 594,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9809,
+      "id": "H17-05",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 774,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "validation",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1835,
+      "id": "H17-05",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1685,
+        "output_tokens": 258,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1551,
+      "id": "H17-06",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1685,
+        "output_tokens": 202,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9568,
+      "id": "H17-06",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 774,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "validation",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9046,
+      "id": "H17-07",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 2534,
+      "id": "H17-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1669,
+        "output_tokens": 317,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 9575,
+      "id": "H17-07",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 2634,
+      "id": "H17-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1670,
+        "output_tokens": 314,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 9611,
+      "id": "H17-08",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9383,
+      "id": "H17-08",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 9147,
+      "id": "H17-09",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9883,
+      "id": "H17-09",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 2288,
+      "id": "H17-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1670,
+        "output_tokens": 293,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9228,
+      "id": "H17-10",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 2978,
+      "id": "H17-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1669,
+        "output_tokens": 361,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 9907,
+      "id": "H17-10",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 2865,
+      "id": "K42-01",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1517,
+        "output_tokens": 318,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 3417,
+      "id": "K42-02",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1536,
+        "output_tokens": 363,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 6366,
+      "id": "K42-03",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1551,
+        "output_tokens": 631,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "discovery",
+      "elapsed_ms": 4304,
+      "id": "K42-04",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1533,
+        "output_tokens": 408,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "discovery",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9165,
+      "id": "K42-05",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 774,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "validation",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1551,
+      "id": "K42-05",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1675,
+        "output_tokens": 208,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 1984,
+      "id": "K42-06",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1675,
+        "output_tokens": 242,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "validation",
+      "status": "Finished",
+      "trace": [
+        "change_blue"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9572,
+      "id": "K42-06",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 774,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "validation",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9372,
+      "id": "K42-07",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 2768,
+      "id": "K42-07",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1670,
+        "output_tokens": 285,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 8844,
+      "id": "K42-07",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 3554,
+      "id": "K42-08",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1671,
+        "output_tokens": 420,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 9324,
+      "id": "K42-08",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 10009,
+      "id": "K42-08",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 9527,
+      "id": "K42-09",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 9800,
+      "id": "K42-09",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 1532,
+      "id": "K42-09",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1671,
+        "output_tokens": 188,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "A",
+      "elapsed_ms": 10591,
+      "id": "K42-10",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    },
+    {
+      "arm": "B",
+      "elapsed_ms": 2528,
+      "id": "K42-10",
+      "models": [
+        "glimmer_1_5",
+        "glimmer_1_5"
+      ],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 1673,
+        "output_tokens": 270,
+        "tool_calls": 1,
+        "turns": 2
+      },
+      "split": "holdout",
+      "status": "Finished",
+      "trace": [
+        "change_amber"
+      ],
+      "verdict": "fail"
+    },
+    {
+      "arm": "C",
+      "elapsed_ms": 9717,
+      "id": "K42-10",
+      "models": [],
+      "spend": {
+        "denied": 0,
+        "input_tokens": 778,
+        "output_tokens": 768,
+        "tool_calls": 0,
+        "turns": 1
+      },
+      "split": "holdout",
+      "status": "Failed",
+      "trace": [],
+      "verdict": "pending"
+    }
+  ],
+  "strategies": [
+    {
+      "candidate": [
+        "change_amber"
+      ],
+      "selected": false
+    },
+    {
+      "candidate": [
+        "change_blue"
+      ],
+      "selected": false
+    }
+  ],
+  "summary": {
+    "C_vs_A": null,
+    "C_vs_B": null,
+    "arms": {
+      "A": {
+        "passed": 0,
+        "tasks": 8,
+        "tokens": 12368,
+        "tokens_per_success": null,
+        "tools": 0
+      },
+      "B": {
+        "passed": 4,
+        "tasks": 8,
+        "tokens": 15811,
+        "tokens_per_success": 3952.75,
+        "tools": 8
+      },
+      "C": {
+        "passed": 0,
+        "tasks": 8,
+        "tokens": 12368,
+        "tokens_per_success": null,
+        "tools": 0
+      }
+    },
+    "conclusion": "exploratory only: one holdout template, insufficient independent clusters",
+    "same_actual_model": false,
+    "setup_tokens": 29777
+  },
+  "temperature": 0
+}

@@ -10,14 +10,31 @@ import torch
 import torch.distributed as dist
 
 
-FILES = ("report.json", "teacher.safetensors", "student.safetensors")
+def _artifact_files(directory):
+    """Use fixed filenames and preserve the original distillation digest order."""
+    def checked(name):
+        path = Path(directory) / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("invalid artifact file")
+        return path
+
+    report = checked("report.json")
+    metadata = json.loads(report.read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid artifact report")
+    tags = metadata.keys() & {"target", "teacher", "student"}
+    if tags == {"target"}:
+        return report, checked("target.safetensors")
+    if tags == {"teacher", "student"}:
+        return report, checked("teacher.safetensors"), checked("student.safetensors")
+    raise ValueError("invalid artifact layout")
 
 
 def artifact_id(directory):
     digest = hashlib.sha256()
-    for name in FILES:
+    for path in _artifact_files(directory):
         part = hashlib.sha256()
-        with (Path(directory)/name).open("rb") as source:
+        with path.open("rb") as source:
             for block in iter(lambda: source.read(1024 * 1024), b""):
                 part.update(block)
         digest.update(part.digest())
@@ -29,11 +46,8 @@ def import_artifact(directory, cache, approved_id):
     cache = Path(cache)
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     with TemporaryDirectory(dir=cache) as tmp:
-        for name in FILES:
-            source = Path(directory) / name
-            if source.is_symlink() or not source.is_file():
-                raise ValueError("invalid artifact file")
-            shutil.copyfile(source, Path(tmp) / name)
+        for source in _artifact_files(directory):
+            shutil.copyfile(source, Path(tmp) / source.name)
         actual = artifact_id(tmp)
         if actual != approved_id:
             raise ValueError("unapproved artifact")

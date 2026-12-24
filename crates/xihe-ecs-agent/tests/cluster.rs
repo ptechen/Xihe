@@ -1265,6 +1265,91 @@ async fn supervised_standby_takes_over_and_keeps_renewing() {
 }
 
 #[tokio::test]
+async fn invalid_remote_prompt_replans_before_the_agenda_finishes() {
+    use xihe_ecs_agent::{
+        Agenda, AgentRuntime, Goal, GoalDriver, Learning, ReactAgent, SubGoal, TaskGraph,
+        ToolRegistry, Verification, WorkerProfile,
+    };
+    for (restore, attempts) in [(false, 1), (true, 1), (false, 2), (true, 2)] {
+        let db = Coordinator::open(":memory:", Duration::from_secs(10)).unwrap();
+        let mut builder = AgentRuntime::configure(
+            LlmService::from_provider(MockProvider::echo("ok")),
+            ToolRegistry::new(),
+        );
+        for (name, profile) in [
+            (
+                "proxy",
+                WorkerProfile::default().remote_offer(
+                    "qa",
+                    1,
+                    &[],
+                    "x".repeat(32 * 1024),
+                    attempts,
+                ),
+            ),
+            (
+                "local",
+                WorkerProfile::default().offer("qa", 2, &[], "answer"),
+            ),
+        ] {
+            builder
+                .register(ReactAgent::new(name, ""), Learning::new(), profile)
+                .unwrap();
+        }
+        let mut agenda = Agenda::default();
+        let id = agenda
+            .enqueue(
+                Goal {
+                    first: SubGoal::new("qa", "question"),
+                    revisions: 1,
+                },
+                1,
+                &[],
+            )
+            .unwrap();
+        let cp = xihe_ecs_agent::SqliteCheckpoint::open(":memory:", "replan").unwrap();
+        let builder = if restore {
+            builder.checkpoint(cp.clone())
+        } else {
+            builder
+        };
+        let mut runtime = builder
+            .agenda(agenda, GoalDriver::new(|_| Verification::Accept))
+            .cluster(db.clone(), "replan", Duration::from_millis(5))
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        if restore {
+            // 校验结果还在原运行时的外部命令队列，重启后必须重新校验。
+            runtime.run(2).await.unwrap();
+            drop(runtime);
+            let mut app = xihe_ecs_agent::App::new();
+            app.insert_resource(ToolRegistry::new())
+                .insert_resource(LlmService::from_provider(MockProvider::echo("ok")));
+            cp.restore(app.world_mut()).await.unwrap();
+            assert!(app.busy());
+            runtime = AgentRuntime::builder(app)
+                .agenda(Agenda::default(), GoalDriver::new(|_| Verification::Accept))
+                .cluster(db, "replan", Duration::from_millis(5))
+                .unwrap()
+                .build()
+                .await
+                .unwrap();
+        }
+        runtime.run(8).await.unwrap();
+        let world = runtime.app().world();
+        let graph = world.resource::<TaskGraph>().unwrap();
+        assert_eq!(graph.replans(), 1);
+        assert_eq!(graph.worker("qa"), Some("local"));
+        assert!(matches!(
+            world.resource::<Agenda>().unwrap().state(id),
+            Some(xihe_ecs_agent::GoalState::Done(Ok(())))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn checkpoint_dispatch_isolates_invalid_jobs_after_dependency_expansion() {
     use xihe_ecs_agent::{
         AgentRuntime, GraphTask, Learning, ReactAgent, SqliteCheckpoint, TaskGraph, TaskState,

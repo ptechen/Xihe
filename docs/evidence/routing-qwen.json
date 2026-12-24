@@ -1,0 +1,8591 @@
+{
+  "experiment": "routing-1",
+  "model": "Qwen2.5-0.5B-Instruct",
+  "seed": 42761,
+  "rows": [
+    {
+      "id": "audit-North-discovery-0",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 98,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-discovery-1",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 72,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-discovery-2",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-discovery-3",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-discovery-0",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 72,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-discovery-1",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-discovery-2",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-discovery-3",
+      "split": "discovery",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 73,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-validation-0",
+      "split": "validation",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 74,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-validation-1",
+      "split": "validation",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-discovery-0",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 73,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-discovery-1",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-discovery-2",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-discovery-3",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 72,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-validation-0",
+      "split": "validation",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-validation-1",
+      "split": "validation",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-discovery-0",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-discovery-1",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-discovery-2",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-discovery-3",
+      "split": "discovery",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-discovery-0",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-discovery-1",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-discovery-2",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-discovery-3",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-validation-0",
+      "split": "validation",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-validation-1",
+      "split": "validation",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-discovery-0",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-discovery-1",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-discovery-2",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-discovery-3",
+      "split": "discovery",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-discovery-0",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-discovery-1",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-discovery-2",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-discovery-3",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-validation-0",
+      "split": "validation",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-validation-1",
+      "split": "validation",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-discovery-0",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-discovery-1",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-discovery-2",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-discovery-3",
+      "split": "discovery",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-discovery-0",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-discovery-1",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-discovery-2",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-discovery-3",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-discovery-0",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-discovery-1",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-discovery-2",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 73,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-discovery-3",
+      "split": "discovery",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "discovery",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "B",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-validation-0",
+      "split": "validation",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-validation-1",
+      "split": "validation",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 66,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-North-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-0",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-1",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 66,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 81,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-2",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 81,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-3",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-4",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-5",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-6",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-7",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-8",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 81,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "configuration-South-holdout-9",
+      "split": "holdout",
+      "cluster": "configuration",
+      "site": "configuration-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 66,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 81,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 74,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 72,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 72,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 72,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 73,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 70,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 66,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-North-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-0",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 73,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-1",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 71,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-2",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-3",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-4",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-5",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 68,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-6",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 69,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-7",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-8",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "audit-South-holdout-9",
+      "split": "holdout",
+      "cluster": "audit",
+      "site": "audit-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 62,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 58,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 67,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 85,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 89,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 90,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 86,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 89,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-North-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-0",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 86,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-1",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 103,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-2",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-3",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 90,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-4",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-5",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-6",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-7",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 74,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-8",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "catalog-South-holdout-9",
+      "split": "holdout",
+      "cluster": "catalog",
+      "site": "catalog-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 83,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 74,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 73,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-North-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-0",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-1",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-2",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-3",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-4",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-5",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 86,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-6",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 83,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-7",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-8",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 91,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "inventory-South-holdout-9",
+      "split": "holdout",
+      "cluster": "inventory",
+      "site": "inventory-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 84,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 89,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 96,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 92,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 85,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 86,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 87,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 86,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 86,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 90,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 88,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-North-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-North",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "pass",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-0",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-1",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-2",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 81,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 95,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-3",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 88,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 75,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-4",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-5",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 87,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 76,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 93,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-6",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 86,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 77,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-7",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 80,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 90,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-8",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 82,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 97,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "A",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 79,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "B",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": "A",
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 94,
+        "output_tokens": 1
+      }
+    },
+    {
+      "id": "document-South-holdout-9",
+      "split": "holdout",
+      "cluster": "document",
+      "site": "document-South",
+      "arm": "C",
+      "status": "Finished",
+      "verdict": "fail",
+      "models": [
+        "Qwen2.5-0.5B-Instruct"
+      ],
+      "hint": null,
+      "trace": [
+        "A"
+      ],
+      "elapsed_ms": 78,
+      "spend": {
+        "turns": 1,
+        "denied": 0,
+        "tool_calls": 1,
+        "input_tokens": 87,
+        "output_tokens": 1
+      }
+    }
+  ],
+  "strategies": {
+    "audit-North": {
+      "candidate": null,
+      "selected": false,
+      "support": {}
+    },
+    "audit-South": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 4
+      }
+    },
+    "catalog-North": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 4
+      }
+    },
+    "catalog-South": {
+      "candidate": null,
+      "selected": false,
+      "support": {}
+    },
+    "configuration-North": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 4
+      }
+    },
+    "configuration-South": {
+      "candidate": null,
+      "selected": false,
+      "support": {}
+    },
+    "document-North": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 4
+      }
+    },
+    "document-South": {
+      "candidate": null,
+      "selected": false,
+      "support": {}
+    },
+    "inventory-North": {
+      "candidate": null,
+      "selected": false,
+      "support": {}
+    },
+    "inventory-South": {
+      "candidate": "A",
+      "selected": true,
+      "support": {
+        "A": 4
+      }
+    }
+  },
+  "provider": "local-next-token",
+  "manifest": "5da2c08f862ef87afe6524310989f1a65c15379528568033340f0ee7da3eb875",
+  "weights": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+  "summary": {
+    "policy": {
+      "offered": 50,
+      "matching_traces": 50,
+      "fallback": 50
+    },
+    "preparation": {
+      "tokens": 4654,
+      "turns": 50,
+      "tokens_per_success": 155.13333333333333,
+      "tool_calls": 50,
+      "outcomes": {
+        "fail": 20,
+        "pass": 30
+      },
+      "statuses": {
+        "Finished": 50
+      },
+      "p95_ms": 77,
+      "denied": 0
+    },
+    "cases": 100,
+    "clusters": 5,
+    "model_attribution": true,
+    "arms": {
+      "A": {
+        "tokens": 8738,
+        "turns": 100,
+        "tokens_per_success": 174.76,
+        "tool_calls": 100,
+        "outcomes": {
+          "pass": 50,
+          "fail": 50
+        },
+        "statuses": {
+          "Finished": 100
+        },
+        "p95_ms": 80,
+        "denied": 0
+      },
+      "B": {
+        "tokens": 9438,
+        "turns": 100,
+        "tokens_per_success": 188.76,
+        "tool_calls": 100,
+        "outcomes": {
+          "pass": 50,
+          "fail": 50
+        },
+        "statuses": {
+          "Finished": 100
+        },
+        "p95_ms": 86,
+        "denied": 0
+      },
+      "C": {
+        "tokens": 9088,
+        "turns": 100,
+        "tokens_per_success": 181.76,
+        "tool_calls": 100,
+        "outcomes": {
+          "pass": 50,
+          "fail": 50
+        },
+        "statuses": {
+          "Finished": 100
+        },
+        "p95_ms": 86,
+        "denied": 0
+      }
+    },
+    "C_vs_A": {
+      "gains": 0,
+      "regressions": 0,
+      "net_pp": 0.0,
+      "conservative_95_pp": [
+        -100,
+        100
+      ],
+      "positive_evidence": false
+    },
+    "C_vs_B": {
+      "gains": 0,
+      "regressions": 0,
+      "net_pp": 0.0,
+      "conservative_95_pp": [
+        -100,
+        100
+      ],
+      "positive_evidence": false
+    },
+    "families": {
+      "configuration": {
+        "A": 10,
+        "B": 10,
+        "C": 10
+      },
+      "audit": {
+        "A": 10,
+        "B": 10,
+        "C": 10
+      },
+      "catalog": {
+        "A": 10,
+        "B": 10,
+        "C": 10
+      },
+      "inventory": {
+        "A": 10,
+        "B": 10,
+        "C": 10
+      },
+      "document": {
+        "A": 10,
+        "B": 10,
+        "C": 10
+      }
+    }
+  }
+}

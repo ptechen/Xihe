@@ -63,7 +63,7 @@ impl RoutingCosts {
     pub(super) fn penalty(&self, price: &ModelPrice, usage: Option<&Usage>) -> f64 {
         let seconds = usage.map_or(price.latency.as_secs_f64(), |u| u.seconds);
         let cost = match usage {
-            Some(u) if u.input + u.output > 0. && price.input + price.output > 0. => {
+            Some(u) if u.input + u.output > 0. => {
                 (u.input * price.input + u.output * price.output) / 1_000_000.
             }
             _ => price.estimate,
