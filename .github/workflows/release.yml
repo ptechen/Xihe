@@ -87,8 +87,10 @@ jobs:
         working-directory: xihe-app
         run: |
           rustup target add aarch64-linux-android
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
-          export NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          export NDK_HOME="$ANDROID_NDK_HOME"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          fi
           cargo tauri android build --ci --target aarch64 --apk -- --locked
       - name: Sign and verify the APK
         if: matrix.platform == 'Android'
