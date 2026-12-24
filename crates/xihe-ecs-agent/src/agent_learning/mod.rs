@@ -7,6 +7,7 @@ mod automation;
 mod evolution_system;
 mod experience;
 mod feedback;
+mod host;
 mod knowledge;
 mod layers;
 mod learning_system;
@@ -26,6 +27,7 @@ pub use automation::WorkflowSystem;
 pub use evolution_system::EvolutionSystem;
 pub use experience::{AnswerStyle, Experience, ExperienceId, Feedback, Reflection};
 pub use feedback::FeedbackReceiver;
+pub use host::{HostLearning, HostTask};
 pub use knowledge::{Claim, Recall, Scope, SemanticIndex};
 pub use layers::{
     Fact, MigrationReport, MigrationVerifier, PriorEvidence, Procedure, WorkingMemory,
@@ -42,6 +44,7 @@ pub use recall_store::RecallStore;
 pub use strategy::{StrategyPromotion, StrategyRollback};
 pub use team::{TeamExchange, TeamFormation, TeamLibrary, TeamReport, TeamSystem};
 
+pub(crate) use automation::WorkflowSchedule;
 pub(crate) use experience::ExperienceRecorder;
 pub(crate) use meta::Routing;
 

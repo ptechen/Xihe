@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_learning::WorkflowSchedule;
 
 /// 同一阶段中的多个实体可以各自注册系统，运行顺序由构建器统一处理。
 pub struct RuntimeBuilder {
@@ -6,6 +7,7 @@ pub struct RuntimeBuilder {
     names: std::collections::HashSet<String>,
     react: React,
     learning: LearningSystem,
+    workflows: WorkflowSchedule,
     routing: Option<SystemSpec>,
     before: Vec<SystemSpec>,
     critics: Vec<SystemSpec>,
@@ -29,6 +31,7 @@ impl AgentRuntime {
             app,
             react: React::new(),
             learning: LearningSystem::new(),
+            workflows: WorkflowSchedule::default(),
             routing: None,
             before: vec![],
             critics: vec![],
@@ -87,6 +90,7 @@ impl RuntimeBuilder {
     }
     /// 推理之前准备只读工作流。
     pub fn workflow(mut self, system: WorkflowSystem) -> Self {
+        self.workflows.register(&system, self.app.world_mut());
         self.before.push(SystemSpec::new(
             format!("workflow-{}", self.before.len()),
             system,
@@ -211,6 +215,7 @@ impl RuntimeBuilder {
         }
         let react_owner = self.react.name().to_owned();
         app.add_system(SystemSpec::new("react", self.react));
+        self.learning.workflows = self.workflows;
         app.add(self.learning).await?;
         for spec in self.critics.into_iter().chain(self.evaluators) {
             app.add_system(spec);

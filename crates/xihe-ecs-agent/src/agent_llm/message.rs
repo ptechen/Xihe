@@ -428,9 +428,14 @@ impl FinishReason {
             "tool_calls" | "function_call" => Self::ToolCalls,
             "length" | "max_tokens" => Self::Length,
             "content_filter" => Self::ContentFilter,
-            "abort" | "cancelled" => Self::Aborted,
+            "abort" | "aborted" | "cancelled" | "canceled" => Self::Aborted,
             _ => Self::Stop,
         }
+    }
+
+    /// 即便同时收到了文本或工具调用，也不能将该响应作为完整结果使用。
+    pub fn is_incomplete(self) -> bool {
+        matches!(self, Self::Length | Self::ContentFilter | Self::Aborted)
     }
 
     /// 传输层拼写。
@@ -534,7 +539,7 @@ impl GenerationResponse {
         self
     }
 
-    /// 运行时是否必须执行工具。
+    /// 响应是否包含工具调用。执行前还需检查 [`Self::step`]，排除中断的响应。
     pub fn calls_tools(&self) -> bool {
         !self.tool_calls.is_empty()
     }
@@ -551,13 +556,11 @@ impl GenerationResponse {
 
     /// 为 ReAct 循环建议的下一步。
     pub fn step(&self) -> GenerationStep {
-        if self.calls_tools() {
-            return GenerationStep::ExecuteTools;
-        }
         match self.finish_reason {
             Some(FinishReason::Length) => GenerationStep::Truncated,
             Some(FinishReason::ContentFilter) => GenerationStep::Blocked,
             Some(FinishReason::Aborted) => GenerationStep::Aborted,
+            _ if self.calls_tools() => GenerationStep::ExecuteTools,
             _ => GenerationStep::Answer,
         }
     }
@@ -634,7 +637,9 @@ impl StreamChunk {
         }
         out.content.push_str(&self.text);
         out.tool_calls.extend(self.tool_calls);
-        if let Some(reason) = self.finish_reason {
+        if let Some(reason) = self.finish_reason
+            && !out.finish_reason.is_some_and(FinishReason::is_incomplete)
+        {
             out.finish_reason = Some(reason);
         }
         if let Some(usage) = self.usage {
@@ -719,6 +724,30 @@ mod tests {
         assert_eq!(truncated.step(), GenerationStep::Truncated);
         assert!(GenerationStep::Answer.is_terminal());
         assert!(!GenerationStep::ExecuteTools.is_terminal());
+    }
+
+    #[test]
+    fn interrupted_generation_takes_precedence_over_pending_calls_and_trailing_stop() {
+        for (reason, step) in [
+            (FinishReason::Length, GenerationStep::Truncated),
+            (FinishReason::ContentFilter, GenerationStep::Blocked),
+            (FinishReason::Aborted, GenerationStep::Aborted),
+        ] {
+            let response = StreamChunk::reduce([
+                StreamChunk {
+                    tool_calls: vec![ToolCall::new("1", "search", json!({}))],
+                    finish_reason: Some(reason),
+                    ..Default::default()
+                },
+                StreamChunk {
+                    finish_reason: Some(FinishReason::Stop),
+                    ..Default::default()
+                },
+            ]);
+            assert_eq!(response.finish_reason, Some(reason));
+            assert_eq!(response.step(), step);
+            assert!(!response.step().needs_tools());
+        }
     }
 
     #[test]

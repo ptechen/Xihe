@@ -1,0 +1,39 @@
+<svg viewBox="0 0 560 170" fill="none" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+ <linearGradient id="cap" x1="0" y1="1" x2="1" y2=".1"><stop stop-color="var(--grad)"/><stop offset=".48" stop-color="var(--lit)"/><stop offset="1" stop-color="#ffd180"/></linearGradient>
+ <linearGradient id="root" x2=".88" y2="1"><stop stop-color="#ffab3a"/><stop offset=".48" stop-color="#ff5d18"/><stop offset="1" stop-color="#da2b0c"/></linearGradient>
+  <radialGradient id="hot"><stop stop-color="var(--grad)" stop-opacity=".32"/><stop stop-color="var(--grad)" offset="1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="glaze" x1="0" y1="0" x2=".1" y2="1">
+    <stop stop-color="var(--metal)"/><stop offset=".52" stop-color="var(--metal)" stop-opacity=".96"/><stop offset="1" stop-color="var(--metal)" stop-opacity=".71"/>
+  </linearGradient>
+  <linearGradient id="rim"><stop stop-color="var(--lit)" stop-opacity=".73"/><stop offset=".27" stop-color="var(--grad)" stop-opacity=".57"/><stop offset=".52" stop-color="var(--lit)"/><stop offset=".7" stop-color="var(--grad)" stop-opacity=".48"/><stop offset="1" stop-color="var(--lit)"/></linearGradient>
+  <linearGradient id="glass" x2="0" y2="1"><stop stop-color="var(--grad)" stop-opacity=".45"/><stop offset=".7" stop-color="var(--grad)" stop-opacity=".05"/><stop offset="1" stop-color="var(--lit)" stop-opacity=".24"/></linearGradient>
+  <pattern id="wires" patternUnits="userSpaceOnUse" width="72" height="36"><path d="M-36 0 36 36 108 0M-36 36 36 0 108 36" stroke="var(--sub)" opacity=".29" stroke-width=".75"/><circle cx="36" cy="0" r="1.45" fill="var(--lit)"/></pattern>
+  <radialGradient id="edge"><stop stop-color="white"/><stop offset=".46" stop-color="white" stop-opacity=".86"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+  <mask id="fade"><ellipse cx="330" cy="90" rx="230" ry="85" fill="url(#edge)"/></mask>
+  <path id="layer" d="M-80 -6 -12 -40Q0 -46 12 -40L80 -6 Q92 0 80 6L12 40Q0 46 -12 40L-80 6Q-92 0 -80 -6Z"/>
+  <path id="wall" d="M-86 0Q-86 3 -80 6L-12 40Q0 46 12 40L80 6Q86 3 86 0V7Q86 10 80 13L12 47Q0 53 -12 47L-80 13Q-86 10 -86 7Z"/>
+  <g id="board">
+   <use href="#wall" fill="url(#glass)" stroke="url(#rim)" stroke-width=".8"/>
+   <use href="#layer" fill="url(#glaze)" stroke="url(#rim)" stroke-width="1.1"/>
+   <use href="#layer" fill="url(#glass)" opacity=".68"/>
+   <use href="#layer" transform="scale(.88)" stroke="var(--lit)" opacity=".45" stroke-width=".7"/>
+   <path d="m-68 16 16 8m7 3 8 4m71 2 5 -2m4 -2 17 -8" stroke="var(--lit)" stroke-width="1.65"/>
+  </g>
+  <g id="point"><circle r="11" fill="url(#hot)"/><circle r="2.1" fill="var(--lit)"/><circle r="1" fill="var(--bg)"/></g>
+ </defs>
+ <g mask="url(#fade)"><path d="M0 0H560V170H0Z" fill="url(#wires)"/><g stroke="var(--grad)" stroke-width=".9" opacity=".8">
+  <path d="M65 101h112l55-28h65m-32 37h-39l-36 18H91m125 22 28-14h48l43-21H448l38 20H580M360 76h68l53-26h90m-132 45h35l36-18h66M172 20h27l27 14h30l36 18"/>
+ </g></g>
+ <use href="#point" x="232" y="73"/><use href="#point" x="205" y="121"/><use href="#point" x="262" y="37"/>
+ <use href="#point" x="473" y="95"/><use href="#point" x="451" y="65"/><use href="#point" x="439" y="115"/>
+ <g transform="translate(346 62)">
+  <ellipse cy="31" rx="177" ry="79" fill="url(#hot)"/>
+  <use href="#board" y="38" opacity=".81"/>
+  <ellipse cy="47" rx="112" ry="39" fill="url(#hot)"/>
+  <use href="#board" y="19"/>
+  <ellipse cy="31" rx="112" ry="39" fill="url(#hot)"/>
+  <use href="#board"/>
+  <g transform="matrix(.84 .42 -.84 .42 0 -26.88)"><path fill="url(#root)" d="M3 8h12c6 0 9 2 13 8l6 9-10 11zM61 56H49c-6 0-9-2-13-8l-6-9 10-11z"/><path fill="url(#cap)" d="M2 56 40 13q4-5 11-5h11L24 51q-4 5-11 5z"/></g>
+ </g>
+</svg>

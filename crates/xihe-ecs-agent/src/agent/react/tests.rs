@@ -1941,6 +1941,65 @@ async fn expired_approval_closes_only_unanswered_calls_before_the_next_question(
 }
 
 #[tokio::test]
+async fn timeout_during_approved_tool_dispatch_discards_the_pending_journal() {
+    let mut registry = ToolRegistry::new();
+    registry.register(
+        FnTool::new("manual", "", |_, _| panic!("expired tool must not run")).requiring_approval(),
+    );
+    let ctx = world_with(
+        MockProvider::tool_then_answer("manual", json!({}), "done"),
+        registry,
+        ReactAgent::new("operator", "")
+            .with_guardrails(Guardrails::new().with_time_limit(Duration::from_secs(60)))
+            .ask("go"),
+    );
+    let pool = ExecutionPool::new(1, 1, 1);
+    let journal = Journal::new();
+    ctx.insert_resource(pool.clone()).await;
+    ctx.insert_resource(journal.clone()).await;
+    let mut react = React::new();
+    react.run(ctx.clone()).await.unwrap();
+    let (id, key) = ctx
+        .with_world_mut(|world| {
+            let id = world.single::<ReactAgent>().unwrap();
+            let agent = world.get_mut::<ReactAgent>(id).unwrap();
+            let pending = agent.awaiting().unwrap();
+            let key = approval_key(
+                &agent.correlation_name(),
+                pending.turn as usize,
+                &pending.call.id,
+            );
+            assert!(agent.approve());
+            (id, key)
+        })
+        .await;
+    assert!(journal.pending_approval(&key).is_some());
+
+    // 在恢复批次已开始、仍等待工具许可时耗尽时间预算。
+    let permit = pool.tool().await;
+    let mut run = Box::pin(react.run(ctx.clone()));
+    assert!(futures::poll!(&mut run).is_pending());
+    ctx.with_world_mut(|world| {
+        world.get_mut::<ReactAgent>(id).unwrap().previous_elapsed = Duration::from_secs(61);
+    })
+    .await;
+    drop(permit);
+    run.await.unwrap();
+    let agent = only_agent(&ctx).await;
+    assert!(agent.error().unwrap().contains("time_ms"));
+    assert!(agent.awaiting().is_none());
+    assert_eq!(
+        agent
+            .conversation()
+            .render()
+            .matches("task terminated")
+            .count(),
+        1
+    );
+    assert!(journal.pending_approval(&key).is_none());
+}
+
+#[tokio::test]
 async fn a_manual_approval_cannot_authorize_a_replacement_tool() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     for before_approval in [false, true] {

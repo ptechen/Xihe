@@ -8,8 +8,7 @@ import statistics
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
-from xihe import Xihe
+from _mcp import McpProbe
 
 
 CASES = {
@@ -104,7 +103,7 @@ def evaluate(binary, port, model, repeats=1, compare=False, baseline_tokens=None
                 "preserving spelling, case and language. No quotes or explanation.\n")
     with ExitStack() as stack:
         def session(tokens):
-            return stack.enter_context(Xihe(binary, local=(port, model), max_output_tokens=tokens))
+            return stack.enter_context(McpProbe(binary, "--local", str(port), model, max_output_tokens=tokens))
         client = session(baseline_tokens)
         candidate_client = session(candidate_tokens) if compare_budgets else client
         compare = compare or compare_budgets or planning or chains

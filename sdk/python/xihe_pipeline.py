@@ -10,12 +10,16 @@ import time
 from itertools import islice
 from tempfile import TemporaryDirectory
 
-from xihe import StaleReviewTicket
-from xihe_transformer import Canary, train
+from xihe_transformer import Canary, StaleReviewTicket, train
 
 
 class EvolutionPipeline:
     """Only sanitized, independently approved pairs may enter this training store."""
+
+    @classmethod
+    def for_target(cls, root, target, approve, **options):
+        """Train and serve one local model using only approved question-answer pairs."""
+        return cls(root, None, target, approve, **options)
 
     def __init__(self, root, teacher, student, approve, *, batch=100, minimum=20,
                  floor=0.9, percent=5, validation_source=None, audit=None,
@@ -28,6 +32,7 @@ class EvolutionPipeline:
         self.root = Path(root)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.teacher, self.student, self.approve = teacher, student, approve
+        self.target_tag = "target" if teacher is None else "student"
         self.batch, self.options = batch, options
         self.validation_source, self.audit, self.retries = validation_source, audit, retries
         self.policy = dict(minimum=minimum, floor=floor, percent=percent,
@@ -45,7 +50,6 @@ class EvolutionPipeline:
         self.db.execute("CREATE TABLE IF NOT EXISTS withdrawn (digest BLOB PRIMARY KEY)")
         self.db.execute("CREATE TABLE IF NOT EXISTS versions (name TEXT PRIMARY KEY, parent TEXT, seen INTEGER, result TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS route (id INTEGER PRIMARY KEY, state TEXT)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS recovery(campaign TEXT PRIMARY KEY, point TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS training_queue (id INTEGER PRIMARY KEY, state TEXT, failures INTEGER)")
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO training_queue VALUES(1,'idle',0)")
@@ -129,7 +133,8 @@ class EvolutionPipeline:
             self.future.result()
 
     def _open(self, name):
-        return Canary(self.root / name, **self.policy) if name else None
+        return Canary(self.root / name, self.target_tag, expected_model=self.student,
+                      **self.policy) if name else None
 
     def _save(self, *, release=None, **changes):
         state = dict(self.route, **changes)
@@ -271,7 +276,7 @@ class EvolutionPipeline:
             report = train(temp, self.root / name, self.teacher, self.student,
                            parent=self.root / parent if parent else None,
                            checkpoint=self.root / ("progress-" + str(before[2])), **self.options)
-            score = report["student"]
+            score = report[self.target_tag]
             floor = max(score["base"], self.policy["floor"] * report["holdout"])
             candidate = self._open(name) if (score["passed"] >= floor
                                              and not score["regressions"]) else None
@@ -321,12 +326,6 @@ class EvolutionPipeline:
                 return None, False
             answer, _ = model.predict(session, question, reviewable=False)
             return answer, True
-
-    def discard_review(self, ticket):
-        """An inconclusive verification must not consume rollout capacity or count as a miss."""
-        with self.lock:
-            if self.current is not None:
-                self.current.pending.pop(ticket, None)
 
     def review(self, ticket, accepted):
         with self.lock:

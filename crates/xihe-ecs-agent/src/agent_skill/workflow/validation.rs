@@ -10,6 +10,27 @@ pub struct WorkflowCase {
     pub expected: Vec<(String, Value, ToolOutcome)>,
 }
 
+impl WorkflowCase {
+    // 失败只能向后跳转，最后一步必须成功。拒绝和待审批结果不能进入恢复分支。
+    pub(crate) fn valid_set(cases: &[Self]) -> bool {
+        let mut ids = std::collections::BTreeSet::new();
+        cases.len() >= 2
+            && cases.iter().all(|case| {
+                let id = case.id.trim();
+                !id.is_empty()
+                    && ids.insert(id)
+                    && case.expected.len() <= MAX_STEPS
+                    && case
+                        .expected
+                        .last()
+                        .is_some_and(|(_, _, outcome)| outcome.ok)
+                    && case.expected.iter().all(|(name, _, outcome)| {
+                        valid_name(name) && !outcome.is_refused() && !outcome.is_approval_request()
+                    })
+            })
+    }
+}
+
 /// 仅返回失败类别和步骤位置，留出集的所有值及标识都留在宿主。
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[cfg_attr(feature = "persist", derive(serde::Deserialize))]
@@ -78,7 +99,9 @@ impl WorkflowHistory {
     }
 }
 
-trait SkillValidator {
+pub(crate) trait SkillValidator {
+    fn validate_fixtures(&self, registry: &ToolRegistry) -> Result<(), WorkflowRejection>;
+
     fn validate(
         &self,
         flow: &SkillWorkflow,
@@ -87,6 +110,24 @@ trait SkillValidator {
 }
 
 impl SkillValidator for [WorkflowCase] {
+    fn validate_fixtures(&self, registry: &ToolRegistry) -> Result<(), WorkflowRejection> {
+        if !WorkflowCase::valid_set(self) {
+            return Err(WorkflowRejection::InvalidFixtures);
+        }
+        for case in self {
+            for (name, args, _) in &case.expected {
+                if !registry.is_readonly(name)
+                    || !registry
+                        .validate(&ToolCall::new(&case.id, name, args.clone()))
+                        .is_empty()
+                {
+                    return Err(WorkflowRejection::InvalidFixtures);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate(
         &self,
         flow: &SkillWorkflow,
@@ -94,21 +135,15 @@ impl SkillValidator for [WorkflowCase] {
     ) -> Result<(), WorkflowRejection> {
         use WorkflowRejection::*;
         use std::collections::BTreeSet;
-        if self.len() < 2 {
-            return Err(InvalidFixtures);
-        }
+        self.validate_fixtures(registry)?;
         if flow.steps.iter().any(|s| !registry.is_readonly(&s.tool)) {
             return Err(InvalidProgram);
         }
-        let mut ids = BTreeSet::new();
         let mut passed = BTreeSet::new();
         let mut recovered = BTreeSet::new();
         let mut sandbox = WorkflowHistory::default();
         sandbox.publish(flow.clone(), 1);
         for case in self {
-            if case.id.trim().is_empty() || !ids.insert(case.id.trim()) {
-                return Err(InvalidFixtures);
-            }
             let mut run = sandbox
                 .start(&case.id, &case.inputs, registry)
                 .ok_or(InvalidInputs)?;

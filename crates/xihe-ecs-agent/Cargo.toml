@@ -9,7 +9,13 @@ repository.workspace = true
 readme = "../../README.md"
 
 [dependencies]
+unicase = { version = "2.10", optional = true }
+subtle = { version = "2.6", optional = true }
+uuid = { version = "1", features = ["v4", "v5"], optional = true }
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "json", "tokio", "query"] }
 tempfile = "3"
+yaml_serde = { version = "0.10", optional = true }
+cap-std = { version = "3.4", optional = true }
 arc-swap = "1.9"
 sha2 = "0.10"
 async-trait.workspace = true
@@ -18,7 +24,7 @@ serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread", "signal", "time"] }
 tracing.workspace = true
-# Only needed for the opt-in `openai` feature; requires network to download.
+# Shared HTTP client for the opt-in providers and task tools.
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
@@ -37,12 +43,20 @@ tokio = { workspace = true, features = ["full", "test-util"] }
 
 [features]
 default = ["std-driver"]
+# Durable host policies and the optional loopback HTTP task service.
+host = ["persist", "dep:reqwest", "dep:unicase"]
+desk = ["host", "tasks", "openai", "dep:axum", "tokio/net", "dep:subtle", "dep:uuid"]
+workbench = ["dep:axum", "openai", "anthropic", "persist", "tokio/net"]
+# Isolated task workspaces, independent acceptance and host-authorized processes.
+tasks = ["persist", "tokio/process", "dep:reqwest", "dep:yaml_serde", "dep:cap-std"]
 # Re-export the batteries-included app/loop/plugins.
 std-driver = []
 # Host-selected Node executable running import-restricted WebAssembly.
 wasm = ["tokio/process"]
 # OpenAI-compatible HTTP provider.
 openai = ["dep:reqwest"]
+# Native Anthropic Messages API.
+anthropic = ["dep:reqwest"]
 # Blocking human-in-the-loop approvals.
 hitl = []
 # JSONL memory persistence and SQLite runtime checkpoints.
@@ -54,6 +68,10 @@ postgres = ["cluster", "dep:sqlx"]
 
 [lints]
 workspace = true
+
+[[example]]
+name = "host"
+required-features = ["host"]
 
 [[example]]
 name = "cluster"
@@ -70,3 +88,27 @@ required-features = ["openai"]
 [[example]]
 name = "failover"
 required-features = ["postgres"]
+
+[[example]]
+name = "field_eval"
+required-features = ["tasks", "openai"]
+
+[[example]]
+name = "field_load"
+required-features = ["tasks", "persist"]
+
+[[bin]]
+name = "xihe-desk"
+path = "src/bin/xihe-desk/main.rs"
+required-features = ["desk"]
+
+[[bin]]
+name = "xihe-task"
+path = "src/bin/xihe-task.rs"
+required-features = ["tasks", "openai"]
+
+
+[[bin]]
+name = "xihe-workbench"
+path = "src/bin/xihe-workbench/main.rs"
+required-features = ["workbench"]

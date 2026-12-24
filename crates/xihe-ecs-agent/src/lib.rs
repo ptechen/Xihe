@@ -76,6 +76,8 @@ mod sql_worker;
 pub mod agent;
 pub mod agent_evaluation;
 pub mod agent_evolution;
+#[cfg(feature = "host")]
+pub mod agent_host;
 pub mod agent_learning;
 pub mod agent_llm;
 pub mod agent_memory;
@@ -83,6 +85,8 @@ pub mod agent_observer;
 pub mod agent_orchestrator;
 pub mod agent_runtime;
 pub mod agent_skill;
+#[cfg(feature = "tasks")]
+pub mod agent_tasks;
 pub mod model_evolution;
 
 pub use crate::ecs_core::{Entity, Shard, World};

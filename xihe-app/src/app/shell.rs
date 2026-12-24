@@ -1,0 +1,128 @@
+use super::*;
+
+pub(super) trait Appearance {
+    fn restore_theme(&self);
+    fn toggle_theme(&self);
+}
+
+const THEME_KEY: &str = "xihe.theme";
+
+fn apply_theme(light: bool) {
+    if let Some(root) = document().document_element() {
+        root.set_class_name(if light { "paper" } else { "" });
+    }
+    // Keep native menus and the macOS title bar in sync with the workspace.
+    spawn_local(async move {
+        let theme = if light { "light" } else { "dark" };
+        let args = serde_json::json!({"theme":theme})
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible());
+        if let Ok(args) = args {
+            let _ = invoke("plugin:app|set_app_theme", args).await;
+        }
+    });
+}
+
+impl Appearance for web_sys::Window {
+    fn restore_theme(&self) {
+        let theme = self
+            .local_storage()
+            .ok()
+            .flatten()
+            .and_then(|s| s.get_item(THEME_KEY).ok().flatten());
+        apply_theme(theme.as_deref() == Some("silver"));
+    }
+    fn toggle_theme(&self) {
+        let light = document()
+            .document_element()
+            .is_some_and(|root| root.class_name() != "paper");
+        apply_theme(light);
+        if let Ok(Some(storage)) = self.local_storage() {
+            let _ = storage.set_item(THEME_KEY, if light { "silver" } else { "ember" });
+        }
+    }
+}
+
+#[component]
+pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
+    let filter = RwSignal::new(String::new());
+    let field = NodeRef::<leptos::html::Input>::new();
+    let search = move |_| {
+        ui.searching.update(|active| *active = !*active);
+        filter.set(String::new());
+        request_animation_frame(move || {
+            if let Some(input) = field.get_untracked() {
+                let _ = input.focus();
+            }
+        });
+    };
+    view! {
+      <aside>
+        <div class="brand">
+          <div class="sign"><img src="public/mark.svg" alt="Xihe"/></div>
+          <div class="word" aria-hidden="true" inner_html=include_str!("word.svg")></div>
+          <button class="fold" aria-label="收起侧栏" title="收起侧栏" on:click=move|_|{ui.compact.set(true);ui.mobile.set(false)}>{icon("panel")}</button>
+        </div>
+        <button class="create" aria-label="新对话" on:click=move|_|ui.open(String::new(),ui.agent.get_untracked())>{icon("plus")}"新对话"<kbd>"⌘ N"</kbd></button>
+        <nav>{[("对话","chat"),("智能体","bot"),("工作中心","bolt"),("扩展市场","store"),("模型服务","layers")].into_iter().map(|(page,glyph)|view!{
+            <button class:picked=move||ui.page.get()==page on:click=move|_|ui.goto(page)>{icon(glyph)}{page}</button>
+        }).collect_view()}</nav>
+        <div class="records">
+          <Show when=move||ui.searching.get() fallback=||"最近会话">
+            <input class="filter" type="search" aria-label="搜索会话" placeholder="搜索会话" node_ref=field on:input=move|e|filter.set(event_target_value(&e))/>
+          </Show>
+          <button aria-label=move||if ui.searching.get(){"关闭搜索"}else{"搜索会话"} on:click=search>
+            {move||icon(if ui.searching.get(){"close"}else{"search"})}
+          </button>
+        </div>
+        <div class="recent">
+        {move||{
+            let keyword=if ui.searching.get(){filter.get().trim().to_lowercase()}else{String::new()};
+            let rooms=ui.state.with(|s|s.data.rooms.iter()
+                .filter(|r|r.title.to_lowercase().contains(&keyword))
+                .map(|r|(r.id.clone(),r.agent.clone(),r.title.clone(),s.busy.contains(&r.id))).collect::<Vec<_>>());
+            if rooms.is_empty(){return view!{<p>{if keyword.is_empty(){"暂无会话"}else{"未找到会话"}}</p>}.into_any()}
+            rooms.into_iter().map(|(id,agent,title,busy)|{
+                let key=id.clone();let del=id.clone();let name=title.clone();
+                view!{<div class="room" class:active=move||ui.room.get()==key&&ui.page.get()=="对话">
+                    <button title=title.clone() on:click=move|_|ui.open(id.clone(),agent.clone())>{icon(if busy{"clock"}else{"chat"})}<span class="cut">{title.clone()}</span></button>
+                    <button class="remove" aria-label="删除会话" on:click=move|_|ui.edit(Edit::Delete("room".into(),del.clone(),name.clone()))>{icon("delete")}</button>
+                </div>}
+            }).collect_view().into_any()
+        }}</div>
+        <div class="workspace"><div class="terminal">{icon("computer")}</div><span>"本机工作空间"</span><button title="模型服务" aria-label="工作空间设置" on:click=move|_|ui.goto("模型服务")>{icon("tune")}</button></div>
+      </aside>
+    }
+}
+
+#[component]
+pub(super) fn Header(ui: Ui) -> impl IntoView {
+    let opened = move || ui.menu.get() == Menu::Agents;
+    view! {
+      <header>
+        <button aria-label="打开导航" class="unfold" on:click=move|_|{ui.compact.set(false);ui.mobile.set(true)}>{icon("panel")}</button>
+        <div class="agent-picker">
+          <button class="who menu-trigger" aria-label="当前智能体" aria-expanded=move||opened().to_string() on:click=move|_|ui.toggle(Menu::Agents)>
+            <div class="cube">{icon("model")}</div>
+            <span class="cut">{move||ui.current().name}</span>{icon("down")}
+          </button>
+          <Show when=opened>
+            <div class="agentsMenu popup">
+              {move||ui.state.with(|s|s.data.agents.iter().map(|a|{
+                  let id=a.id.clone();
+                  let current=id==ui.agent.get();
+                  let model=s.data.models.iter().find(|m|m.id==a.model).map(|m|m.name.clone()).unwrap_or("未连接模型".into());
+                  view!{<button on:click=move|_|ui.choose(id.clone())>{icon("model")}<div><span class="cut">{a.name.clone()}</span><small class="cut">{model}</small></div>{current.then(||icon("check"))}</button>}
+              }).collect_view())}
+              <button class="more" on:click=move|_|ui.goto("智能体")>{icon("tune")}"管理智能体"</button>
+            </div>
+          </Show>
+        </div>
+        <div class="state" class:waiting=move||ui.state.with(|s|s.data.agents.is_empty())>
+          <b></b>{move||ui.state.with(|s|if s.data.agents.is_empty(){"尚未就绪"}else if s.busy.is_empty(){"引擎就绪"}else{"运行中"})}
+        </div>
+        <span class="sep"></span>
+        <button class="ext" title="管理扩展" on:click=move|_|ui.goto("扩展市场")>{icon("pack")}"扩展"<small>{move||ui.current().addons.len()}</small></button>
+        <button class="lamp" title="切换配色" aria-label="切换配色" on:click=move|_|window().toggle_theme()>{icon("sun")}{icon("moon")}</button>
+      </header>
+    }
+}

@@ -1,0 +1,119 @@
+[
+  {
+    "active": 100,
+    "calls_per_success": 3.0,
+    "e2e_us": {
+      "p95": 1923697,
+      "p99": 1924075
+    },
+    "errors": 0,
+    "first_model_us": {
+      "p95": 627048,
+      "p99": 644939
+    },
+    "model": "Qwen2.5-0.5B-Instruct",
+    "model_peak": 64,
+    "nodes": [
+      {
+        "requests": 100,
+        "tokens": 4200,
+        "rss_bytes": 3344629760,
+        "model": "Qwen2.5-0.5B-Instruct"
+      },
+      {
+        "requests": 100,
+        "tokens": 4200,
+        "rss_bytes": 3345350656,
+        "model": "Qwen2.5-0.5B-Instruct"
+      }
+    ],
+    "real_file_fraction": 1,
+    "simulated_model_fraction": 0,
+    "single_lane_restore_us": 75,
+    "success": 100,
+    "throughput_s": 51.97235070942259,
+    "tool_calls": 100,
+    "tool_peak": 21,
+    "weights": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+    "rust_rss_bytes": 22577152,
+    "tokens_per_success": 84.0
+  },
+  {
+    "active": 300,
+    "calls_per_success": 3.0,
+    "e2e_us": {
+      "p95": 5392780,
+      "p99": 5527941
+    },
+    "errors": 0,
+    "first_model_us": {
+      "p95": 2299082,
+      "p99": 2300124
+    },
+    "model": "Qwen2.5-0.5B-Instruct",
+    "model_peak": 64,
+    "nodes": [
+      {
+        "requests": 300,
+        "tokens": 12600,
+        "rss_bytes": 3344629760,
+        "model": "Qwen2.5-0.5B-Instruct"
+      },
+      {
+        "requests": 300,
+        "tokens": 12600,
+        "rss_bytes": 3345350656,
+        "model": "Qwen2.5-0.5B-Instruct"
+      }
+    ],
+    "real_file_fraction": 1,
+    "simulated_model_fraction": 0,
+    "single_lane_restore_us": 79,
+    "success": 300,
+    "throughput_s": 54.2673295481268,
+    "tool_calls": 300,
+    "tool_peak": 32,
+    "weights": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+    "rust_rss_bytes": 32817152,
+    "tokens_per_success": 84.0
+  },
+  {
+    "active": 1000,
+    "calls_per_success": 3.0,
+    "e2e_us": {
+      "p95": 18369876,
+      "p99": 18586150
+    },
+    "errors": 0,
+    "first_model_us": {
+      "p95": 8282025,
+      "p99": 8868174
+    },
+    "model": "Qwen2.5-0.5B-Instruct",
+    "model_peak": 64,
+    "nodes": [
+      {
+        "requests": 1000,
+        "tokens": 42000,
+        "rss_bytes": 3344629760,
+        "model": "Qwen2.5-0.5B-Instruct"
+      },
+      {
+        "requests": 1000,
+        "tokens": 42000,
+        "rss_bytes": 3345350656,
+        "model": "Qwen2.5-0.5B-Instruct"
+      }
+    ],
+    "real_file_fraction": 1,
+    "simulated_model_fraction": 0,
+    "single_lane_restore_us": 85,
+    "success": 1000,
+    "throughput_s": 53.796690685813125,
+    "tool_calls": 1000,
+    "tool_peak": 32,
+    "weights": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+    "rust_rss_bytes": 66355200,
+    "tokens_per_success": 84.0
+  }
+]

@@ -321,6 +321,7 @@ impl Learning {
             .into_iter()
             .filter(|r| {
                 r.support >= 2
+                    && matches!(r.scope, Scope::Project(_) | Scope::Team(_))
                     && target.scopes.contains(&r.scope)
                     && !existing
                         .get(&r.scope)

@@ -297,7 +297,8 @@ fn routing_accounts_for_tokens_latency_difficulty_and_missing_prices() {
     let price = |input| ModelPrice {
         input,
         output: 0.,
-        estimate: 0.,
+        // 上报用量后，零单价策略也应按实际价格参与选择。
+        estimate: 1.,
         latency: Duration::ZERO,
     };
     assert!(router.set_costs(
@@ -321,6 +322,31 @@ fn routing_accounts_for_tokens_latency_difficulty_and_missing_prices() {
         restored.stats["qa"]["b"].usage.as_ref().unwrap().input,
         1000.
     );
+}
+
+#[test]
+fn zero_token_prices_use_the_estimate_only_until_usage_arrives() {
+    let price = ModelPrice {
+        input: 0.,
+        output: 0.,
+        estimate: 1.,
+        latency: Duration::ZERO,
+    };
+    let costs = RoutingCosts {
+        prices: BTreeMap::new(),
+        cost_scale: 1.,
+        latency_scale: Duration::from_secs(1),
+        difficulty: 1,
+    };
+    let mut usage = Usage {
+        seconds: 0.5,
+        input: 0.,
+        output: 0.,
+    };
+    assert_eq!(costs.penalty(&price, None), 1.);
+    assert_eq!(costs.penalty(&price, Some(&usage)), 1.5);
+    usage.output = 10.;
+    assert_eq!(costs.penalty(&price, Some(&usage)), 0.5);
 }
 
 #[test]

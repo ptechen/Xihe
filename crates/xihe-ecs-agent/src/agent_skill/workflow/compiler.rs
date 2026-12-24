@@ -77,6 +77,10 @@ impl<'a> SkillCompiler<'a> {
         self.revise(service, spec, &[], None).await
     }
 
+    pub(crate) fn valid_spec(spec: &str) -> bool {
+        !spec.trim().is_empty() && spec.len() <= 16384
+    }
+
     pub(crate) async fn revise(
         &self,
         service: &crate::LlmService,
@@ -85,7 +89,7 @@ impl<'a> SkillCompiler<'a> {
         failure: Option<&Repair>,
     ) -> Option<SkillWorkflow> {
         use crate::agent_llm::{ChatMessage, FinishReason};
-        if spec.trim().is_empty() || spec.len() > 16384 || self.allowed.is_empty() {
+        if !Self::valid_spec(spec) || self.allowed.is_empty() {
             return None;
         }
         let paths: Vec<_> = traces

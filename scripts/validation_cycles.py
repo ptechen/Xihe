@@ -23,7 +23,8 @@ def command(*args):
 def build():
     """Use Cargo's actual executable paths, including non-default target directories."""
     binaries = {}
-    for targets in (("test", "--all-features", "--no-run", "--test", "cluster", "--test", "learning"),
+    for targets in (("test", "--all-features", "--no-run", "--test", "cluster", "--test", "learning",
+                     "--test", "native_host", "--test", "native_desk", "--test", "mcp"),
                     ("build", "--features", "openai,postgres", "--bin", "xihe-mcp", "--example", "produce"),
                     ("build", "--features", "persist", "--release", "--example", "routing", "--example", "soak")):
         output = command("cargo", *targets, "--locked", "--offline", "-p", "xihe-ecs-agent",
@@ -49,9 +50,7 @@ def run_tests(*tests):
 
 def cycle(index, binaries, log, first=70):
     from test_acceptance import Acceptance
-    from test_autonomy import Study
     from test_transformer import Transformer
-    from test_xihe import TestXihe
 
     def rust_test(name, case):
         output = command(binaries[name], case, "--exact", "--format", "pretty")
@@ -70,13 +69,13 @@ def cycle(index, binaries, log, first=70):
         return [run_tests(Acceptance), command(binaries["soak"], str(5000 + 250 * index), "1")]
 
     def planning():
-        from check_planning import plans
-        from xihe import Xihe
+        from check_planning import plans, verify_order
+        from _mcp import McpProbe
         seed = 82018 + index
-        with Xihe(binaries["xihe-mcp"]) as client:
+        with McpProbe(binaries["xihe-mcp"]) as client:
             for graph, truth in plans(seed, 20):
-                if (client.verify_order(graph, truth) != truth
-                        or client.verify_order(graph, truth[::-1]) != truth):
+                if (verify_order(client, graph, truth) != truth
+                        or verify_order(client, graph, truth[::-1]) != truth):
                     raise AssertionError("incorrect dependency order")
         return dict(seed=seed, graphs=20, proposals=40)
 
@@ -84,12 +83,11 @@ def cycle(index, binaries, log, first=70):
     stages = [
         cold_student,
         lambda: run_tests(Transformer("test_audited_holdout_and_transient_retry"),
-                          Transformer("test_coalesce_and_retry"),
-                          TestXihe("test_unclean_result_cannot_earn_positive_feedback")),
+                          Transformer("test_coalesce_and_retry")),
         lambda: run_tests(Transformer("test_small_decoder_distillation"),
                           Transformer("test_withdrawal_blocks_replay_and_stale_training")),
         lambda: rust_test("learning", "disk_cognition_reconciles_forgetting_before_the_next_question"),
-        lambda: run_tests(Study, Transformer("test_autonomous_study_to_canary_without_self_promotion")),
+        lambda: rust_test("native_host", "queue_requires_explicit_grant_and_replays_revocations"),
         lambda: rust_test("cluster", "encrypted_workers_are_scoped_and_renew_while_running"),
         lambda: rust_test("cluster", "remote_graph_survives_primary_change_without_resubmission"),
         lambda: command(binaries["routing"], "10000", str(active), "12"),
@@ -97,21 +95,19 @@ def cycle(index, binaries, log, first=70):
     ]
     ok = True
     if first == 79:
-        from test_console import Console
         from test_distributed import Distributed
         stages = [
-            lambda: run_tests(Study("test_failed_task_discovers_bounded_sanitized_questions_across_restart")),
+            lambda: rust_test("native_host", "discovery_deduplicates_public_questions_and_revocation_survives_restart"),
             lambda: run_tests(Transformer("test_failed_queue_survives_restart_and_repeated_evidence"),
                               Transformer("test_epoch_resume_matches_uninterrupted_weights")),
-            lambda: run_tests(Transformer("test_autonomous_study_to_canary_without_self_promotion"),
+            lambda: run_tests(Transformer("test_approved_source_to_canary_without_self_promotion"),
                               Transformer("test_withdrawal_blocks_replay_and_stale_training")),
             planning,
-            lambda: run_tests(Study("test_failed_review_automatically_runs_a_fresh_experiment"),
-                              Study("test_independent_strategy_search_rollback_and_recovery")),
+            lambda: rust_test("native_host", "route_uses_verified_prefix_only_after_a_fresh_experiment"),
             lambda: rust_test("cluster", "encrypted_workers_are_scoped_and_renew_while_running"),
             lambda: run_tests(Distributed),
-            lambda: run_tests(Transformer("test_coordinated_recovery")),
-            lambda: run_tests(Console),
+            lambda: rust_test("mcp", "runtime_restores_only_the_saved_sequence_in_a_fresh_process"),
+            lambda: rust_test("native_desk", "approvals_resume_without_replaying_or_changing_scope"),
             acceptance,
         ]
     for stage, step in enumerate(stages, first):
@@ -136,12 +132,11 @@ def main():
         cli.error("rounds must be positive")
     os.environ["HF_HUB_OFFLINE"] = "1"
     if args.stages == "79-88":
-        os.environ["XIHE_TEST_RECOVERY"] = "1"
         os.environ.setdefault("GLOO_SOCKET_IFNAME", "lo0" if sys.platform == "darwin" else "lo")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
     args.output.mkdir(mode=0o700)
     binaries = build()
-    os.environ.update(XIHE_MCP=binaries["xihe-mcp"], XIHE_PRODUCE=binaries["produce"])
+    os.environ["XIHE_PRODUCE"] = binaries["produce"]
     failed = 0
     for index in range(1, args.rounds + 1):
         with (args.output / f"cycle-{index:02d}.jsonl").open("x", encoding="utf-8") as log:

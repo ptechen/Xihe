@@ -185,6 +185,8 @@ pub(super) async fn apply(
                         });
                     }
                     if let Some(batch) = partial {
+                        // 恢复批次入账时会取走审批请求，须先用它清除挂起日志。
+                        agent.discard_pending(journal.as_ref());
                         // 参数或文本不完整时仍按实结算，本轮模型调用记为失败。
                         let failed = provider_failed || matches!(error, AgentError::Output { .. });
                         record_partial(agent, &mut events, &provider, batch, failed);
