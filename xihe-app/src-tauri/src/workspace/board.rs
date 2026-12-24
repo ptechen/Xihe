@@ -110,6 +110,7 @@ impl Workspace {
                 after,
             } => {
                 let a = s.bound(&agent, model)?;
+                let role = self.role(a)?;
                 if question.trim().is_empty()
                     || !matches!(
                         profile.as_str(),
@@ -118,9 +119,9 @@ impl Workspace {
                 {
                     return Err("请检查任务和权限".into());
                 }
-                request.question = format!("【{}】{}\n\n{}", a.name, question, a.prompt);
+                request.question = format!("【{}】{question}\n\n{role}", a.name);
                 if request.question.len() > 8192 || source.len() > 65536 {
-                    return Err("任务和角色指令合计限 8 KiB，资料限 64 KiB".into());
+                    return Err("任务和工作空间角色文件合计限 8 KiB，资料限 64 KiB".into());
                 }
                 request.action = "submit".into();
                 request.source = source;

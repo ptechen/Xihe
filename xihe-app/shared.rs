@@ -1,14 +1,109 @@
 //! DTOs shared by the WebAssembly UI and the desktop host.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Agent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Avatar>,
+    pub scene: Scene,
     pub id: String,
     pub name: String,
-    pub prompt: String,
+    // Only read from older libraries. Cleared after migration to AGENTS.md.
+    #[serde(rename = "prompt", skip_serializing_if = "Option::is_none")]
+    pub legacy_prompt: Option<String>,
     pub model: String,
+    // Compatibility with existing studios. Membership means enabled.
     pub addons: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, AddonBinding>,
+}
+
+/// Presets can narrow an agent's grants, never grant additional tools.
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Scene {
+    #[default]
+    Standard,
+    Knowledge,
+    Isolated,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Avatar {
+    Bot,
+    Code,
+    Research,
+    Writing,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct AddonBinding {
+    pub version: String,
+    pub settings: BindingSettings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+    // Actual plugin tools discovered for this agent after interactive trust.
+    pub registered: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct BindingSettings {
+    pub skills: BTreeMap<String, SkillAccess>,
+    pub blocked_tools: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkillAccess {
+    pub disabled: bool,
+    pub manual: bool,
+    pub block_files: bool,
+    pub blocked_tools: Vec<String>,
+    pub instructions: String,
+    pub options: BTreeMap<String, String>,
+}
+
+/// A stable key even if a binding, title or global default changes later.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SkillVersion {
+    Package { id: String, digest: String },
+    Desk { id: String, revision: u64 },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SkillUse {
+    pub name: String,
+    pub version: SkillVersion,
+    pub confidence: Option<u8>,
+    pub matched: Option<bool>,
+    pub succeeded: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SkillCounts {
+    pub runs: usize,
+    pub automatic: usize,
+    pub matched: usize,
+    pub mismatched: usize,
+    pub succeeded: usize,
+    pub completed: usize,
+    pub helpful: usize,
+    pub corrections: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SkillStats {
+    pub agent: String,
+    pub model: String,
+    pub name: String,
+    pub version: SkillVersion,
+    pub counts: SkillCounts,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
@@ -21,13 +116,139 @@ pub struct Model {
     pub bearer: bool,
     pub stream: bool,
     pub needs_key: bool,
+    pub context_tokens: u32,
+    pub output_tokens: u32,
+}
+
+impl Model {
+    pub fn window(&self) -> u32 {
+        if self.context_tokens == 0 {
+            32768
+        } else {
+            self.context_tokens
+        }
+    }
+    pub fn reserve(&self) -> u32 {
+        if self.output_tokens == 0 {
+            (self.window() / 4).min(4096)
+        } else {
+            self.output_tokens
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolState {
+    Waiting,
+    Running,
+    Completed,
+    Failed,
+    Refused,
+    Unavailable,
+    Disconnected,
+    Expired,
+    Cancelled,
+    Unknown,
+}
+
+/// Only metadata goes into the timeline. Never copy arguments, prompts, or results.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunEvent {
+    Started {
+        model: String,
+        scene: Scene,
+    },
+    Context {
+        step: usize,
+        skill: Option<usize>,
+        #[serde(default)]
+        recall_start: usize,
+        recalled: usize,
+        tools: usize,
+    },
+    Request {
+        estimated: usize,
+        budget: usize,
+        removed: usize,
+        compacted: usize,
+    },
+    Overflow,
+    Response {
+        input: u64,
+        output: u64,
+    },
+    Guidance {
+        version: u64,
+    },
+    Approval {
+        name: String,
+        allowed: bool,
+    },
+    Tool {
+        name: String,
+        state: ToolState,
+    },
+    Workflow {
+        count: usize,
+    },
+    Branch {
+        index: usize,
+        reused: bool,
+    },
+    Finished {
+        elapsed_ms: u64,
+    },
+    Review {
+        value: Review,
+    },
+    Strategy {
+        change: StrategyChange,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<u64>,
+        version: Option<u64>,
+        tools: Vec<String>,
+        validations: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StrategyChange {
+    Candidate,
+    Validated,
+    Discarded,
+    Activated,
+    RolledBack,
+    ManualRollback,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Turn {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trace: Vec<RunEvent>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retry_team: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_from: Option<usize>,
     pub question: String,
     pub answer: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mcp_log: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skill_log: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skill_uses: Vec<SkillUse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_review: Option<Review>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<Media>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ToolApproval>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub progress: String,
     pub model: String,
     pub tools: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -44,10 +265,20 @@ pub struct Turn {
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Room {
+    // Only task-created rooms carry this marker. A later chat turn is not a new run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskRun>,
     pub id: String,
     pub agent: String,
     pub title: String,
     pub turns: Vec<Turn>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct TaskRun {
+    pub model: String,
+    pub scheduled: bool,
+    pub started: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
@@ -79,12 +310,96 @@ pub struct CatalogPage {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
 pub struct Addon {
+    // id identifies the library entry. An update may point at a different installation.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub package: String,
+    #[serde(skip)]
+    pub restricted: bool,
+    pub digest: String,
+    pub executable: bool,
+    pub index: Vec<SkillInfo>,
+    pub previous: bool,
     pub id: String,
     pub info: Listing,
     pub skills: Vec<String>,
     pub tools: Vec<String>,
     pub missing: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SkillOption {
+    pub key: String,
+    pub label: String,
+    pub default: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScriptRequirements {
+    pub python: Vec<String>,
+    pub node: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SkillInfo {
+    pub options: Vec<SkillOption>,
+    pub dispatch_only: bool,
+    pub hidden: bool,
+    pub dispatch: Option<String>,
+    pub tags: Vec<String>,
+    pub requires_toolsets: Vec<String>,
+    pub fallback_for_toolsets: Vec<String>,
+    pub name: String,
+    pub description: String,
+    pub folder: String,
+    pub manual: bool,
+    pub missing: Vec<String>,
+    pub allowed: Vec<String>,
+    pub scripts: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub script_files: BTreeMap<String, String>,
+    pub requirements: ScriptRequirements,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_issue: Option<String>,
+    #[serde(skip)]
+    pub block_files: bool,
+    #[serde(skip)]
+    pub instructions: String,
+}
+
+pub const MAX_SKILL_STEPS: usize = 4;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SkillCommand {
+    #[serde(default)]
+    pub dispatch: bool,
+    pub name: String,
+    pub source: String,
+    pub issue: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct UpdatePreview {
+    pub token: String,
+    pub next: Addon,
+    pub changes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SkillSource {
+    Package {
+        id: String,
+        name: String,
+    },
+    Desk {
+        agent: String,
+        model: String,
+        id: String,
+    },
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
@@ -97,12 +412,20 @@ pub struct Library {
     pub models: Vec<Model>,
     pub rooms: Vec<Room>,
     pub addons: Vec<Addon>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub versions: BTreeMap<String, Vec<Addon>>,
     #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub evolution: std::collections::HashMap<String, EvolutionConfig>,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub identities: BTreeMap<String, String>,
+    #[serde(default)]
+    pub skill_menu: std::collections::HashMap<String, Vec<SkillCommand>>,
+    #[serde(default)]
+    pub skill_stats: Vec<SkillStats>,
     #[serde(default)]
     pub channels: Vec<ChannelInfo>,
     pub data: Library,
@@ -163,9 +486,36 @@ pub struct LearningSummary {
     pub thresholds: [usize; 2],
 }
 
+// Private Markdown is fetched on demand and never copied into the library snapshot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentDocument {
+    pub agent: String,
+    pub name: String,
+    pub directory: String,
+    pub file: String,
+    pub body: String,
+    pub limit: usize,
+    pub today: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    ReadAgentFile {
+        agent: String,
+        file: String,
+    },
+    SaveAgentFile {
+        agent: String,
+        file: String,
+        previous: String,
+        body: String,
+    },
+    RateSkill {
+        room: String,
+        index: usize,
+        matched: bool,
+    },
     Evaluate {
         agent: String,
         model: String,
@@ -183,8 +533,29 @@ pub enum Request {
         model: String,
         action: DeskAction,
     },
+    ImportMcp {
+        config: String,
+    },
+    InspectMcp {
+        server: McpServer,
+    },
+    AuthorizeMcp {
+        server: McpServer,
+    },
+    ForgetMcp {
+        credential: String,
+    },
+    DecideMcp {
+        room: String,
+        id: String,
+        allow: bool,
+    },
     ProbeMcp {
         entry: String,
+    },
+    RetryTeam {
+        room: String,
+        index: usize,
     },
     RunTask {
         agent: String,
@@ -200,6 +571,27 @@ pub enum Request {
     },
 
     Load,
+    CheckUpdate {
+        id: String,
+        rollback: bool,
+    },
+    ApplyUpdate {
+        id: String,
+        token: String,
+    },
+    RefreshAddon {
+        id: String,
+    },
+    PublishSkill {
+        agent: String,
+        model: String,
+        id: String,
+        revision: u64,
+    },
+    ExportSkill {
+        source: SkillSource,
+        destination: String,
+    },
     InspectEvolution {
         model: String,
     },
@@ -248,8 +640,25 @@ pub enum Request {
         id: String,
         enable: bool,
     },
-    Configure {
+    SetBinding {
+        agent: String,
         id: String,
+        version: String,
+        settings: BindingSettings,
+    },
+    Unbind {
+        agent: String,
+        id: String,
+    },
+    EnableVersion {
+        agent: String,
+        id: String,
+        version: String,
+    },
+    Configure {
+        agent: String,
+        id: String,
+        version: String,
         config: String,
     },
     Send {
@@ -341,12 +750,49 @@ pub struct Desk {
     pub review_status: String,
 }
 
+impl Addon {
+    pub fn version_id(&self) -> &str {
+        if self.package.is_empty() {
+            &self.id
+        } else {
+            &self.package
+        }
+    }
+}
+
 impl Library {
+    pub fn versions_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Addon> {
+        self.addons
+            .iter()
+            .filter(move |a| a.id == id)
+            .chain(self.versions.get(id).into_iter().flatten())
+    }
+    pub fn version(&self, id: &str, version: &str) -> Option<&Addon> {
+        let current = self.addons.iter().find(|a| a.id == id)?;
+        if version.is_empty() || current.version_id() == version {
+            return Some(current);
+        }
+        self.versions
+            .get(id)?
+            .iter()
+            .find(|a| a.id == id && a.version_id() == version)
+    }
     pub fn desk(&self, agent: &str, model: &str) -> Option<&Desk> {
         self.desks
             .iter()
             .find(|d| d.agent == agent && d.model == model)
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum KnowledgeRevision {
+    Legacy(String),
+    Saved {
+        title: String,
+        body: String,
+        allowed: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
@@ -356,10 +802,12 @@ pub struct Knowledge {
     pub title: String,
     pub body: String,
     pub skill: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<String>,
     pub pinned: bool,
     pub active: bool,
     pub pending: String,
-    pub history: Vec<String>,
+    pub history: Vec<KnowledgeRevision>,
     pub revision: u64,
     pub hits: u32,
     pub misses: u32,
@@ -368,6 +816,8 @@ pub struct Knowledge {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Connections {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<McpServer>,
     pub nodes: Vec<String>,
     pub entry: String,
     pub tools: Vec<RemoteTool>,
@@ -378,9 +828,77 @@ pub struct Connections {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct RemoteTool {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub fingerprint: String,
+    #[serde(default)]
+    pub automatic: bool,
     pub name: String,
     pub description: String,
     pub schema: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpServer {
+    pub name: String,
+    pub entry: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub url: String,
+    pub credential: String,
+    pub client_id: String,
+    pub scope: String,
+    pub port: u16,
+    pub modern: bool,
+    pub trusted: bool,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+    pub tools: Vec<RemoteTool>,
+}
+
+impl Connections {
+    pub fn mcp_servers(&self) -> Vec<McpServer> {
+        let mut servers = self.servers.clone();
+        if !self.entry.is_empty() || !self.tools.is_empty() {
+            let mut tools = self.tools.clone();
+            for tool in &mut tools {
+                tool.automatic = true;
+            }
+            servers.insert(
+                0,
+                McpServer {
+                    name: "local".into(),
+                    entry: self.entry.clone(),
+                    tools,
+                    enabled: true,
+                    ..Default::default()
+                },
+            );
+        }
+        servers
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpReport {
+    pub version: String,
+    pub items: Vec<RemoteTool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ToolApproval {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Media {
+    pub mime: String,
+    pub data: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
@@ -392,8 +910,22 @@ pub struct Plan {
     pub deliver: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchStatus {
+    Running,
+    #[default]
+    Completed,
+    Failed,
+    Interrupted,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Consultation {
+    #[serde(default)]
+    pub peer: String,
+    #[serde(default)]
+    pub status: BranchStatus,
     #[serde(default)]
     pub tools: Vec<String>,
     pub name: String,
@@ -438,6 +970,8 @@ pub enum DeskAction {
         title: String,
         body: String,
         skill: bool,
+        #[serde(default)]
+        allowed: Vec<String>,
         pinned: bool,
     },
     Update {

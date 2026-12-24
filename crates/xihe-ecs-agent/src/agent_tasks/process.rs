@@ -20,8 +20,11 @@ use tokio::{
 #[derive(Clone)]
 pub struct Program {
     path: PathBuf,
+    #[cfg(target_os = "macos")]
+    sandbox_workdir: bool,
     args: Vec<String>,
     pub(super) limit: Duration,
+    env: std::collections::BTreeMap<String, String>,
 }
 
 impl Program {
@@ -33,14 +36,50 @@ impl Program {
         }
         Ok(Self {
             path: path.into(),
+            #[cfg(target_os = "macos")]
+            sandbox_workdir: false,
             args,
             limit,
+            env: Default::default(),
         })
+    }
+
+    /// 显式提供给受信进程的环境。其余宿主变量不会继承。
+    pub fn with_env(
+        mut self,
+        vars: std::collections::BTreeMap<String, String>,
+    ) -> io::Result<Self> {
+        if vars.len() > 64
+            || vars.iter().any(|(k, v)| {
+                k.is_empty() || k.contains(['=', '\0']) || k == "HOME" || v.contains('\0')
+            })
+        {
+            return Err(invalid("invalid child environment"));
+        }
+        self.env = vars;
+        Ok(self)
+    }
+
+    /// 将本次调用的私有临时目录作为 WORKDIR 参数提供给宿主指定的 macOS 沙箱策略。
+    #[cfg(target_os = "macos")]
+    pub fn macos_sandbox(args: Vec<String>, limit: Duration) -> io::Result<Self> {
+        let mut program = Self::new("/usr/bin/sandbox-exec", args, limit)?;
+        program.sandbox_workdir = true;
+        Ok(program)
     }
 
     pub(super) fn command(&self, dir: &Path) -> Command {
         let mut c = Command::new(&self.path);
+        #[cfg(target_os = "macos")]
+        if self.sandbox_workdir
+            && let Ok(root) = dir.canonicalize()
+        {
+            let mut parameter = std::ffi::OsString::from("WORKDIR=");
+            parameter.push(root);
+            c.arg("-D").arg(parameter);
+        }
         c.env_clear()
+            .envs(&self.env)
             .env("HOME", dir)
             .current_dir(dir)
             .args(&self.args)
@@ -49,6 +88,11 @@ impl Program {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         c
+    }
+
+    /// Execute only the host-bound command and arguments, with no model input.
+    pub async fn run_fixed(&self) -> io::Result<(i32, String)> {
+        self.output(&[]).await
     }
 
     pub(super) async fn output(&self, extra: &[String]) -> io::Result<(i32, String)> {

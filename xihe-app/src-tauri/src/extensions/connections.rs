@@ -3,14 +3,14 @@ use crate::shared::{Connections, RemoteTool};
 use std::{io::Write, process::Stdio};
 use tokio::io::AsyncWriteExt;
 use xihe_ecs_agent::{
-    Entity, ToolContext, ToolRegistry,
+    Entity, ToolContext,
     agent_llm::{ToolCall, ToolDescriptor},
     agent_tasks::{McpClient, Program},
 };
 
 #[derive(Default)]
 pub(super) struct ExtraTools {
-    mcp: ToolRegistry,
+    pub(super) mcp: mcp::Bindings,
     nodes: super::nodes::Nodes,
     browser: Option<Page>,
     drafts: Option<PathBuf>,
@@ -22,7 +22,11 @@ struct Page {
 }
 
 impl Market {
-    async fn server(&self, entry: &str) -> Result<std::sync::Arc<McpClient>> {
+    pub(super) async fn sandbox_server(
+        &self,
+        entry: &str,
+        modern: bool,
+    ) -> Result<std::sync::Arc<McpClient>> {
         let path = Path::new(entry);
         if !path.is_absolute()
             || !path.is_file()
@@ -50,13 +54,16 @@ impl Market {
         args.push(path.to_str().ok_or("MCP 路径无效")?.into());
         let program = Program::new("/usr/bin/sandbox-exec", args, Duration::from_secs(15))
             .map_err(|_| "无法启动隔离的 MCP 服务")?;
-        McpClient::connect(program)
-            .await
-            .map_err(|_| "MCP 握手失败，请核对入口、依赖、只读权限和协议版本".to_owned())
+        (if modern {
+            McpClient::discover(program).await
+        } else {
+            McpClient::connect(program).await
+        })
+        .map_err(|_| "MCP 握手失败，请核对入口、依赖、只读权限和协议版本".to_owned())
     }
 
     pub(crate) async fn discover(&self, entry: &str) -> Result<Vec<RemoteTool>> {
-        let client = self.server(entry).await?;
+        let client = self.sandbox_server(entry, false).await?;
         let tools: Vec<_> = client
             .descriptors()
             .filter(|t| {
@@ -66,7 +73,7 @@ impl Market {
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
             })
-            .map(RemoteTool::from)
+            .map(RemoteTool::legacy)
             .collect();
         if tools.is_empty() {
             return Err("服务没有可用的 MCP 工具".into());
@@ -75,12 +82,15 @@ impl Market {
     }
 }
 
-impl From<&ToolDescriptor> for RemoteTool {
-    fn from(tool: &ToolDescriptor) -> Self {
+impl RemoteTool {
+    fn legacy(tool: &ToolDescriptor) -> Self {
         Self {
             name: tool.name.clone(),
             description: tool.description.clone(),
             schema: tool.parameters.clone(),
+            kind: String::new(),
+            fingerprint: String::new(),
+            automatic: true,
         }
     }
 }
@@ -119,7 +129,8 @@ impl Page {
         let chrome = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
         if !module.join("package.json").is_file() || !chrome.is_file() {
             return Err(
-                "需要本机 Google Chrome 和 Xihe 专用 Playwright，请查看工作中心说明".into(),
+                "需要本机 Google Chrome 和 Xihe 专用 Playwright，请查看「智能体 → 工具与权限」"
+                    .into(),
             );
         }
         Ok(Self {
@@ -172,29 +183,24 @@ impl Page {
 }
 
 impl Toolbox {
+    #[cfg(test)]
     pub(crate) async fn connect(
         &mut self,
         market: &Market,
         c: &Connections,
         interactive: bool,
     ) -> Result<()> {
+        self.bind_mcp(market, c, interactive, false).await?;
+        self.connect_other(market, c, interactive)
+    }
+
+    pub(crate) fn connect_other(
+        &mut self,
+        market: &Market,
+        c: &Connections,
+        interactive: bool,
+    ) -> Result<()> {
         let mut added = vec![];
-        if !c.entry.is_empty() || !c.tools.is_empty() {
-            if c.tools.is_empty() || c.tools.len() > 20 || c.entry.is_empty() {
-                return Err("请选择 1 至 20 个 MCP 工具".into());
-            }
-            let server = market.server(&c.entry).await?;
-            for tool in &c.tools {
-                if !server.descriptors().any(|d| RemoteTool::from(d) == *tool) {
-                    return Err("MCP 工具定义已变化，请重新发现并授权".into());
-                }
-                let alias = format!("mcp_{}", tool.name);
-                server
-                    .register(&mut self.extras.mcp, &tool.name, &alias, false)
-                    .map_err(|_| "MCP 工具名重复或不兼容")?;
-            }
-            added.extend(self.extras.mcp.descriptors());
-        }
         if !c.page.is_empty() {
             self.extras.browser = Some(Page::bind(market, c)?);
             added.push(
@@ -234,13 +240,17 @@ impl Toolbox {
 
 impl ExtraTools {
     pub(super) async fn invoke(&self, call: &ToolCall) -> Option<Result<Value>> {
-        if self.mcp.contains(&call.name) {
-            if !self.mcp.validate(call).is_empty() {
+        if self.mcp.registry.contains(&call.name) {
+            if !self.mcp.registry.validate(call).is_empty() {
                 return Some(Err("MCP 参数不符合定义".into()));
             }
             let ctx = ToolContext::new(Entity::from_raw(0, 1));
-            return Some(match self.mcp.execute(&ctx, call).await {
+            return Some(match self.mcp.registry.execute(&ctx, call).await {
                 Ok(v) if v.ok => Ok(v.payload),
+                Ok(v) if v.text.starts_with("MCP JSON-RPC ") => Err(v.text),
+                Ok(v) if v.text == "MCP catalog changed" => {
+                    Err("MCP 定义已变化，请重新发现并授权".into())
+                }
                 _ => Err("MCP 调用失败，请先核对执行结果".into()),
             });
         }

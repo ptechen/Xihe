@@ -1,0 +1,193 @@
+name: Release Xihe
+on:
+  push:
+    branches: [main]
+  # Exercise packaging changes before merge without signing credentials or publication.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - scripts/ci_tauri_tools.py
+      - scripts/build_macos.sh
+      - scripts/sign_apk.sh
+      - xihe-app/src-tauri/tauri.*.json
+      - xihe-app/src-tauri/gen/**
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.merge.outputs.pr }}
+    steps:
+      # A push runs in the base repository even for a merged fork PR. Reject
+      # direct pushes and commits merely mentioned by an unrelated PR.
+      - name: Identify the PR merged at this exact commit
+        id: merge
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq 'map(select(.merged_at and .base.ref == "main" and .merge_commit_sha == env.GITHUB_SHA)) | first | .number // empty')
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'pull_request'
+        run: echo "Packaging preview only"
+
+  package:
+    needs: source
+    if: github.event_name == 'pull_request' || needs.source.outputs.pr != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Android
+            os: ubuntu-24.04
+          - platform: iOS
+            os: macos-latest
+          - platform: macOS
+            os: macos-latest
+          - platform: Windows
+            os: windows-latest
+          - platform: Linux
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare the Rust and frontend toolchains
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          python scripts/ci_tauri_tools.py
+          mkdir -p target/release-assets
+
+      - if: matrix.platform == 'Android'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build the Android APK
+        if: matrix.platform == 'Android'
+        working-directory: xihe-app
+        run: |
+          rustup target add aarch64-linux-android
+          export NDK_HOME="$ANDROID_NDK_HOME"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          fi
+          cargo tauri android build --ci --target aarch64 --apk -- --locked
+      - name: Sign and verify the APK
+        if: matrix.platform == 'Android'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name == 'push' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: bash scripts/sign_apk.sh
+
+      - name: Build the iOS device IPA
+        if: matrix.platform == 'iOS'
+        working-directory: xihe-app
+        env:
+          IOS_CERTIFICATE: ${{ github.event_name == 'push' && secrets.IOS_CERTIFICATE || '' }}
+          IOS_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
+          IOS_MOBILE_PROVISION: ${{ github.event_name == 'push' && secrets.IOS_MOBILE_PROVISION || '' }}
+        run: |
+          rustup target add aarch64-apple-ios
+          if [[ -z "$IOS_CERTIFICATE$IOS_CERTIFICATE_PASSWORD$IOS_MOBILE_PROVISION" ]]; then
+            unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION
+            cargo tauri ios build --ci --target aarch64 --no-sign -- --locked
+            asset=Xihe-iOS-arm64-unsigned.ipa
+          else
+            : "${IOS_CERTIFICATE:?}" "${IOS_CERTIFICATE_PASSWORD:?}" "${IOS_MOBILE_PROVISION:?}"
+            cargo tauri ios build --ci --target aarch64 --export-method release-testing -- --locked
+            asset=Xihe-iOS-arm64.ipa
+          fi
+          cp src-tauri/gen/apple/build/arm64/*.ipa "../target/release-assets/$asset"
+          unzip -tq "../target/release-assets/$asset"
+
+      - name: Build and smoke-test the macOS app
+        if: matrix.platform == 'macOS'
+        run: |
+          scripts/build_macos.sh
+          cp target/Xihe-macOS.zip target/release-assets/Xihe-macOS-arm64.zip
+
+      - name: Build the Windows installer
+        if: matrix.platform == 'Windows'
+        working-directory: xihe-app
+        run: |
+          cargo tauri build --ci --bundles nsis -- --locked
+          cp target/release/bundle/nsis/*.exe ../target/release-assets/Xihe-Windows-x64-setup.exe
+
+      - name: Build the Linux package
+        if: matrix.platform == 'Linux'
+        working-directory: xihe-app
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            libxdo-dev librsvg2-dev libssl-dev
+          cargo tauri build --ci --bundles deb -- --locked
+          cp target/release/bundle/deb/*.deb ../target/release-assets/Xihe-Linux-amd64.deb
+          dpkg-deb --info ../target/release-assets/Xihe-Linux-amd64.deb
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.platform }}
+          path: target/release-assets/Xihe-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: [source, package]
+    if: github.event_name == 'push' && needs.source.outputs.pr != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: assets
+      - name: Publish all five packages together
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ needs.source.outputs.pr }}
+        shell: bash
+        run: |
+          tag="main-pr-$PR"
+          files=(Xihe-Android-*.apk Xihe-iOS-*.ipa Xihe-macOS-arm64.zip Xihe-Windows-x64-setup.exe Xihe-Linux-amd64.deb)
+          [[ ${#files[@]} == 5 ]]
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          if gh release view "$tag" --json isDraft,targetCommitish > existing.json; then
+            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' existing.json
+            if jq -e '.isDraft' existing.json; then
+              gh release upload "$tag" "${files[@]}" SHA256SUMS --clobber
+              gh release edit "$tag" --draft=false
+            fi
+            exit 0
+          fi
+          gh release create "$tag" "${files[@]}" SHA256SUMS \
+            --target "$GITHUB_SHA" --title "Xihe · PR #$PR" --generate-notes \
+            --notes "Android test APKs use a one-time key and cannot update earlier installs. Unsigned iOS IPAs require signing before installation. The macOS app is ad hoc signed and not notarized."

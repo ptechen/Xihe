@@ -6,6 +6,11 @@ use xihe_ecs_agent::agent_llm::{
 };
 impl Model {
     pub fn validate(&self) -> Result<bool> {
+        if !(1024..=4_194_304).contains(&self.window()) || self.reserve() > self.window() - 256 {
+            return Err(
+                "上下文窗口应为 1024 到 4194304 个 token，至少为输入留出 256 个 token".into(),
+            );
+        }
         let url = reqwest::Url::parse(&self.base).map_err(|_| "请填写完整服务地址")?;
         let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         if self.name.is_empty()

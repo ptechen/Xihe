@@ -41,7 +41,9 @@ impl LocalPackages for Market {
             }
         }
         let oc = self.home.join(".openclaw");
-        catalog.scan(&self.home.join(".agents/skills"), Origin::Personal);
+        for relative in [".agents/skills", ".codex/skills", ".claude/skills"] {
+            catalog.scan(&self.home.join(relative), Origin::Personal);
+        }
         for dir in [
             oc.join("workspace/skills"),
             oc.join("workspace/.agents/skills"),
@@ -204,6 +206,7 @@ mod tests {
     fn all_local_packages_and_attached_skills_are_discovered_once() {
         let home = tempfile::tempdir().unwrap();
         let market = Market {
+            mcp: Default::default(),
             root: home.path().join("app"),
             home: home.path().into(),
             cli: None,

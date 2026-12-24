@@ -30,26 +30,32 @@ impl Board {
             }
             match result {
                 Ok(board) => {
-                    self.issue.set(String::new());
-                    if self.rows.get_untracked() != board.tasks {
+                    if !self.issue.with_untracked(String::is_empty) {
+                        self.issue.set(String::new());
+                    }
+                    if self.rows.with_untracked(|rows| *rows != board.tasks) {
                         self.rows.set(board.tasks)
                     }
                     if creating {
-                        self.ui.edit(Edit::Closed)
+                        self.ui.edit(Edit::Closed);
+                        if self.ui.page.get_untracked() != Route::Board {
+                            self.ui.goto(Route::Board);
+                        }
                     }
                 }
                 Err(e) => {
                     if updating {
                         self.ui.error.set(e)
-                    } else {
+                    } else if self.issue.get_untracked() != e {
                         self.issue.set(e)
                     }
                 }
             }
         });
     }
-    fn new_task(self, question: String, after: String) {
+    fn create(self, plan: bool, question: String, after: String) {
         self.ui.panel(Panel::Card {
+            plan,
             question,
             after,
             rows: self.rows,
@@ -68,7 +74,7 @@ pub(super) fn background(ui: Ui) -> impl IntoView {
     }
 }
 
-pub(super) fn show(ui: Ui) -> impl IntoView {
+pub(super) fn show(ui: Ui, page: Route) -> impl IntoView {
     let board = Board {
         ui,
         rows: RwSignal::new(vec![]),
@@ -84,23 +90,111 @@ pub(super) fn show(ui: Ui) -> impl IntoView {
         }
     });
     view! {
-        {background(ui)}
-        <div class="desk-line"><div><h3>"任务看板"</h3><p>"同一模型的智能体共用看板。可并行执行，写入与运行命令前需批准。"</p>
-        <small>{move||board.issue.get()}</small></div>
-        <button class="on" on:click=move|_|board.new_task(String::new(),String::new())>{icon("plus")}"新建作业"</button></div>
-        {move||{
-            let rows=board.rows.get();
-            if rows.is_empty(){return view!{<div class="desk-empty">{icon("layers")}<h3>"还没有作业"</h3><p>"粘贴资料，选择执行者。可以在验收后把结果交给下一位智能体。"</p></div>}.into_any()}
-            ["待你处理","排队与执行","已结束"].into_iter().enumerate().map(|(i,title)|{
-                let group=rows.iter().filter(|r|stage(&r.state).0==i).cloned().collect::<Vec<_>>();
-                (!group.is_empty()).then(||view!{
-                    <section class="board-group"><h4>{format!("{title}　{}",group.len())}</h4>
-                    {group.into_iter().map(|r|row(board,r)).collect_view()}</section>
-                })
-            }).collect_view().into_any()
+        <div class="task-controls">
+            <p>{match page{
+                Route::Board=>"同一模型的智能体共用看板。写入或运行命令前需要批准。",
+                Route::Runs=>"查看当前智能体和模型的任务会话，以及同一模型下最近的看板作业。",
+                Route::Plans=>"安排一次或重复执行的任务，也可以邀请其他智能体协作。",
+                _=>"当前智能体和模型的任务与计划，以及同一模型下所有智能体的看板作业。",
+            }}</p>
+            <button class="import" on:click=move|_|board.create(page!=Route::Board,String::new(),String::new())>
+                {icon("plus")}{if page==Route::Board{"新建作业"}else{"新建任务"}}
+            </button>
+        </div>
+        {move||(!board.issue.get().is_empty()).then(||view!{<p class="board-warning" role="alert">{board.issue.get()}</p>})}
+        {match page{
+            Route::Board=>view!{
+                {move||background(ui)}
+                {move||{
+                    let rows=board.rows.get();
+                    if rows.is_empty() && board.issue.get().is_empty(){
+                        return view!{<div class="desk-empty">{icon("layers")}<h3>"还没有作业"</h3><p>"粘贴资料，选择执行者。可以在验收后把结果交给下一位智能体。"</p></div>}.into_any()
+                    }
+                    (0..3).map(|i|group(board,&rows,i)).collect_view().into_any()
+                }}
+            }.into_any(),
+            Route::Plans=>(move||tasks::schedules(ui,ui.board())).into_any(),
+            _=>(move||activity(board,page)).into_any()
         }}
     }
 }
+
+fn group(board: Board, rows: &[BoardRow], index: usize) -> AnyView {
+    let title = ["待你处理", "排队与执行", "已结束作业"][index];
+    let items = rows
+        .iter()
+        .filter(|r| stage(&r.state).0 == index)
+        .collect::<Vec<_>>();
+    (!items.is_empty())
+        .then(|| {
+            view! {
+                <section class="board-group"><h4>{format!("{title}　{}",items.len())}</h4>
+                    {items.into_iter().map(|r|row(board,r.clone())).collect_view()}
+                </section>
+            }
+        })
+        .into_any()
+}
+
+fn activity(board: Board, page: Route) -> AnyView {
+    use tasks::TaskHistory;
+    let ui = board.ui;
+    let agent = ui.current();
+    let runs = ui.state.with(|s| s.runs(&agent));
+    let rows = board.rows.get();
+    if page == Route::Runs {
+        return view! {
+            <section class="board-group"><h4>"任务会话"</h4>
+                {runs.is_empty().then(||view!{<p class="list-empty">"暂无任务会话"</p>})}
+                {runs.into_iter().map(|r|tasks::session(ui,r)).collect_view()}
+            </section>
+            {group(board,&rows,0)}
+            {group(board,&rows,1)}
+            {group(board,&rows,2)}
+        }
+        .into_any();
+    }
+    let count = |i| rows.iter().filter(|r| stage(&r.state).0 == i).count();
+    let pending = count(0);
+    let running = count(1) + runs.iter().filter(|r| r.status == "执行中").count();
+    let finished = count(2) + runs.iter().filter(|r| r.status != "执行中").count();
+    let mut plans = ui.board().schedules;
+    plans.retain(|t| t.enabled);
+    plans.sort_by_key(|t| t.next);
+    let empty = pending + running + plans.len() == 0;
+    let unavailable = !board.issue.get().is_empty();
+    view!{
+        <div class="task-totals">
+            {[(Route::Board,"待处理",pending),(Route::Runs,"排队与执行",running),(Route::Plans,"已计划",plans.len()),(Route::Runs,"已结束",finished)]
+                .into_iter().map(|(route,title,n)|view!{
+                    <button class:attention=(title=="待处理"&&n>0) on:click=move|_|ui.goto(route)>
+                        {title}<strong>{if unavailable&&route!=Route::Plans{"—".into()}else{n.to_string()}}</strong>
+                    </button>
+                }).collect_view()}
+        </div>
+        {group(board,&rows,0)}
+        {group(board,&rows,1)}
+        {runs.into_iter().filter(|r|r.status=="执行中").map(|r|tasks::session(ui,r)).collect_view()}
+        {(!plans.is_empty()).then(||view!{
+            <section class="board-group"><h4>"即将执行"</h4>
+            {plans.into_iter().take(4).map(|p|view!{
+                <button class="run-line" on:click=move|_|ui.goto(Route::Plans)>
+                    <span><b class="cut">{p.plan.text}</b><small>{tasks::time(p.next)}</small></span>
+                    <span>{if p.minutes>0{"重复"}else{"单次"}}{icon("right")}</span>
+                </button>
+            }).collect_view()}</section>
+        })}
+        {(empty&&!unavailable).then(||view!{<div class="desk-empty">{icon("bolt")}
+            <h3>"暂无待处理或即将执行的任务"</h3>
+            <p>"新建任务可立即执行、定时协作，或在看板上提交需要验收的作业。"</p>
+        </div>})}
+        <div class="desk-line">
+            <div><h3>{icon("clock")}"后台运行"</h3><p>{if ui.state.with(|s|s.data.background){"已开启，退出桌面后继续执行。"}else{"未开启，退出所有桌面窗口后调度将停止。"}}</p></div>
+            <button on:click=move|_|ui.goto(Route::Board)>"管理看板"{icon("right")}</button>
+        </div>
+    }.into_any()
+}
+
 fn stage(state: &str) -> (usize, &'static str) {
     match state {
         "approval" => (0, "待批准"),
@@ -198,11 +292,11 @@ fn row(board: Board, r: BoardRow) -> impl IntoView {
         <article class="desk-entry board-row" class:needs=move||status.0==0>
             <small>{label}</small><h3>{title}</h3>
             {summary.into_iter().map(|text|view!{<p class="board-output">{text}</p>}).collect_view()}
-            <details><summary>"任务与角色指令"</summary><p>{r.question}</p></details>
+            <details><summary>"任务与工作空间角色设定"</summary><p>{r.question}</p></details>
             <div class="desk-buttons">
                 {actions}
-                {(status.0<2||r.state=="accepted").then(||view!{<button on:click=move|_|board.new_task(String::new(),id.clone())>"添加后续作业"</button>})}
-                {(status.0==2&&r.state!="accepted").then(||view!{<button on:click=move|_|board.new_task(retry.clone(),String::new())>"重新填写并重试"</button>})}
+                {(status.0<2||r.state=="accepted").then(||view!{<button on:click=move|_|board.create(false,String::new(),id.clone())>"添加后续作业"</button>})}
+                {(status.0==2&&r.state!="accepted").then(||view!{<button on:click=move|_|board.create(false,retry.clone(),String::new())>"重新填写并重试"</button>})}
             </div>
             {has_detail.then(||view!{<details><summary>"执行记录"</summary><pre>{detail}</pre></details>})}
         </article>
@@ -211,6 +305,7 @@ fn row(board: Board, r: BoardRow) -> impl IntoView {
 
 pub(super) fn editor(ui: Ui, panel: Panel) -> AnyView {
     let Panel::Card {
+        plan: start_with_plan,
         question,
         after,
         rows,
@@ -240,7 +335,16 @@ pub(super) fn editor(ui: Ui, panel: Panel) -> AnyView {
     let parent = RwSignal::new(after);
     let text = RwSignal::new(question);
     let source = RwSignal::new(String::new());
+    let plan_mode = RwSignal::new(start_with_plan);
     view!{
+        {start_with_plan.then(||view!{
+            <div class="task-mode">
+                <button aria-pressed=move||plan_mode.get().to_string() on:click=move|_|plan_mode.set(true)>"会话任务"</button>
+                <button aria-pressed=move||(!plan_mode.get()).to_string() on:click=move|_|plan_mode.set(false)>"看板作业"</button>
+            </div>
+            <div hidden=move||!plan_mode.get()>{plan(ui)}</div>
+        })}
+        <div hidden=move||plan_mode.get()>
         <form on:submit=move|e|{e.prevent_default();board.request(BoardAction::Create{agent:owner.get_untracked(),question:text.get_untracked(),source:source.get_untracked(),profile:profile.get_untracked(),after:parent.get_untracked()})}>
         <label>"执行者"<select on:change=move|e|owner.set(event_target_value(&e))>
         {actors.into_iter().map(|a|view!{<option selected=a.id==owner.get_untracked() value=a.id.clone()>{a.name}</option>}).collect_view()}</select></label>
@@ -262,5 +366,6 @@ pub(super) fn editor(ui: Ui, panel: Panel) -> AnyView {
         <small>"可读 source.txt，写入 result.md。前置任务通过验收后，其产物或答复会附加到资料中。重试会新建作业，请先核对已有操作。"</small>
         <button class="primary save" disabled=move||waiting.get()>"提交作业"</button>
         </form>
+        </div>
     }.into_any()
 }

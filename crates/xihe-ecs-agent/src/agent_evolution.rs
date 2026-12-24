@@ -38,11 +38,20 @@ pub struct EvolutionHistory {
     // 按任务顺序保留最近一次验收通过或未决样本过期之后的失败。
     last_success: u64,
     failures: Vec<u64>,
+    // 供宿主在状态切换后立即记录。只引用任务序号，不参与策略决策和检查点。
+    #[cfg_attr(feature = "persist", serde(skip))]
+    evidence: Vec<u64>,
     // 拒绝后须重新采样，不能用旧的成功轨迹立即再次提名。
     since: u64,
 }
 
 impl EvolutionHistory {
+    /// 最近一次提名、验证、启用、撤回或回退所用的经验序号。
+    /// 仅在进程内保留，手动操作、外部验收或刚恢复检查点时可能为空。
+    pub fn transition_evidence(&self) -> &[u64] {
+        &self.evidence
+    }
+
     /// 当前生效的流程。
     pub fn active(&self) -> Option<&Strategy> {
         self.versions.back()
@@ -58,8 +67,13 @@ impl EvolutionHistory {
         tested: &std::collections::HashSet<&[String]>,
     ) {
         // 不推进全局采样起点，未参评的其他候选仍可使用各自的证据。
-        self.candidate
-            .take_if(|candidate| tested.contains(candidate.skill.tools()));
+        if self
+            .candidate
+            .take_if(|candidate| tested.contains(candidate.skill.tools()))
+            .is_some()
+        {
+            self.evidence.clear();
+        }
     }
 
     /// 可回退的版本，含当前版本。
@@ -78,6 +92,7 @@ impl EvolutionHistory {
         {
             return false;
         }
+        self.evidence.clear();
         self.candidate = Some(Candidate {
             skill,
             validations: 0,
@@ -90,6 +105,7 @@ impl EvolutionHistory {
         self.revision += 1;
         self.since = after;
         self.last_success = after;
+        self.evidence.clear();
         self.failures.clear();
         self.candidate = None;
     }
@@ -153,17 +169,17 @@ impl EvolutionHistory {
             .map(|r| r.id)
             .peekable();
         let mut streak = 0;
-        for &id in &self.failures {
+        for (index, &id) in self.failures.iter().enumerate() {
             while pending.next_if(|&gap| gap < id).is_some() {
                 streak = 0;
             }
             streak += 1;
             if streak >= threshold {
+                let evidence = self.failures[index + 1 - threshold..=index].to_vec();
+                self.rollback(started);
+                self.evidence = evidence;
                 break;
             }
-        }
-        if streak >= threshold {
-            self.rollback(started);
         }
     }
 
@@ -180,6 +196,7 @@ impl EvolutionHistory {
             .is_some_and(|c| &c.skill == skill && id > c.after)
         {
             self.candidate = None;
+            self.evidence = vec![id];
             self.since = started;
         }
     }
@@ -229,6 +246,7 @@ impl EvolutionHistory {
                 {
                     self.install(skill.clone(), started, policy);
                 }
+                self.evidence = vec![sample.id];
             }
             return;
         }
@@ -249,15 +267,16 @@ impl EvolutionHistory {
         {
             return;
         }
-        let support = self
+        let mut support: Vec<_> = self
             .discovery_records(records)
             .filter(|r| r.skill.as_ref() == Some(skill))
-            .filter_map(|r| r.feedback)
-            .filter(|feedback| !matches!(feedback, Feedback::Prefer(_)))
-            .take_while(|&feedback| feedback == Feedback::Accepted)
-            .count();
-        if support >= policy.discovery_successes {
-            self.propose(skill.clone(), started);
+            .filter(|r| !matches!(r.feedback, None | Some(Feedback::Prefer(_))))
+            .take_while(|r| r.feedback == Some(Feedback::Accepted))
+            .map(Experience::sequence)
+            .collect();
+        if support.len() >= policy.discovery_successes && self.propose(skill.clone(), started) {
+            support.reverse();
+            self.evidence = support;
         }
     }
 }

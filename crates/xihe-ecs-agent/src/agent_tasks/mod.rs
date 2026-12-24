@@ -170,7 +170,7 @@ pub use workspace::{Evidence, Workspace};
 mod mcp;
 mod process;
 mod web;
-pub use mcp::McpClient;
+pub use mcp::{McpClient, McpHttp, McpItem, McpKind, McpProgress};
 pub use process::{HostCommand, Program};
 pub use web::{BrowserPage, WebSearch};
 mod semantic;

@@ -31,8 +31,25 @@ enum Entry {
     },
     Mcp {
         program: PathBuf,
+        #[serde(default)]
         args: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
         remote: String,
+        #[serde(default)]
+        item: McpKind,
+        #[serde(default)]
+        modern: bool,
+    },
+    McpHttp {
+        url: String,
+        remote: String,
+        #[serde(default)]
+        item: McpKind,
+        #[serde(default)]
+        header_env: BTreeMap<String, String>,
+        #[serde(default)]
+        modern: bool,
     },
 }
 
@@ -153,11 +170,39 @@ impl TaskProfile {
                 Entry::Mcp {
                     program,
                     args,
+                    env,
                     remote,
+                    item,
+                    modern,
                 } => {
-                    let client =
-                        McpClient::connect(Program::new(program, args.clone(), timeout)?).await?;
-                    client.register(&mut tools, remote, name, false)?;
+                    let program =
+                        Program::new(program, args.clone(), timeout)?.with_env(env.clone())?;
+                    let client = if *modern {
+                        McpClient::discover(program).await?
+                    } else {
+                        McpClient::connect(program).await?
+                    };
+                    client.register_item(&mut tools, *item, remote, name, false)?;
+                }
+                Entry::McpHttp {
+                    url,
+                    remote,
+                    item,
+                    header_env,
+                    modern,
+                } => {
+                    let mut http = McpHttp::new(url, timeout)?;
+                    for (header, key) in header_env {
+                        let value =
+                            std::env::var(key).map_err(|_| invalid("missing host MCP header"))?;
+                        http = http.with_header(header, &value)?;
+                    }
+                    let client = if *modern {
+                        McpClient::discover_http(http).await?
+                    } else {
+                        McpClient::connect_http(http).await?
+                    };
+                    client.register_item(&mut tools, *item, remote, name, false)?;
                 }
             }
         }

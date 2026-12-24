@@ -20,9 +20,10 @@ impl Workspace {
         {
             return Err("请提供 1 至 8 条有效问题和标准答案".into());
         }
-        let (advisor, mut desk, profile) = {
+        let (advisor, mut desk, profile, addons) = {
             let s = self.lock()?;
-            let advisor = s.advisor(&agent, &model)?;
+            let mut advisor = s.advisor(&agent, &model)?;
+            advisor.system = self.role(&advisor.agent)?;
             let mut d = s
                 .saved
                 .data
@@ -34,23 +35,38 @@ impl Workspace {
                 return Err("请先恢复学习".into());
             }
             d.history(&s.saved.data, "");
-            (advisor, d, p)
+            let addons = s.saved.data.active_packages(&advisor.agent);
+            (advisor, d, p, addons)
         };
         desk.entries.retain(|e| e.active && !e.body.is_empty());
         let mut scores = vec![];
         for (index, example) in items.into_iter().enumerate() {
             let question = example.question;
+            if SkillSequence::parse(&question)?.queries.len() > 1 {
+                return Err("对照评测一次只能验证一个技能，请将串联拆成单独问题".into());
+            }
             let mut turn = Turn::default();
-            let dense =
-                tokio::time::timeout(std::time::Duration::from_secs(6), desk.vectors(&question))
-                    .await
-                    .ok()
-                    .flatten();
+            let catalog = SkillCatalog::build(desk.clone(), &addons, &question)?;
+            let dense = tokio::time::timeout(
+                std::time::Duration::from_secs(6),
+                catalog.desk.vectors(&question),
+            )
+            .await
+            .ok()
+            .flatten();
             if dense.is_none() && !desk.embedding.is_empty() {
                 return Err("向量服务未响应，请修复后重新评测".into());
             }
-            let recall = desk.recall_ranked(&question, &mut turn, &dense.unwrap_or_default());
-            let system = &advisor.agent.prompt;
+            let recall = catalog.resolve(
+                &question,
+                &mut turn,
+                &dense.unwrap_or_default(),
+                &self.market,
+                &mut Toolbox::default(),
+                false,
+            )?;
+            let question = catalog.user_message(&question);
+            let system = &advisor.system;
             let mut request = GenerationRequest::new(&advisor.model.name)
                 .with_system(format!("{system}{recall}"))
                 .with_user(question.clone());

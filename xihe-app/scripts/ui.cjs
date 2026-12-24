@@ -63,10 +63,27 @@ async function run() {
     fs.createReadStream(file).pipe(res);
   });
   const requests = [];
+  let mcpCalls = 0, connections = 0;
   const demo = createServer(async (req, res) => {
     let raw = "";
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
+    if (req.url === "/mcp") {
+      assert.equal(req.headers.authorization, "Bearer demo-session");
+      if (!body.id) return res.writeHead(202).end();
+      let result;
+      if (body.method === "initialize") connections++;
+      if (body.method === "initialize")
+        result = { protocolVersion: "2025-06-18", capabilities: { tools: {} } };
+      if (body.method === "tools/list")
+        result = { tools: [{ name: "echo", description: "回显示例", inputSchema: { type: "object" } }] };
+      if (body.method === "tools/call") {
+        mcpCalls++;
+        result = { content: [{ type: "text", text: "已收到回显" }] };
+      }
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({jsonrpc:"2.0",id:body.id,result}));
+    }
     requests.push(body);
     const tool = body.tools?.find((t) => t.function.name === "world_clock");
     let message = { role: "assistant", content: "已完成" };
@@ -96,8 +113,19 @@ async function run() {
           },
         ],
       };
+    if (text === "执行回显" && body.tools?.some(t=>t.function.name==="mcp_docs_echo"))
+      message={role:"assistant",content:"",tool_calls:[{id:"echo",type:"function",
+        function:{name:"mcp_docs_echo",arguments:'{"value":42}'}}]};
     if (body.messages.at(-1).role === "tool")
-      message.content = "时钟返回 " + body.messages.at(-1).content;
+      message.content = body.messages.at(-1).tool_call_id === "echo"
+        ? (text.includes("未批准") ? "本次操作未批准，未向服务发送请求。" : text)
+        : "时钟返回 " + text;
+    if (body.stream) {
+      assert(!message.tool_calls);
+      res.setHeader("content-type", "text/event-stream");
+      const chunk = {model:"demo",choices:[{index:0,delta:message,finish_reason:"stop"}]};
+      return res.end("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n");
+    }
     res.end(
       JSON.stringify({
         model: "demo",
@@ -115,6 +143,7 @@ async function run() {
     s.listen(0, "127.0.0.1");
     await once(s, "listening");
   }
+  const skillTemp = fs.mkdtempSync(resolve("target","skill-ui-"));
   let browser, p;
   try {
     browser = await chromium.launch({
@@ -159,6 +188,41 @@ async function run() {
       p.screenshot({ path: "target/" + name + ".png", animations: "disabled" });
     const dialog = () =>
       p.locator('[role="dialog"]').waitFor({ state: "hidden" });
+    const checkIllustration = async (page, palette) => {
+      const art = p.locator(".service-art img:visible");
+      assert.equal(await art.count(), 1);
+      assert.equal(
+        await art.getAttribute("src"),
+        "public/illustrations/" + page + "-" + palette + ".svg",
+      );
+      await art.evaluate((image) => image.decode());
+    };
+    const checkCenterHeader = async (page) => {
+      const refresh = p.locator(".desk-nav").getByRole("button", { name: "刷新" });
+      for (const palette of ["ember", "silver"]) {
+        await checkIllustration(page, palette);
+        for (const width of [1240, 740, 390, 320]) {
+          await p.setViewportSize({ width, height: width <= 390 ? 640 : 824 });
+          await p.mouse.move(1, 1);
+          const fits = await p.locator(".center").evaluate((view) => {
+            const bounds = (selector) => view.querySelector(selector).getBoundingClientRect();
+            const art = bounds(".service-art");
+            const tabs = view.querySelector(".section-tabs");
+            return art.width > 140 && art.height > 80 &&
+              bounds("h2").right <= art.left && art.bottom <= bounds(".refresh").top &&
+              tabs.scrollWidth <= tabs.clientWidth &&
+              bounds(".section-tabs").right <= bounds(".refresh").left;
+          });
+          assert(fits, page + " " + palette + " at " + width);
+          assert.equal(await refresh.locator("span").isVisible(), width > 730);
+          if (width === 1240 || width === 390)
+            await shot(page + "-" + palette + "-" + width);
+        }
+        await refresh.click();
+        await p.setViewportSize({ width: 1240, height: 824 });
+        await click("切换配色");
+      }
+    };
     const checkArtwork = async (page, glyphs) => {
       assert.deepEqual(
         await p
@@ -167,13 +231,7 @@ async function run() {
         glyphs,
       );
       for (const palette of ["ember", "silver"]) {
-        const art = p.locator(".service-art img:visible");
-        assert.equal(await art.count(), 1);
-        assert.equal(
-          await art.getAttribute("src"),
-          "public/illustrations/" + page + "-" + palette + ".svg",
-        );
-        await art.evaluate((image) => image.decode());
+        await checkIllustration(page, palette);
         for (const width of [1600, 1240, 980, 740, 646, 645, 390]) {
           await p.setViewportSize({ width, height: 824 });
           await p.mouse.move(1, 1);
@@ -218,6 +276,19 @@ async function run() {
     await p.getByText("羲和助手", { exact: true }).first().waitFor();
     await p.locator("xihe-orbit[rendered]").waitFor();
     await shot("home");
+    assert.deepEqual(await p.locator("nav button").allTextContents(),
+      ["对话","任务中心","智能体","记忆与学习","扩展市场","模型服务"]);
+    await click("记忆与学习");
+    await click("长期记忆");
+    await p.getByLabel("文件内容").waitFor();
+    await checkIllustration("memory", "ember");
+    assert.equal(await p.locator("nav .picked").innerText(),"记忆与学习");
+    await click("任务中心");
+    await p.getByText("先为当前智能体选择模型").waitFor();
+    await click("添加模型");
+    await p.getByLabel("模型 ID").waitFor();
+    await click("关闭");
+    await click("对话");
     assert.equal(await p.evaluate(() => window.appTheme), "dark");
     await click("切换配色");
     await p.waitForFunction(() => window.appTheme === "light");
@@ -340,6 +411,78 @@ async function run() {
       await dialog();
     }
     await p.locator(".tabs button").filter({ hasText: "已安装" }).click();
+    await shot("skill-library");
+    await click("技能与版本");
+    await p.locator(".skill-details").getByText("/review", {exact:true}).waitFor();
+    await click("检查更新");
+    await p.getByText("当前已是最新版本").waitFor();
+    await click("返回详情");
+    await click("导出技能");
+    const exported = resolve(skillTemp, "sample");
+    const file = resolve(exported, "SKILL.md");
+    await p.getByLabel("新目录的绝对路径").fill(exported);
+    await click("确认导出");
+    await dialog();
+    const original = fs.readFileSync(file, "utf8");
+    assert.match(original, /name: review/);
+    fs.writeFileSync(file, original.replace("name: review", "name: ui-test"));
+    await click("本地导入");
+    await p.getByLabel("扩展目录").fill(exported);
+    await click("下一步");
+    await click("信任并安装");
+    await dialog();
+    const installed = p.locator(".installed").filter({hasText:"/ui-test"});
+    await installed.waitFor();
+    await installed.getByText("添加绑定").click();
+    await p.getByLabel("仅手动调用").check();
+    await p.getByLabel("允许读取附带参考文件").uncheck();
+    await p.getByLabel("补充说明").fill("只属于当前智能体");
+    await click("保存绑定");
+    await dialog();
+    await installed.getByText("已停用").waitFor();
+    await click("只看当前绑定");
+    assert.equal(await p.locator(".installed").count(), 1);
+    await click("查看全局技能库");
+    await installed.getByText("启用", {exact:true}).click();
+    await installed.getByText("停用", {exact:true}).click();
+    await installed.getByText("已停用").waitFor();
+    await installed.getByText("绑定设置").click();
+    assert.equal(await p.getByLabel("补充说明").inputValue(),"只属于当前智能体");
+    assert(await p.getByLabel("仅手动调用").isChecked());
+    assert(!await p.getByLabel("允许读取附带参考文件").isChecked());
+    await click("关闭");
+    await installed.getByText("启用", {exact:true}).click();
+    await installed.getByText("已启用").waitFor();
+    fs.appendFileSync(file, "\n新增说明\n");
+    await installed.getByText("技能与版本").click();
+    await click("检查更新");
+    await p.locator(".skill-diff").getByText(/SKILL.md/).waitFor();
+    await click("确认更新");
+    await dialog();
+    await installed.getByText(/非默认版本/).waitFor();
+    await installed.getByText("已启用").waitFor();
+    await installed.getByText("绑定设置").click();
+    await shot("skill-binding");
+    const versions=p.getByLabel("绑定版本");
+    assert.equal(await versions.locator("option").count(),2);
+    assert.equal(await versions.evaluate(el=>el.selectedIndex),1);
+    await versions.selectOption({index:0});
+    assert.equal(await p.getByLabel("补充说明").inputValue(),"");
+    await click("保存绑定");
+    await dialog();
+    await installed.getByText("已停用").waitFor();
+    await installed.getByText("移除绑定").click();
+    await click("确认移除绑定");
+    await dialog();
+    await installed.getByText("未绑定").waitFor();
+    await installed.getByText("技能与版本").click();
+    await click("回滚版本");
+    await click("确认回滚");
+    await dialog();
+    await installed.getByRole("button", {name:"全局卸载"}).click();
+    await click("确认全局卸载");
+    await dialog();
+    assert(fs.readFileSync(file,"utf8").includes("新增说明"));
     await click("启用");
     await p.getByText("停用", { exact: true }).first().waitFor();
     await click("启用");
@@ -406,18 +549,160 @@ async function run() {
     }
     await click("关闭");
     await click("智能体");
-    for (const [name, prompt] of [
-      ["代码助手", "分析代码实现，检查边界条件，给出修改建议。"],
-      ["分析师", "对比多个来源，归纳结论并标注证据。"],
-      ["写作助手", "整理文章结构，润色文字并统一表达风格。"],
-    ]) {
+    for (const name of ["代码助手", "分析师", "写作助手"]) {
       await click("新建智能体");
       await p.getByLabel("名称").fill(name);
-      await p.getByLabel("角色指令").fill(prompt);
+      assert.equal(await p.locator(".modal textarea").count(), 0);
       await click("保存智能体");
       await dialog();
     }
+    const editor = p.getByLabel("文件内容");
+    const fileNav = p.getByRole("tablist", {name:"工作空间文件"});
+    const fileTab = async (name, file) => {
+      await fileNav.getByRole("tab", {name,exact:true}).click();
+      await p.locator(".filename strong").filter({hasText:file}).waitFor();
+      await editor.waitFor();
+    };
+    const saved = () => p.locator("#status").filter({hasText:"已保存"}).waitFor();
+    const saveFile = async () => {
+      await click("保存文件");
+      await saved();
+    };
+    await click("编辑智能体");
+    await p.getByLabel("名称").waitFor();
+    assert.equal(await p.locator(".modal textarea").count(), 0);
+    await shot("agent-edit");
+    await click("关闭");
+    await click("添加简介");
+    await editor.waitFor();
+    assert.equal(await p.locator(".modal").count(),0);
+    assert.match(await editor.inputValue(), /{{name}}/);
+    await editor.fill("名称：{{name}}\n简介：整理项目资料，跟踪交付进度。\n核对版本差异。");
+    await saveFile();
+    await click("智能体");
+    assert.equal(await p.locator(".managed .clamp").first().innerText(), "整理项目资料，跟踪交付进度。");
     await checkArtwork("agents", ["bot", "code", "trend", "pen"]);
+    await click("查看羲和助手的详情");
+    await shot("agent-profile");
+    await click("编辑智能体");
+    await click("研究");
+    await click("保存智能体");
+    await dialog();
+    await p.locator('.agent-bio [data-i="trend"]').waitFor();
+    await click("编辑智能体");
+    await click("自动");
+    await click("保存智能体");
+    await dialog();
+    await p.locator('.agent-bio [data-i="bot"]').waitFor();
+    await click("技能与插件");
+    await p.getByRole("button",{name:"绑定设置"}).first().waitFor();
+    assert.equal(await p.getByRole("button",{name:"全局卸载"}).count(),0);
+    await shot("agent-skills");
+    await click("工作空间");
+    await editor.waitFor();
+    assert.equal(await p.locator("nav .picked").innerText(),"智能体");
+    assert.equal(await fileNav.getByRole("tab").count(),7);
+    const soul = "## 表达风格\n用自然、简洁的中文交流，先说结论。\n需要解释时，用具体的例子说明。\n\n## 判断原则\n- 重要判断先列依据。\n- 有多种方案时，给出建议并解释取舍。\n\n## 行为边界\n- 删除文件或对外发送前，先征得用户同意。\n- 不在群聊中透露用户的私人信息。";
+    await editor.fill(soul);
+    await editor.blur();
+    await p.mouse.move(1,1);
+    await shot("agent-files");
+    await click("预览");
+    assert.equal(await p.locator("#reader h2").count(),3);
+    await click("切换配色");
+    await shot("agent-files-preview");
+    await click("切换配色");
+    await click("编辑");
+    await click("专注模式");
+    assert(!(await p.locator("aside").isVisible()));
+    await p.keyboard.press("Escape");
+    await p.locator("aside").waitFor();
+    await fileTab("用户偏好","USER.md");
+    await click("查看生效范围");
+    await p.locator(".helpbox").filter({hasText:"暂停学习后仍然生效"}).waitFor();
+    await p.keyboard.press("Escape");
+    await editor.fill("甲".repeat(1400));
+    await editor.evaluate(el=>{el.scrollTop=el.scrollHeight});
+    await p.waitForFunction(()=>{
+      const mirror=document.querySelector("#mirror");
+      const text=document.querySelector("#plain textarea");
+      return text.scrollTop>0 && Math.abs(text.scrollTop-mirror.scrollTop)<2;
+    });
+    assert(await p.getByRole("button", {name:"保存文件"}).isDisabled());
+    await click("撤销修改");
+    await fileTab("人格","SOUL.md");
+    assert.equal(await editor.inputValue(),soul);
+    const switchAgent = async (name) => {
+      await click("当前智能体");
+      await p.locator(".agentsMenu").getByText(name,{exact:true}).click();
+      await p.locator("#space .hero p").filter({hasText:name}).waitFor();
+      await editor.waitFor();
+    };
+    await switchAgent("分析师");
+    assert.notEqual(await editor.inputValue(),soul);
+    await editor.fill("分析师独立草稿");
+    await switchAgent("羲和助手");
+    assert.equal(await editor.inputValue(),soul);
+    await p.keyboard.press("Meta+s");
+    await saved();
+    await switchAgent("分析师");
+    assert.equal(await editor.inputValue(),"分析师独立草稿");
+    await click("撤销修改");
+    await switchAgent("羲和助手");
+    await fileTab("工作规则","AGENTS.md");
+    await editor.fill("未保存规则");
+    await click("任务中心");
+    await click("智能体");
+    await click("工作空间");
+    await editor.waitFor();
+    assert.equal(await editor.inputValue(),"未保存规则");
+    const rule = await p.evaluate(()=>window.rust({op:"read_agent_file",agent:"main",file:"AGENTS.md"}));
+    assert(rule.Ok);
+    const otherWrite = await p.evaluate(previous=>window.rust({op:"save_agent_file",agent:"main",file:"AGENTS.md",previous,body:"外部变更"}),rule.Ok.body);
+    assert(otherWrite.Ok);
+    await click("保存文件");
+    await p.locator(".file-conflict").waitFor();
+    assert.equal(await editor.inputValue(),"未保存规则");
+    await click("载入磁盘版本");
+    assert.equal(await editor.inputValue(),"外部变更");
+    await click("恢复修改");
+    assert.equal(await editor.inputValue(),"未保存规则");
+    await editor.fill(rule.Ok.body);
+    await click("保存文件");
+    await p.waitForFunction(()=>!document.querySelector("#status.changed"));
+    await fileTab("每日日志","memory/");
+    const date=p.getByLabel("日志日期");
+    const today=await date.inputValue();
+    await editor.fill("今天核对过月面探测计划。");
+    await click("前一天");
+    await p.waitForFunction(s=>document.querySelector("#day")?.value && document.querySelector("#day").value!==s,today);
+    assert.doesNotMatch(await editor.inputValue(), /月面探测/);
+    await p.getByLabel("其他日期的草稿").selectOption(today);
+    await p.waitForFunction(s=>document.querySelector("#day")?.value===s,today);
+    assert.match(await editor.inputValue(),/月面探测/);
+    await saveFile();
+    await p.setViewportSize({width:390,height:640});
+    assert(await p.locator("#space").evaluate(el=>el.scrollWidth <= el.clientWidth));
+    assert.equal(await p.locator("nav .picked").innerText(),"记忆与学习");
+    await checkIllustration("memory", "ember");
+    await shot("daily-mobile");
+    await click("工作空间");
+    await editor.waitFor();
+    await p.waitForFunction(()=>{
+      const tab=document.querySelector("#space .tabs .current").getBoundingClientRect();
+      const tabs=document.querySelector("#space .tabs").getBoundingClientRect();
+      return tab.left>=tabs.left && tab.right<=tabs.right;
+    });
+    assert(await p.locator(".section-tabs").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await shot("agent-files-mobile");
+    await click("全部文件");
+    await p.locator(".filelist").getByText("人格").click();
+    await date.waitFor({state:"hidden"});
+    assert.equal(await editor.inputValue(),soul);
+    await p.setViewportSize({width:390,height:844});
+    await shot("agent-files-compact");
+    await p.setViewportSize({width:1240,height:824});
+
     await click("对话");
     await p.locator(".route").click();
     await p
@@ -445,6 +730,16 @@ async function run() {
     await p.getByLabel("消息").fill("/");
     await click("/review");
     assert.equal(await p.getByLabel("消息").inputValue(), "/review ");
+    await p.getByLabel("消息").fill("/review 验证交付");
+    await click("发送");
+    await p.getByText(/review · 显式调用/).waitFor();
+    await p.locator(".feedback").waitFor();
+    assert.match(requests.at(-1).messages[0].content, /待评审内容/);
+    assert.match(requests.at(-1).messages[0].content, /重要判断先列依据/);
+    assert.match(requests.at(-1).messages[0].content, /核对版本差异/);
+    assert.equal(requests.at(-1).tools?.length || 0, 0);
+    assert.equal(JSON.parse(requests.at(-1).messages.at(-1).content).arguments, "验证交付");
+    await click("新对话");
     await p.locator("textarea").fill("现在几点？");
     await click("发送");
     await p.locator(".answer").filter({ hasText: "时钟返回" }).waitFor();
@@ -507,7 +802,9 @@ async function run() {
     await helpful();
     await click("学习记录");
     await p.getByText("待验证", { exact: true }).waitFor();
-    await click("关闭");
+    await p.locator(".learn-source").filter({hasText:"现在几点？"}).click();
+    await dialog();
+    await p.locator(".question").filter({hasText:"现在几点？"}).waitFor();
     assert.doesNotMatch(await askClock(3), /verified tool sequence/);
     await helpful();
     assert.match(await askClock(4), /verified tool sequence, if relevant: world_clock/);
@@ -520,13 +817,19 @@ async function run() {
     assert.match(await askClock(6), /Verify the result/);
     await click("学习记录");
     await p.getByRole("button", { name: "回滚流程" }).waitFor();
+    const transitions = (await p.locator(".learn-transition").allTextContents()).join(" ");
+    assert.match(transitions, /产生候选[^#]+#\d+、#\d+/);
+    assert.match(transitions, /启用 v1 · 依据 #\d+/);
     await shot("learning");
+    await p.locator(".learn-transition").filter({hasText:"产生候选"}).scrollIntoViewIfNeeded();
+    await shot("learning-evidence");
     await p.setViewportSize({ width: 390, height: 520 });
     assert(await p.locator(".modal").evaluate((el) => el.scrollWidth <= el.clientWidth));
     await shot("learning-compact");
     await click("回滚流程");
     await click("确认回滚");
     await p.getByText("已回滚", { exact: true }).waitFor();
+    await p.locator(".learn-transition").filter({hasText:"手动回滚"}).waitFor();
     await click("暂停学习");
     await p.getByRole("button", { name: "恢复学习" }).waitFor();
     await click("关闭");
@@ -539,7 +842,7 @@ async function run() {
     await click("清除学习记录");
     await click("确认清除");
     await p.getByText(/还没有学习记录/).waitFor();
-    await click("关闭");
+    await shot("learning-history");
     await click("对话");
     assert.doesNotMatch(await askClock(7), /Optional guidance/);
     await click("搜索会话");
@@ -572,25 +875,57 @@ async function run() {
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     );
     await p.locator(".tabs button").filter({ hasText: "已安装" }).click();
-    await click("卸载");
-    await click("确认移除");
+    await shot("skill-library-mobile");
+    assert(await p.locator("#market").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await click("全局卸载");
+    await click("确认全局卸载");
     await dialog();
     assert.equal(await p.locator(".item").count(), 1);
     await p.setViewportSize({width:1240,height:824});
-    await click("工作中心");
+    await click("记忆与学习");
     await click("新记忆");
+    await p.getByRole("dialog",{name:"新建模型专属记忆"}).waitFor();
     await p.getByLabel("记忆标题").fill("发布环境");
     await p.getByLabel("记忆内容").fill("预发布环境使用蓝色标记，验证完成再切换到线上。");
     await p.getByLabel("优先引用这条记忆").check();
     await click("保存并启用");
     await dialog();
+    await shot("agent-memory");
+    await checkCenterHeader("memory");
+    await click("当前智能体");
+    await p.locator(".agentsMenu").getByText("分析师",{exact:true}).click();
+    await p.getByText("还没有模型专属记忆").waitFor();
+    assert.equal(await p.getByText("发布环境",{exact:true}).count(),0);
+    await click("当前智能体");
+    await p.locator(".agentsMenu").getByText("羲和助手",{exact:true}).click();
+    await p.getByText("发布环境",{exact:true}).waitFor();
+    await click("长期记忆");
+    await editor.fill("原来保留的草稿");
+    await click("记忆与学习");
+    await click("复制到共享记忆");
+    await editor.waitFor();
+    assert.match(await editor.inputValue(), /原来保留的草稿\n\n## 发布环境/);
+    await saveFile();
+    await click("记忆与学习");
+    await click("长期记忆");
+    await editor.waitFor();
+    assert.match(await editor.inputValue(), /预发布环境使用蓝色标记/);
+    await click("智能体");
+    await click("查看羲和助手的详情");
+    await click("技能与插件");
     await click("新技能");
     await p.getByLabel("技能名").fill("交付检查");
     await p.getByLabel("适用场景与步骤").fill("先核对版本和变更范围，然后列出验收证据与回滚方式。");
     await click("保存并启用");
     await dialog();
     await p.getByText("/交付检查",{exact:true}).waitFor();
-    await shot("work-center");
+    await shot("agent-custom-skill");
+    await click("发布到全局库");
+    await p.getByRole("dialog").getByText(/先核对版本和变更范围/).waitFor();
+    await click("确认发布");
+    await dialog();
+    await click("记忆与学习");
+    await click("待审核");
     await click("开启复盘");
     await p.getByRole("button",{name:"关闭复盘"}).waitFor();
     await click("新对话");
@@ -602,9 +937,32 @@ async function run() {
     await click("审核草稿");
     await p.getByText("/验收清单",{exact:true}).waitFor();
     await click("确认采用");
-    await p.getByText("待审核",{exact:true}).waitFor({state:"hidden"});
+    await p.getByText("暂无待审核的草稿").waitFor();
     await click("关闭复盘");
     await p.getByRole("button",{name:"开启复盘"}).waitFor();
+    await click("新对话");
+    await p.getByLabel("消息").fill("请做交付检查");
+    await click("发送");
+    await click("匹配正确");
+    await p.getByText("已标记 · 匹配正确").waitFor();
+    await click("新对话");
+    await p.getByLabel("消息").fill("/交付检查+");
+    await click("/验收清单");
+    assert.equal(await p.getByLabel("消息").inputValue(), "/交付检查+验收清单 ");
+    await p.getByLabel("消息").fill("/交付检查+验收清单 上线方案");
+    await click("发送");
+    await p.getByText(/第 2 . 2 步/).waitFor();
+    await p.locator(".feedback").waitFor();
+    const lastStep = JSON.parse(requests.at(-1).messages.at(-1).content);
+    assert.equal(lastStep.command, "/验收清单");
+    assert.equal(lastStep.arguments, "上线方案");
+    assert.equal(lastStep.previous_result, "已完成");
+    await click("记忆与学习");
+    await click("效果评测");
+    await p.locator(".skill-stats summary").click();
+    await p.locator(".skill-metrics").filter({hasText:"100% · 1/1"}).first().waitFor();
+    assert.match(await p.locator(".skill-stats").innerText(), /3 次 · 自动 1/);
+    await shot("skill-metrics");
     await click("配置检索");
     await p.getByLabel("检索同一智能体和模型的其他会话").check();
     await click("保存检索设置");
@@ -614,6 +972,24 @@ async function run() {
     await p.locator(".modal textarea").fill(JSON.stringify({question:"回复已完成",answer:"已完成"}));
     await click("开始对照评测");
     await p.getByText(/基础 1.1.*学习后 1.1/).waitFor();
+    await click("关闭");
+    await click("任务中心");
+    await shot("task-overview");
+    await checkCenterHeader("tasks");
+    await p.setViewportSize({width:390,height:520});
+    assert(await p.locator(".center").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.equal(await p.locator("header").count(),1);
+    await p.getByRole("button",{name:"管理看板"}).scrollIntoViewIfNeeded();
+    await shot("task-compact-bottom");
+    await p.locator(".center").evaluate(el=>el.scrollTop=0);
+    await p.getByRole("button",{name:"新建任务"}).waitFor();
+    await shot("task-compact");
+    await p.setViewportSize({width:1240,height:824});
+    await click("新建任务");
+    await click("看板作业");
+    await p.getByLabel("交付要求").waitFor();
+    await click("会话任务");
+    await p.getByLabel("任务内容").waitFor();
     await click("关闭");
     await click("任务看板");
     await click("开启后台");
@@ -628,18 +1004,26 @@ async function run() {
       await dialog();
       await p.getByRole("button",{name:"通过验收"}).waitFor({timeout:12000});
       await shot("studio-board");
+      await click("任务概览");
+      await p.getByRole("button",{name:"通过验收"}).waitFor();
+      await shot("task-review");
       await click("通过验收");
+      await p.locator(".task-totals").filter({hasText:"已结束1"}).waitFor();
+      await click("执行记录");
       await p.locator(".board-row small").filter({hasText:"已验收"}).waitFor();
     } else {
       await click("关闭");
     }
-    await click("任务与协作");
+    await click("任务概览");
     await click("新建任务");
     await p.getByLabel("任务内容").fill("汇总今日交付");
     await p.getByLabel("定时执行").check();
     await click("保存计划");
     await dialog();
     await p.getByText("汇总今日交付").waitFor();
+    assert.equal(await p.locator(".section-tabs .selected").innerText(),"任务计划");
+    await click("任务概览");
+    await p.locator(".run-line").filter({hasText:"汇总今日交付"}).click();
     await click("暂停计划");
     await p.getByRole("button",{name:"恢复计划"}).waitFor();
     await p.getByText("单次 · 已暂停").waitFor();
@@ -658,13 +1042,68 @@ async function run() {
     await p.locator(".feedback").waitFor();
     await p.locator(".answer").filter({hasText:"再确认回滚演练结果"}).waitFor();
     await shot("work-team");
-    await click("工作中心");
-    await click("工具连接");
+    await click("任务中心");
+    await click("执行记录");
+    await p.locator(".run-line").filter({hasText:"审查上线风险"}).filter({hasText:"手动任务"}).waitFor();
+    await shot("task-records");
+    await p.locator(".run-line").filter({hasText:"审查上线风险"}).click();
+    await p.getByText("分析师 · 查看协作意见").waitFor();
+    await click("智能体");
+    await click("查看羲和助手的详情");
+    await click("工具与权限");
     await click("配置工具");
+    await p.getByLabel("添加服务").selectOption("json");
+    await p.getByLabel("服务配置").fill(JSON.stringify({mcpServers:{
+      docs:{url:"http://127.0.0.1:"+demo.address().port+"/mcp", headers:{Authorization:"Bearer demo-session"}},
+      offline:{command:"not-a-real-program",args:[]}
+    }}));
+    await click("导入配置");
+    await p.getByText("offline",{exact:true}).waitFor();
+    assert(await p.locator(".mcp-service").last().getByRole("button",{name:"发现工具"}).isDisabled());
+    await click("发现工具");
+    await p.getByText(/测试通过.*2025-06-18/).waitFor();
+    await p.getByLabel(/工具.*echo/).check();
+    assert(!await p.getByLabel("自动调用",{exact:true}).isChecked());
+    await click("重新连接");
+    await p.getByText(/测试通过.*2025-06-18/).waitFor();
+    await shot("work-mcp");
+    await p.setViewportSize({width:390,height:520});
+    assert(await p.locator(".modal").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await p.setViewportSize({width:1240,height:824});
     await p.getByLabel("允许桌面操作").check();
     await click("保存工具权限");
     await dialog();
     await p.getByText("已授权打开指定应用与新建草稿").waitFor();
+    for (const decision of ["拒绝", "允许一次"]) {
+      await click("新对话");
+      await p.getByLabel("消息").fill("执行回显");
+      await click("发送");
+      await p.locator(".mcp-approval pre").filter({hasText:"42"}).waitFor();
+      assert.equal(mcpCalls,0);
+      await click(decision);
+      await p.locator(".answer").filter({hasText:decision==="拒绝"?"未批准":"已收到回显"}).waitFor();
+      const trace = p.locator(".trajectory").last();
+      await trace.locator("summary").click();
+      await trace.getByText(decision==="拒绝"?"已拒绝，未执行":"mcp_docs_echo · 成功",{exact:false}).waitFor();
+      assert(!(await trace.textContent()).includes('"value":42'));
+      const latest = await p.evaluate(async () => (await window.rust({op:"load"})).Ok.learning.main.entries[0]);
+      assert.equal(latest.denied, decision==="拒绝" ? 1 : 0);
+      assert.equal(latest.tool_errors, 0);
+      if (decision==="拒绝") await shot("tool-refusal-trace");
+    }
+    assert.equal(mcpCalls,1);
+    await click("智能体");
+    await click("查看羲和助手的详情");
+    const wasConnected = connections;
+    const preview = p.locator(".capabilities");
+    await preview.locator("summary").click();
+    const savedConfig = await preview.innerText();
+    assert.match(savedConfig, /MCP docs · 上次核对/);
+    assert.match(savedConfig, /docs \/ echo · 逐次审批/);
+    assert.doesNotMatch(savedConfig, /demo-session/);
+    assert.equal(mcpCalls,1);
+    assert.equal(connections,wasConnected);
+    await shot("capabilities");
     await click("消息渠道");
     await click("连接渠道");
     await p.locator(".modal select").selectOption("weixin");
@@ -675,7 +1114,11 @@ async function run() {
     await p.getByLabel("机器人 Webhook 地址").waitFor();
     await click("关闭");
     await p.setViewportSize({width:390,height:520});
-    await click("记忆与技能");
+    await click("打开导航");
+    await click("记忆与学习");
+    await click("效果评测");
+    await p.locator(".skill-stats summary").click();
+    assert(await p.locator(".skill-stats").evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert(await p.locator(".center").evaluate(el=>el.scrollWidth<=el.clientWidth));
     await shot("work-compact");
     await p.setViewportSize({width:1240,height:824});
@@ -696,7 +1139,7 @@ async function run() {
     }
     assert.deepEqual(errors, []);
     console.log(
-      "PASS Xihe learning, feedback, validation, rollback, pause, clear, themes, shortcuts, agent/model switching, skill menu, search, marketplace, plugin invocation, mobile layout, uninstall, memory, reviewed drafts, collaboration, scheduling, desktop permissions and channel configuration",
+      "PASS Xihe sidebar, agent details, avatar, task overview, execution records, agent workspace, document drafts, conflict resolution, Markdown preview, learning, feedback, validation, rollback, pause, clear, themes, shortcuts, agent/model switching, skill menu, per-agent binding, pinned versions, unbinding, publication, export, reimport, update, rollback, search, marketplace, plugin invocation, mobile layout, uninstall, memory, reviewed drafts, collaboration, scheduling, desktop permissions, MCP discovery, single-call approval and channel configuration",
     );
   } catch (e) {
     if (p) {
@@ -708,6 +1151,7 @@ async function run() {
     if (browser) await browser.close();
     server.close();
     demo.close();
+    fs.rmSync(skillTemp, {recursive:true, force:true});
     host.stdin.end();
     host.kill();
   }

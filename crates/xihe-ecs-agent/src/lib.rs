@@ -87,6 +87,7 @@ pub mod agent_runtime;
 pub mod agent_skill;
 #[cfg(feature = "tasks")]
 pub mod agent_tasks;
+pub mod agent_workspace;
 pub mod model_evolution;
 
 pub use crate::ecs_core::{Entity, Shard, World};

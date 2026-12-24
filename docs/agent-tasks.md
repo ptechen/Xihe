@@ -91,7 +91,8 @@ runtime.run(10).await?;
 | `Program::new` 和 `HostCommand::new` | 固定绝对路径、全部参数和超时。模型只能传空对象。临时工作目录和 HOME，清空继承环境，标准输出上限 256 KiB。非零退出码可作为诊断证据，验收时明确检查 `/exit` 和 `/stdout`。 |
 | `WebSearch::new` | 选择 HTTPS 或 127.0.0.1 HTTP 的 JSON 搜索端点及查询参数名。查询经审批，不跟随重定向。 |
 | `BrowserPage::new` | 登记 Chromium 路径、工具别名与固定页面。每次在新配置下执行脚本并导出 DOM。只提供页面读取。 |
-| `McpClient::connect` | 启动受信 stdio 服务并分页列出工具。显式 `register` 到无冲突别名，只有宿主能标记只读。支持文本及结构化结果。断连、超时或取消在途调用后不重放，调用 `reconnect` 时复核完整工具定义。 |
+| `McpClient::connect` | 通过 stdio 启动受信程序。`Program::with_env` 只传递明确设置的环境变量，保留临时 HOME。 |
+| `McpClient::connect_http` | 通过 `McpHttp::new` 指定 HTTPS 或回环 HTTP 地址及超时。支持 JSON、SSE、会话 ID、结束会话和服务端心跳。请求不跟随重定向。 |
 
 ```rust
 use std::time::Duration;
@@ -107,7 +108,23 @@ let client = McpClient::connect(Program::new(mcp_binary, vec![], Duration::from_
 client.register(&mut tools, "xihe_validate_graph", "planner", true)?;
 ```
 
-客户端实现 MCP 2025-06-18 的 [初始化](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) 和 [工具调用](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) 子集。单个会话串行处理请求。宿主应审查描述和参数定义，把网页、工具返回和技能说明都当成外部数据。
+客户端默认用 `initialize` 请求 `2025-11-25`，也接受 `2025-06-18`、`2025-03-26`、`2024-11-05`。服务明确不支持该方法或版本时可转入 [server/discover](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)。可以直接用 `discover` 或 `discover_http` 选择 `2026-07-28`。不支持旧版独立的 HTTP+SSE 双端点。
+
+```rust
+let endpoint = McpHttp::new("https://example.com/mcp", Duration::from_secs(20))?
+    .with_header("Authorization", &format!("Bearer {token}"))?;
+let client = McpClient::connect_http(endpoint).await?;
+for item in client.items() {
+    println!("{:?} {}", item.kind, item.descriptor.name);
+}
+// 只注册一个已审查的 URI。模型无法替换成其他 URI。
+client.register_item(&mut tools, McpKind::Resource, "docs://guide", "read_guide", false)?;
+let progress = client.progress();
+```
+
+`descriptors()` 仅返回工具，`items()` 同时返回资源、提示模板和原始定义。用 `register` 注册工具，或用 `register_item` 绑定特定类型和名称。只有宿主可以授予只读信任。提示模板以工具结果形式返回，不提升到系统指令。文本、结构化数据和混合内容均可读取，资源链接不会自动访问。单帧最高 256 KiB，目录最多 256 项，各类最多 16 页。
+
+单个会话串行调用。服务发来 `ping` 时客户端主动回复，`progress()` 可订阅进度。匹配请求 ID 的 JSON-RPC 错误只结束当次请求。目录变更触发下次派发前复查，新增项目不会自动获权。可调用 `check_idle` 检查闲置连接，空闲断线时按版本和完整目录重连。超时、取消或在途断连后，先核对外部结果，再显式调用 `reconnect`。任何重连都不会重放工具调用。
 
 命令和浏览器仍以当前系统用户运行。工作目录和新浏览器配置无法隔离宿主文件、子进程、页面重定向或子资源网络。需要强隔离时在容器、独立账号或受限网络中运行。对有外部副作用的操作，超时和进程退出都可能发生在外部写入之后。
 

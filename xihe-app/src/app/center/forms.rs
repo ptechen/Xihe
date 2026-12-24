@@ -9,15 +9,17 @@ pub(super) fn write(ui: Ui, e: Knowledge) -> impl IntoView {
     });
     let pin = RwSignal::new(e.pinned);
     let skill = e.skill;
+    let allowed = RwSignal::new(e.allowed.join(" "));
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
-            ui.desk(DeskAction::Write{id:e.id.clone(),title:title.get_untracked(),body:body.get_untracked(),skill,pinned:pin.get_untracked()})
+            ui.desk(DeskAction::Write{id:e.id.clone(),title:title.get_untracked(),body:body.get_untracked(),skill,allowed:allowed.get_untracked().split_whitespace().map(String::from).collect(),pinned:pin.get_untracked()})
         }>
         <label>{if skill{"技能名"}else{"记忆标题"}}<input required maxlength="48" prop:value=title.get_untracked()
             placeholder=if skill{"例如 评审报告"}else{"例如 项目约定"} on:input=move|ev|title.set(event_target_value(&ev))/></label>
         <label>{if skill{"适用场景与步骤"}else{"记忆内容"}}<textarea required rows=6 prop:value=body.get_untracked() on:input=move|ev|body.set(event_target_value(&ev))></textarea></label>
-        {if skill{view!{<small>"可通过 /技能名 调用，或由智能体按相关性引用。技能只能提供文字指引。"</small>}.into_any()}
+        {if skill{view!{<label>"允许的工具"<input placeholder="工具名以空格分隔，留空只用文本" prop:value=allowed.get_untracked() on:input=move|e|allowed.set(event_target_value(&e))/></label>
+                <small>"可通过 /技能名 参数 调用，也会按相关性引用。仅可使用已授权的工具。"</small>}.into_any()}
             else{view!{<label class="inline"><input type="checkbox" prop:checked=e.pinned on:change=move|ev|pin.set(event_target_checked(&ev))/>"优先引用这条记忆"</label>}.into_any()}}
         <small>"保存后立即生效。引用的内容会发给当前模型，请勿填写凭据。"</small>
         <button class="primary save" disabled=move||ui.pending.get()>"保存并启用"</button>
@@ -82,48 +84,18 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
 
 pub(super) fn connect(ui: Ui) -> impl IntoView {
     let c = ui.board().connections;
+    let servers = mcp::Servers::new(c.mcp_servers());
     let nodes = RwSignal::new(c.nodes.join("\n"));
-    let entry = RwSignal::new(c.entry);
-    let catalog = RwSignal::new(c.tools.clone());
-    let picked = RwSignal::new(c.tools);
     let page = RwSignal::new(c.page);
     let steps = RwSignal::new(c.steps);
     let desktop = RwSignal::new(c.desktop);
-    let probe = move |_| {
-        ui.pending.set(true);
-        ui.error.set(String::new());
-        spawn_local(async move {
-            match call::<Vec<RemoteTool>>(Request::ProbeMcp {
-                entry: entry.get_untracked(),
-            })
-            .await
-            {
-                Ok(list) => {
-                    picked.update(|v| v.retain(|t| list.contains(t)));
-                    catalog.set(list);
-                }
-                Err(e) => ui.error.set(e),
-            }
-            ui.pending.set(false);
-        });
-    };
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
-            let connections=Connections{nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),entry:entry.get_untracked(),tools:picked.get_untracked(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked()};
+            let connections=Connections{nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),servers:servers.saved(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked(),..Default::default()};
             ui.desk(DeskAction::Connect{connections});
         }>
-            <label>"MCP 服务入口"<input disabled=move||ui.pending.get() placeholder="/独立目录/server.mjs" prop:value=entry.get_untracked()
-                on:input=move|e|{entry.set(event_target_value(&e));catalog.set(vec![]);picked.set(vec![])}/></label>
-            <small>"发现工具会启动本机 Node.js 标准输入输出服务。只使用可信的独立目录，服务可读取该目录。清空路径可断开。"</small>
-            <button type="button" class="probe" disabled=move||ui.pending.get()||entry.get().is_empty() on:click=probe>"发现工具"</button>
-            {move||catalog.get().into_iter().map(|tool|{
-                let key=tool.clone();
-                let value=tool.clone();
-                view!{<label class="inline"><input type="checkbox" prop:checked=move||picked.with(|p|p.contains(&key))
-                    on:change=move|e|picked.update(|p|if event_target_checked(&e){p.push(value.clone())}else{p.retain(|t|t!=&value)})/>
-                    {format!("{} · {}",tool.name,tool.description)}</label>}
-            }).collect_view()}
+            {servers.editor(ui)}
             <label>"设备节点（每行一个 SSH 别名）"<textarea rows=2 placeholder="office-mac" prop:value=nodes.get_untracked() on:input=move|e|nodes.set(event_target_value(&e))></textarea></label>
             <small>"仅授权已核对主机密钥的设备。允许对话经 SSH 调用节点的状态、只读资料和问答。远端需安装 xihe-node。"</small>
             <label>"浏览器允许访问的页面"<input placeholder="https://example.com/" prop:value=page.get_untracked() on:input=move|e|page.set(event_target_value(&e))/></label>
@@ -133,7 +105,7 @@ pub(super) fn connect(ui: Ui) -> impl IntoView {
             </Show>
             <label class="inline"><input type="checkbox" prop:checked=desktop.get_untracked() on:change=move|e|desktop.set(event_target_checked(&e))/>"允许桌面操作"</label>
             <small>"仅在手动任务和对话中允许打开计算器、日历、访达、文本编辑，或新建纯文本草稿。保存后模型可直接调用选中的工具。"</small>
-            <button class="primary save" disabled=move||ui.pending.get()||(!entry.get().is_empty()&&picked.get().is_empty())>"保存工具权限"</button>
+            <button class="primary save" disabled=move||ui.pending.get()>"保存工具权限"</button>
         </form>
     }
 }
@@ -231,7 +203,7 @@ pub(super) fn evaluate(ui: Ui) -> impl IntoView {
           <label>"评测题（每行一个 JSON，最多 8 题）"<textarea rows=4 required disabled=move||ui.pending.get()
             placeholder=r#"{"question":"预发布环境的标记颜色？","answer":"蓝色"}"#
             on:input=move|e|{data.set(event_target_value(&e));results.set(vec![])}></textarea></label>
-          <small>"每题向当前模型发两次请求，比较仅用角色指令和加入学习提示、相关记忆与技能后的答案。可能产生费用。标准答案只在本机作精确匹配，不执行本机工具、不记录学习。"</small>
+          <small>"每题向当前模型发两次请求，比较仅用工作空间角色设定和加入学习提示、相关记忆与技能后的答案。可能产生费用。标准答案只在本机作精确匹配，不执行本机工具、不记录学习。"</small>
           <button disabled=move||ui.pending.get() class="primary save">{move||if ui.pending.get(){"正在评测…"}else{"开始对照评测"}}</button>
           {move||{
               let items=results.get();

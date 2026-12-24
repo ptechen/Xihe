@@ -60,45 +60,25 @@ impl Host {
 
 #[derive(Default)]
 pub(crate) struct Toolbox {
-    pub prompt: String,
     pub descriptors: Vec<ToolDescriptor>,
     pub(super) extras: connections::ExtraTools,
     handlers: HashMap<String, usize>,
     hosts: Vec<Host>,
-    roots: HashMap<String, PathBuf>,
+    pub(super) readers: xihe_ecs_agent::ToolRegistry,
+    pub(super) scripts: HashMap<String, skills::FixedScript>,
 }
 
 impl Toolbox {
-    pub async fn load(
-        market: &Market,
-        addons: &[(Addon, Value)],
-        agent: &str,
-        text: &str,
-    ) -> Result<Self> {
+    pub async fn load(market: &Market, addons: &[(Addon, Value)], agent: &str) -> Result<Self> {
         let mut tools = Self::default();
         for (addon, config) in addons {
-            let package = market.package(&addon.id)?;
-            if !package.missing.is_empty() {
-                return Err(format!(
-                    "{} 缺少 {}",
-                    package.id,
-                    package.missing.join("、")
-                ));
+            if !addon.executable
+                || !addon.missing.is_empty()
+                || (addon.restricted && addon.tools.is_empty())
+            {
+                continue;
             }
-            for skill in package.skills {
-                let direct = text.split_whitespace().next() == Some(&format!("/{}", skill.name));
-                if (skill.manual && !direct) || !skill.missing.is_empty() {
-                    continue;
-                }
-                let name = skill.name;
-                if tools.roots.insert(name.clone(), skill.root).is_some() {
-                    return Err(format!("技能名称重复，{name}"));
-                }
-                tools.prompt.push_str(&format!("\n\n技能 /{name}（{}）。仅在适用时使用。可用 read_skill_file 读取本技能附带的文本资料。\n{}",skill.description,skill.instructions.replace("{baseDir}",".")));
-                if tools.prompt.len() > 96000 {
-                    return Err("启用的技能正文过长，请停用部分技能".into());
-                }
-            }
+            let package = market.verified_plugin(addon)?;
             if package.entries.is_empty() {
                 continue;
             }
@@ -107,7 +87,7 @@ impl Toolbox {
                     .node
                     .clone()
                     .ok_or("工具插件需要 Node.js 24 或更高版本")?,
-                dir: market.root.join("packages").join(&addon.id),
+                dir: market.root.join("packages").join(addon.version_id()),
                 options: json!({"id":package.id,"config":config,"entries":package.entries,"agent":agent,"sdk":market.sdk()}),
             };
             let descriptors: Vec<ToolDescriptor> = serde_json::from_value(host.call(None).await?)
@@ -116,6 +96,9 @@ impl Toolbox {
                 return Err(format!("{} 没有注册可用的 Agent 工具", package.id));
             }
             for tool in descriptors {
+                if addon.restricted && !addon.tools.contains(&tool.name) {
+                    continue;
+                }
                 if tool.name == "read_skill_file"
                     || tools
                         .handlers
@@ -128,36 +111,37 @@ impl Toolbox {
             }
             tools.hosts.push(host);
         }
-        if !tools.roots.is_empty() {
-            tools.descriptors.push(
-                ToolDescriptor::new(
-                    "read_skill_file",
-                    "按技能名和相对路径读取附带的文本参考资料",
-                )
-                .with_string_arg("skill", "技能名", true)
-                .with_string_arg("path", "相对路径", true),
-            );
-        }
         Ok(tools)
     }
     pub async fn execute(&self, call: &ToolCall) -> Result<Value> {
+        if self.scripts.contains_key(&call.name) {
+            return Err("技能脚本需要单次审批".into());
+        }
+        if self.route(&call.name).is_some_and(|r| !r.automatic) {
+            return Err("此 MCP 调用需要本次审批".into());
+        }
+        self.execute_approved(call).await
+    }
+
+    pub(crate) async fn execute_approved(&self, call: &ToolCall) -> Result<Value> {
+        if !self.descriptors.iter().any(|t| t.name == call.name) {
+            return Err("本轮未授权此工具".into());
+        }
         if call.name == "read_skill_file" {
-            let name = call.arguments["skill"].as_str().ok_or("缺少技能名")?;
-            let root = self.roots.get(name).ok_or("当前智能体未启用此技能")?;
-            let file = call.arguments["path"].as_str().ok_or("缺少相对路径")?;
-            if Path::new(file).is_absolute()
-                || file.split('/').any(|s| s.starts_with('.') && s != ".")
-            {
-                return Err("仅可读取技能内的公开资料".into());
-            }
-            let path = inside(root, file)?;
-            let meta = fs::metadata(&path).map_err(|_| "文件不存在")?;
-            if !meta.is_file() || meta.len() > 65536 {
-                return Err("参考文件过大或不是文本文件".into());
-            }
-            return fs::read_to_string(path)
-                .map(Value::String)
-                .map_err(|_| "无法读取参考文件".into());
+            let ctx = xihe_ecs_agent::ToolContext::new(xihe_ecs_agent::Entity::from_raw(0, 1));
+            let result = self
+                .readers
+                .execute(&ctx, call)
+                .await
+                .map_err(|e| e.to_string())?;
+            return if result.ok {
+                Ok(result.payload)
+            } else {
+                Err(result.text)
+            };
+        }
+        if let Some(script) = self.scripts.get(&call.name) {
+            return Self::run_script(script, call).await;
         }
         if let Some(outcome) = self.extras.invoke(call).await {
             return outcome;

@@ -1,0 +1,162 @@
+use super::{Menu, Ui};
+use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Route {
+    Chat,
+    Overview,
+    Board,
+    Plans,
+    Runs,
+    Agents,
+    Profile,
+    Workspace,
+    Skills,
+    Tools,
+    Channels,
+    Memory,
+    SharedMemory,
+    Journal,
+    Learning,
+    Review,
+    Evaluation,
+    Market,
+    Models,
+}
+
+use Route::*;
+
+impl Route {
+    pub const SIDEBAR: [(Self, &'static str, &'static str); 6] = [
+        (Chat, "对话", "chat"),
+        (Overview, "任务中心", "bolt"),
+        (Agents, "智能体", "bot"),
+        (Memory, "记忆与学习", "brain"),
+        (Market, "扩展市场", "store"),
+        (Models, "模型服务", "layers"),
+    ];
+
+    pub fn section(self) -> Self {
+        match self {
+            Overview | Board | Plans | Runs => Overview,
+            Agents | Profile | Workspace | Skills | Tools | Channels => Agents,
+            Memory | SharedMemory | Journal | Learning | Review | Evaluation => Memory,
+            Chat | Market | Models => self,
+        }
+    }
+
+    pub fn is_editor(self) -> bool {
+        matches!(self, Workspace | SharedMemory | Journal)
+    }
+
+    pub fn illustration(self) -> Option<impl IntoView> {
+        let name = match self.section() {
+            Overview => "tasks",
+            Memory => "memory",
+            Agents if self == Agents => "agents",
+            Models => "models",
+            _ => return None,
+        };
+        Some(view! {
+            <div class="service-art" aria-hidden="true">
+                <img class="ember" src=format!("public/illustrations/{name}-ember.svg") alt=""/>
+                <img class="silver" src=format!("public/illustrations/{name}-silver.svg") alt=""/>
+            </div>
+        })
+    }
+
+    fn tabs(self) -> &'static [(Self, &'static str)] {
+        match self.section() {
+            Overview => &[
+                (Overview, "任务概览"),
+                (Board, "任务看板"),
+                (Plans, "任务计划"),
+                (Runs, "执行记录"),
+            ],
+            Agents => &[
+                (Profile, "基本信息"),
+                (Workspace, "工作空间"),
+                (Skills, "技能与插件"),
+                (Tools, "工具与权限"),
+                (Channels, "消息渠道"),
+            ],
+            Memory => &[
+                (Memory, "记忆"),
+                (Journal, "每日日志"),
+                (Learning, "学习记录"),
+                (Review, "待审核"),
+                (Evaluation, "效果评测"),
+            ],
+            _ => &[],
+        }
+    }
+
+    pub fn navigation(self, ui: Ui) -> impl IntoView {
+        let selected = if self == SharedMemory { Memory } else { self };
+        request_animation_frame(|| {
+            if let Ok(Some(tab)) = document().query_selector(".section-tabs .selected")
+                && let Some(row) = tab.parent_element()
+                && let Some(tab) = tab.dyn_ref::<web_sys::HtmlElement>()
+                && tab.offset_left() + tab.offset_width() > row.client_width()
+            {
+                row.set_scroll_left(
+                    tab.offset_left() - (row.client_width() - tab.offset_width()) / 2,
+                );
+            }
+        });
+        view! {
+            <div class="section-tabs" role="group" aria-label="页面导航">
+                {self.tabs().iter().copied().map(|(page, title)|view!{
+                    <button class:selected=selected==page aria-current=(selected==page).then_some("page")
+                        on:click=move|_|ui.goto(page)>{title}
+                        {(page==Review).then(||view!{ {move||{
+                            let agent = ui.current();
+                            let n=ui.state.with(|s|s.data.desk(&agent.id,&agent.model)
+                                .map_or(0,|d|d.entries.iter().filter(|e|!e.pending.is_empty()).count()));
+                            (n>0).then(||view!{<small aria-label="待审核数量">{n}</small>})
+                        }} })}
+                    </button>
+                }).collect_view()}
+            </div>
+        }
+    }
+}
+
+pub(super) trait Navigate {
+    fn goto(self, page: Route);
+    fn detail(self, agent: String, page: Route);
+}
+
+impl Navigate for Ui {
+    fn goto(self, page: Route) {
+        self.menu.set(Menu::Closed);
+        self.files.focus.set(false);
+        self.files.prepare(page);
+        self.page.set(page);
+        self.mobile.set(false);
+        self.error.set(String::new());
+    }
+
+    fn detail(self, agent: String, page: Route) {
+        self.choose(agent);
+        self.goto(page);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sections_own_their_tabs_and_editors() {
+        for (section, _, _) in Route::SIDEBAR {
+            assert_eq!(section.section(), section);
+            for (tab, _) in section.tabs() {
+                assert_eq!(tab.section(), section);
+            }
+        }
+        assert_eq!(SharedMemory.section(), Memory);
+        assert_eq!(Workspace.section(), Agents);
+        assert_eq!(Journal.section(), Memory);
+    }
+}

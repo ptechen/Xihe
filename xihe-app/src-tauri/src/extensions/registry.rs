@@ -260,9 +260,7 @@ impl Packages for Market {
             "ClawHub"
         }
         .into();
-        if !pkg.entries.is_empty() && self.node.is_none() {
-            pkg.missing.push("Node.js".into())
-        }
+
         fs::write(
             dir.path().join("location"),
             root.strip_prefix(dir.path())
@@ -271,13 +269,14 @@ impl Packages for Market {
                 .as_bytes(),
         )
         .map_err(|e| e.to_string())?;
-        let addon = Addon {
+        let mut addon = Addon {
             id,
-            info: pkg.info,
-            skills: pkg.skills.iter().map(|s| s.name.clone()).collect(),
-            tools: pkg.declared,
-            missing: pkg.missing,
+            info: pkg.info.clone(),
+            tools: pkg.declared.clone(),
+            ..Default::default()
         };
+        self.index_package(&mut addon, pkg)?;
+        addon.check_script_modules().await;
         Ok(Installation { addon, dir })
     }
 }

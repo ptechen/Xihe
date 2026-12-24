@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="454" height="174" viewBox="0 0 454 174" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<defs>
+  <linearGradient id="memorySrim" x2="1" y2="1"><stop offset="0%" stop-color="#e9360e"/><stop offset="20%" stop-color="#ff6334"/><stop offset="40%" stop-color="#f75b36"/><stop offset="60%" stop-color="#e9360e"/><stop offset="80%" stop-color="#ff6334"/><stop offset="100%" stop-color="#e9360e"/></linearGradient>
+  <linearGradient id="memorySmetal" x2="1" y2="0.3"><stop offset="0%" stop-color="#fff8f3"/><stop offset="25%" stop-color="#ffac8e"/><stop offset="50%" stop-color="#ffe4d9"/><stop offset="75%" stop-color="#f77347"/><stop offset="100%" stop-color="#ffeadd"/></linearGradient>
+  <linearGradient id="memorySframe" x2="0.32" y2="1"><stop offset="0%" stop-color="#ffd8c5"/><stop offset="25%" stop-color="#fff"/><stop offset="50%" stop-color="#fff7f3"/><stop offset="75%" stop-color="#ffdccb"/><stop offset="100%" stop-color="#ff9a71"/></linearGradient>
+  <linearGradient id="memorySink" x2="0.12" y2="1"><stop offset="0%" stop-color="#e7360e"/><stop offset="50%" stop-color="#fd4716"/><stop offset="100%" stop-color="#ff7238"/></linearGradient>
+  <linearGradient id="memorySside" x2="1" y2="0.08"><stop offset="0%" stop-color="#ff9675"/><stop offset="25%" stop-color="#fff1eb"/><stop offset="50%" stop-color="#fff"/><stop offset="75%" stop-color="#ffd6c7"/><stop offset="100%" stop-color="#ffb697"/></linearGradient>
+  <radialGradient id="memorySbloom"><stop stop-color="#f98156" stop-opacity="0.28"/><stop offset="1" stop-color="#c8512b" stop-opacity="0"/></radialGradient>
+  <radialGradient id="memorySpulse"><stop stop-color="#ff6334" stop-opacity="0.64"/><stop offset="1" stop-color="#f98156" stop-opacity="0"/></radialGradient>
+  <radialGradient id="memorySmist"><stop stop-color="#fff" stop-opacity="1"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="memorySwire" x1="0" x2="1"><stop stop-color="#f75b36"/><stop offset=".62" stop-color="#f75b36" stop-opacity=".7"/><stop offset="1" stop-color="#e9360e" stop-opacity="0"/></linearGradient>
+  <mask id="memorySfade"><ellipse cy="89" rx="228" ry="87" fill="url(#memorySmist)"/></mask>
+  <pattern id="memorySgrid" width="44" height="24" patternUnits="userSpaceOnUse">
+    <path d="M0 0 44 24M0 24 44 0" stroke="#f75b36" stroke-opacity=".32" stroke-width=".6"/>
+    <circle cx="22" cy="12" r="1" fill="#f75b36"/>
+  </pattern>
+  <g id="memorySled"><circle r="10" fill="url(#memorySpulse)" opacity=".68"/><circle r="1.7" fill="#ff6334"/><circle r=".8" fill="white"/></g>
+</defs>
+<g transform="translate(227 0)">
+<ellipse cy="92" rx="191" ry="79" fill="url(#memorySbloom)" opacity=".62"/>
+<path d="M-227 0H227V174H-227Z" mask="url(#memorySfade)" fill="url(#memorySgrid)" opacity=".87"/>
+<g><path d="M38 36H78L100 24H147" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(78 36) scale(0.72)"/>
+    <path d="M36 53H97L113 44H165" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(113 44) scale(0.86)"/>
+    <path d="M36 68H80L98 78H141L165 65H202" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(141 78) scale(0.74)"/>
+    <path d="M32 82H61L104 105H174" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(104 105) scale(0.89)"/>
+    <path d="M54 121H97L117 132H154" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(117 132) scale(0.58)"/></g>
+<g transform="scale(-1 1)"><path d="M38 36H78L100 24H147" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(78 36) scale(0.72)"/>
+    <path d="M36 53H97L113 44H165" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(113 44) scale(0.86)"/>
+    <path d="M36 68H80L98 78H141L165 65H202" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(141 78) scale(0.74)"/>
+    <path d="M32 82H61L104 105H174" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(104 105) scale(0.89)"/>
+    <path d="M54 121H97L117 132H154" stroke="url(#memorySwire)" stroke-width=".95" opacity=".88"/><use href="#memorySled" transform="translate(117 132) scale(0.58)"/></g>
+<ellipse cy="137" rx="122" ry="36" fill="url(#memorySbloom)"/>
+<g transform="translate(0 142)">
+  <ellipse rx="87" ry="15" stroke="#f75b36" stroke-width=".8" stroke-dasharray="1 4" opacity=".52"/>
+  <ellipse rx="73" ry="12" stroke="url(#memorySrim)" stroke-width=".85" opacity=".68"/>
+  <ellipse rx="54" ry="7.5" stroke="#f75b36" stroke-width=".65" opacity=".52" fill="url(#memorySbloom)"/>
+  <ellipse rx="40" ry="7.5" opacity=".8" fill="url(#memorySpulse)"/>
+  <use href="#memorySled" transform="translate(-73 0) scale(0.72)"/><use href="#memorySled" transform="translate(73 0) scale(0.72)"/>
+</g>
+<defs>
+  <linearGradient id="memorySleaf" x2="0.14" y2="1"><stop offset="0%" stop-color="#fff"/><stop offset="25%" stop-color="#fff7ee"/><stop offset="50%" stop-color="#fff"/><stop offset="75%" stop-color="#ffe1d5"/><stop offset="100%" stop-color="#ffb297"/></linearGradient>
+  <linearGradient id="memorySmind" x2="0.4" y2="1"><stop offset="0%" stop-color="#ffe0cf"/><stop offset="33%" stop-color="#fff8f3"/><stop offset="67%" stop-color="#fff"/><stop offset="100%" stop-color="#ffefe7"/></linearGradient>
+  <path id="memorySlobe" d="M3 33C3 17 24 15 28 29C37 28 45 36 43 46C56 51 54 70 44 74C44 83 37 89 28 89C22 99 3 97 3 83Z"/>
+</defs>
+<g><g><path d="M0 117C13 105 38 106 59 105L77 129Q80 133 76 135C45 135 25 136 7 145L0 146Z" fill="url(#memorySside)" stroke="url(#memorySrim)" stroke-width="1.35"/>
+  <path d="M0 117C14 106 39 105 59 104L77 129Q78 131 76 132Q31 131 4 143L0 144Z" fill="url(#memorySframe)" stroke="url(#memorySrim)" stroke-width="1.3"/>
+  <path d="M0 115C13 105 35 105 56 102L71 124V130C49 130 18 134 0 142Z" fill="url(#memorySside)" stroke="url(#memorySrim)" stroke-width="1.1"/>
+  <path d="M0 140Q25 128 70 128M0 136Q29 125 70 125" stroke="#f75b36" stroke-width=".96" opacity=".78"/>
+  <path d="M0 112Q18 99 55 99L71 124Q29 121 0 136Z" fill="url(#memorySleaf)" stroke="url(#memorySrim)" stroke-width="1.1"/>
+  <path d="M0 110Q15 96 49 96L64 119Q20 117 0 136Z" fill="url(#memorySleaf)" stroke="url(#memorySrim)" stroke-width="1.2"/>
+  <path d="M0 110Q16 94 46 94L58 114Q26 111 0 136Z" fill="url(#memorySleaf)" stroke="url(#memorySrim)" stroke-width="1.15"/>
+  <path d="M11.5 107Q23 100 42 99M13 111Q27 103 45 103M14.5 115Q24 109 37.5 107.7" stroke="#e9360e" stroke-width="1.4" opacity=".55"/>
+  <path d="M4 134Q23 116 62 118" stroke="#ff6334" stroke-width=".9" opacity=".6"/></g>
+<g transform="scale(-1 1)"><path d="M0 117C13 105 38 106 59 105L77 129Q80 133 76 135C45 135 25 136 7 145L0 146Z" fill="url(#memorySside)" stroke="url(#memorySrim)" stroke-width="1.35"/>
+  <path d="M0 117C14 106 39 105 59 104L77 129Q78 131 76 132Q31 131 4 143L0 144Z" fill="url(#memorySframe)" stroke="url(#memorySrim)" stroke-width="1.3"/>
+  <path d="M0 115C13 105 35 105 56 102L71 124V130C49 130 18 134 0 142Z" fill="url(#memorySside)" stroke="url(#memorySrim)" stroke-width="1.1"/>
+  <path d="M0 140Q25 128 70 128M0 136Q29 125 70 125" stroke="#f75b36" stroke-width=".96" opacity=".78"/>
+  <path d="M0 112Q18 99 55 99L71 124Q29 121 0 136Z" fill="url(#memorySleaf)" stroke="url(#memorySrim)" stroke-width="1.1"/>
+  <path d="M0 110Q15 96 49 96L64 119Q20 117 0 136Z" fill="url(#memorySleaf)" stroke="url(#memorySrim)" stroke-width="1.2"/>
+  <path d="M0 110Q16 94 46 94L58 114Q26 111 0 136Z" fill="url(#memorySleaf)" stroke="url(#memorySrim)" stroke-width="1.15"/>
+  <path d="M11.5 107Q23 100 42 99M13 111Q27 103 45 103M14.5 115Q24 109 37.5 107.7" stroke="#e9360e" stroke-width="1.4" opacity=".55"/>
+  <path d="M4 134Q23 116 62 118" stroke="#ff6334" stroke-width=".9" opacity=".6"/></g></g>
+<path d="M-7 145Q0 149 7 145L5 140Q0 143-5 140Z" fill="url(#memorySmetal)" stroke="url(#memorySrim)"/>
+<path d="M0 110V136" stroke="#ff6334" stroke-width="2"/>
+<ellipse cy="115" rx="27" ry="23" fill="url(#memorySbloom)"/>
+<ellipse cy="114" rx="12" ry="17" fill="url(#memorySpulse)" opacity=".8"/>
+<path d="M0 85V116" stroke="url(#memorySink)" stroke-width="1.3" stroke-dasharray="2 4"/>
+<ellipse cy="57" rx="83" ry="57" fill="url(#memorySbloom)" opacity=".72"/>
+<g transform="translate(0 -3) scale(.968 .958)">
+  <g><use href="#memorySlobe" transform="translate(.3 2.5)" stroke="url(#memorySrim)" fill="url(#memorySside)" stroke-width="1"/>
+    <use href="#memorySlobe" stroke="url(#memorySrim)" fill="url(#memorySmind)" stroke-width="1.95"/>
+    <path d="M6.5 34C6.5 23 20 19 24.5 29M36 33Q42 37 40.5 46M46 52Q52 61 45 69" stroke="#f75b36" opacity=".7" stroke-width="1"/>
+    <path d="M28 29Q30 34 27 38M43 46Q38 44 34 46M44 74Q41 76 36 76M28 89Q30 85 29 82" stroke="url(#memorySrim)" stroke-width="1.8"/>
+    <path d="M16 36V45L26 55H37M3.5 55H12L23 66V75L18 80M3 70L12 79V105L6 112V122" stroke="url(#memorySink)" stroke-width="1.85"/>
+    <path d="M25 66H35L40 61" stroke="#f75b36" stroke-width="1.3" opacity=".8"/>
+    <g transform="translate(16 36) scale(0.9)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g><g transform="translate(37 55) scale(1)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g><g transform="translate(19 79) scale(0.8)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g><g transform="translate(23 66) scale(0.77)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g>
+    <use href="#memorySled" transform="translate(12 100) scale(0.95)"/></g>
+<g transform="scale(-1 1)"><use href="#memorySlobe" transform="translate(.3 2.5)" stroke="url(#memorySrim)" fill="url(#memorySside)" stroke-width="1"/>
+    <use href="#memorySlobe" stroke="url(#memorySrim)" fill="url(#memorySmind)" stroke-width="1.95"/>
+    <path d="M6.5 34C6.5 23 20 19 24.5 29M36 33Q42 37 40.5 46M46 52Q52 61 45 69" stroke="#f75b36" opacity=".7" stroke-width="1"/>
+    <path d="M28 29Q30 34 27 38M43 46Q38 44 34 46M44 74Q41 76 36 76M28 89Q30 85 29 82" stroke="url(#memorySrim)" stroke-width="1.8"/>
+    <path d="M16 36V45L26 55H37M3.5 55H12L23 66V75L18 80M3 70L12 79V105L6 112V122" stroke="url(#memorySink)" stroke-width="1.85"/>
+    <path d="M25 66H35L40 61" stroke="#f75b36" stroke-width="1.3" opacity=".8"/>
+    <g transform="translate(16 36) scale(0.9)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g><g transform="translate(37 55) scale(1)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g><g transform="translate(19 79) scale(0.8)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g><g transform="translate(23 66) scale(0.77)"><circle r="7" fill="url(#memorySpulse)" opacity=".52"/><circle r="3.25" fill="#ffe3d8" stroke="url(#memorySink)" stroke-width="1.65"/><circle r="1.05" fill="#fff9f3"/></g>
+    <use href="#memorySled" transform="translate(12 100) scale(0.95)"/></g>
+</g>
+<use href="#memorySled" transform="translate(0 116) scale(1.5)"/>
+<use href="#memorySled" transform="translate(48 94) scale(0.68)"/>
+<use href="#memorySled" transform="translate(-48 94) scale(0.68)"/>
+</g>
+</svg>

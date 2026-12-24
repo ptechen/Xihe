@@ -120,11 +120,65 @@ fn heading(item: &Listing, installed: bool) -> impl IntoView + use<> {
     }
 }
 
-fn installed(ui: Ui, addon: Addon) -> impl IntoView {
-    let enable = !ui.current().addons.contains(&addon.id);
+pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
+    let id = global.id.clone();
+    let binding = agent.bindings.get(&id);
+    let bound = binding.is_some();
+    let enable = !agent.addons.contains(&id);
+    let pinned = binding.map(|b| b.version.as_str()).unwrap_or("");
+    let Some(addon) = ui.state.with(|s| s.data.version(&id, pinned).cloned()) else {
+        return view!{<div class="item card installed"><b>{global.info.name}</b><p>"绑定的版本不可用"</p>
+          <button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(id.clone()))>"移除绑定"</button></div>}.into_any();
+    };
     let entry = addon.clone();
-    let id = addon.id.clone();
-    let label = addon.info.name.clone();
+    let version = skills::version(&addon);
+    let other = addon.version_id() != global.version_id();
+    let status = if !bound {
+        "未绑定"
+    } else if enable {
+        "已停用"
+    } else {
+        "已启用"
+    };
+    let details = id.clone();
+    let settings = id.clone();
+    let remove = id.clone();
+    let owner = agent.id.clone();
+    let tools = binding
+        .and_then(|b| b.registered.as_ref())
+        .unwrap_or(&addon.tools)
+        .iter()
+        .map(|tool| {
+            if binding.is_some_and(|b| b.settings.blocked_tools.contains(tool)) {
+                format!("{tool}（已关闭）")
+            } else {
+                tool.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    let names = addon
+        .index
+        .iter()
+        .map(|i| {
+            let suffix = if binding
+                .and_then(|b| b.settings.skills.get(&i.name))
+                .is_some_and(|s| s.disabled)
+            {
+                "（已关闭）"
+            } else if i.hidden {
+                "（无手动命令）"
+            } else {
+                ""
+            };
+            format!("/{}{suffix}", i.name)
+        })
+        .collect::<Vec<_>>();
+    let issues = addon
+        .index
+        .iter()
+        .filter(|i| !i.missing.is_empty())
+        .map(|i| format!("/{} 缺少 {}", i.name, i.missing.join("、")))
+        .collect::<Vec<_>>();
     let missing = !addon.missing.is_empty();
     let title = heading(&addon.info, true);
     view! {
@@ -132,21 +186,31 @@ fn installed(ui: Ui, addon: Addon) -> impl IntoView {
         <div class="cardhead">{title}
           <button class="get" class:enabled=!enable disabled=missing&&enable on:click=move|_|{
             if enable&&entry.info.plugin{ui.edit(Edit::Enable(entry.clone()))}
-            else{ui.apply(Request::Toggle{agent:ui.agent.get_untracked(),id:entry.id.clone(),enable})}
+            else if enable {ui.apply(Request::EnableVersion{agent:owner.clone(),id:entry.id.clone(),version:entry.version_id().into()})}
+            else{ui.apply(Request::Toggle{agent:owner.clone(),id:entry.id.clone(),enable:false})}
           }>{if enable{"启用"}else{"停用"}}</button>
         </div>
         <p class="clamp">{addon.info.summary}</p>
+        <div class="pin"><b class:active=!enable>{status}</b>{version}{other.then_some(" · 非默认版本")}</div>
         {missing.then(||view!{<div class="issue">{format!("暂不可用  {}",addon.missing.join("、"))}</div>})}
+        {issues.into_iter().map(|msg|view!{<div class="issue">{msg}</div>}).collect_view()}
         <div class="actions">
           <div class="grow">
-            {(!addon.skills.is_empty()).then(||view!{<small>{format!("技能  /{}",addon.skills.join("  /"))}</small>})}
-            {(!addon.tools.is_empty()).then(||view!{<small>{format!("工具  {}",addon.tools.join("、"))}</small>})}
+            {(!names.is_empty()).then(||view!{<small>{format!("技能  {}",names.join("  "))}</small>})}
+            {(!tools.is_empty()).then(||view!{<small>{format!("工具  {}",tools.join("、"))}</small>})}
           </div>
-          {addon.info.plugin.then(||view!{<button class="icon" title="插件配置" aria-label="插件配置" on:click=move|_|ui.edit(Edit::Config(id.clone()))>{icon("code")}</button>})}
-          <button class="icon" aria-label="卸载" title="卸载" on:click=move|_|ui.edit(Edit::Delete("addon".into(),addon.id.clone(),label.clone()))>{icon("delete")}</button>
+        </div>
+        <div class="binding-actions">
+          <button class="bindings" on:click=move|_|ui.edit(Edit::Binding(settings.clone()))>{if bound{"绑定设置"}else{"添加绑定"}}</button>
+          {(bound&&addon.info.plugin).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Config(id.clone()))>"插件配置"</button>})}
+          {bound.then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(remove.clone()))>"移除绑定"</button>})}
+        </div>
+        <div class="binding-actions global">
+          <button class="bindings" on:click=move|_|ui.edit(Edit::Skills(details.clone()))>"技能与版本"</button>
+          {(ui.page.get_untracked()==Route::Market).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Uninstall(addon.id.clone()))>{icon("delete")}"全局卸载"</button>})}
         </div>
       </div>
-    }
+    }.into_any()
 }
 
 fn listing(ui: Ui, item: Listing, exists: bool, catalog: Catalog) -> impl IntoView {
@@ -401,10 +465,14 @@ impl Catalog {
         rows
     }
 
-    fn installed_cards(self, ui: Ui) -> AnyView {
+    fn installed_cards(self, ui: Ui, bound_only: bool) -> AnyView {
+        let agent = ui.current();
         let q = self.query.get().trim().to_lowercase();
         let mut addons = ui.state.with(|s| s.data.addons.clone());
-        addons.retain(|a| a.info.matches(&q));
+        addons.retain(|a| {
+            (!bound_only || agent.bindings.contains_key(&a.id))
+                && (a.info.matches(&q) || a.skills.iter().any(|n| n.to_lowercase().contains(&q)))
+        });
         if self.by_name.get() {
             addons.sort_by_cached_key(|a| a.info.name.to_lowercase());
         }
@@ -413,7 +481,7 @@ impl Catalog {
         }
         addons
             .into_iter()
-            .map(|a| installed(ui, a))
+            .map(|a| installed(ui, a, &agent))
             .collect_view()
             .into_any()
     }
@@ -422,6 +490,7 @@ impl Catalog {
 #[component]
 pub(super) fn Market(ui: Ui) -> impl IntoView {
     let c = Catalog::new(ui);
+    let bound_only = RwSignal::new(false);
     let rows = Memo::new(move |_| c.rows(ui));
     let total = move || rows.with(Vec::len);
     let more = move || c.next(rows.with_untracked(Vec::len));
@@ -465,7 +534,10 @@ pub(super) fn Market(ui: Ui) -> impl IntoView {
           }).collect_view()}
           <span></span><button class="sort" on:click=move|_|c.by_name.update(|v|*v = !*v)>{move||if c.by_name.get(){"按名称"}else{"推荐排序"}}{icon("down")}</button>
         </div>
-        <Show when=move||c.tab.get()!=Tab::Installed fallback=move||view!{<div class="cards">{move||c.installed_cards(ui)}</div>}>
+        <Show when=move||c.tab.get()!=Tab::Installed fallback=move||view!{<div class="catalog-status">
+          <span>{move||{let a=ui.current();format!("{} · {} · {} 已绑定 · {} 已启用",if bound_only.get(){"当前绑定"}else{"全局技能库"},a.name,a.bindings.len(),a.addons.len())}}</span>
+          <button aria-pressed=move||bound_only.get().to_string() on:click=move|_|bound_only.update(|v|*v = !*v)>{move||if bound_only.get(){"查看全局技能库"}else{"只看当前绑定"}}</button>
+        </div><div class="cards">{move||c.installed_cards(ui,bound_only.get())}</div>}>
           <div class="catalog-status">
             <span>{move||if c.local.with(Option::is_none) {"正在读取扩展…".to_string()}
                 else if c.online_only.get(){format!("ClawHub · 已加载 {} 项",total())}
