@@ -51,6 +51,10 @@ impl Files {
         self.drafts.with(|d| d.keys().any(|key| key.agent == id))
     }
 
+    pub(super) fn has_drafts(self) -> bool {
+        self.drafts.with(|drafts| !drafts.is_empty())
+    }
+
     pub(super) fn prune(self, agents: &[Agent]) {
         if self.drafts.with_untracked(|d| !d.is_empty()) {
             self.drafts

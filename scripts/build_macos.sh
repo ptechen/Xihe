@@ -22,8 +22,9 @@ if [[ -e "$output" ]]; then
 fi
 (
     cd "$desktop"
-    CARGO_TARGET_DIR="$desktop/target" cargo tauri build --ci --bundles app -- --locked
+    CARGO_TARGET_DIR="$desktop/target" cargo tauri build --ci --bundles app "$@" -- --locked
 )
+unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 built="$desktop/target/release/bundle/macos/Xihe.app"
 [[ "$(bundle_identifier "$built")" == com.app.xihe-app ]]
 stage="$(mktemp -d "$target/.xihe-stage.XXXXXXXX")"

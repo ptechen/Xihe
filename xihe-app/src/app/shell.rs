@@ -92,7 +92,11 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
                 </div>}
             }).collect_view().into_any()
         }}</div>
-        <div class="workspace"><div class="terminal">{icon("computer")}</div><span>{tr(TextKey::LocalWorkspace)}</span><button title=tr(TextKey::Models) aria-label=tr(TextKey::ConfigureModels) on:click=move|_|ui.goto(Route::Models)>{icon("tune")}</button></div>
+        <div class="workspace">
+          <div class="terminal">{icon("computer")}</div>
+          <div>{tr(TextKey::LocalWorkspace)}<updater::CheckButton ui/></div>
+          <button title=tr(TextKey::Models) aria-label=tr(TextKey::ConfigureModels) on:click=move|_|ui.goto(Route::Models)>{icon("tune")}</button>
+        </div>
       </aside>
     }
 }

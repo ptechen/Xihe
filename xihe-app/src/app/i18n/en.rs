@@ -215,6 +215,28 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::NoChatsFound => "No chats found",
         TextKey::DeleteChat => "Delete chat",
         TextKey::LocalWorkspace => "Local workspace",
+        TextKey::CheckAppUpdate => "Check app updates",
+        TextKey::CheckingAppUpdate => "Checking for updates…",
+        TextKey::AppUpToDate => "Xihe is up to date.",
+        TextKey::AppUpdateAvailable => "New version available",
+        TextKey::AppUpdateCheckFailed => {
+            "Could not check for updates. Check your connection or try again later."
+        }
+        TextKey::AppUpdatePackagedOnly => "Install updates from a packaged build of Xihe.",
+        TextKey::AppUpdateDrafts => {
+            "Restarting discards drafts. Save your files and send or clear your message first."
+        }
+        TextKey::AppUpdateBackground => {
+            "Turn off background mode in Tasks → Board before installing."
+        }
+        TextKey::AppUpdateBusy => "Wait for chats or model training to finish before installing.",
+        TextKey::AppUpdateNotice => {
+            "Xihe will restart after installation. Save your work and close other Xihe windows first. You may need to re-enter credentials."
+        }
+        TextKey::InstallAppUpdate => "Install and restart",
+        TextKey::DownloadingAppUpdate => "Downloading update…",
+        TextKey::InstallingAppUpdate => "Verifying and installing the update…",
+        TextKey::AppUpdateInstallFailed => "Installation failed. Check for updates again.",
         TextKey::Models => "Models",
         TextKey::ConfigureModels => "Configure model services",
         TextKey::OpenNavigation => "Open navigation",

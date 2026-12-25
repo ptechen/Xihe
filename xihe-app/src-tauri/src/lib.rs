@@ -7,6 +7,8 @@ mod runtime;
 mod service;
 #[path = "../../shared.rs"]
 mod shared;
+#[cfg(desktop)]
+mod updater;
 mod workspace;
 
 use shared::Request;
@@ -37,6 +39,12 @@ impl Backend {
 struct Desktop {
     workspace: Result<Backend>,
     smoke: Option<tempfile::TempDir>,
+}
+
+// The same WASM frontend runs on mobile, where the updater is unavailable.
+#[tauri::command]
+fn desktop_version(app: tauri::AppHandle) -> Option<String> {
+    cfg!(desktop).then(|| app.package_info().version.to_string())
 }
 
 #[tauri::command]
@@ -140,6 +148,10 @@ pub fn run() {
         }
     }
     let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::PendingUpdate::default());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     #[cfg(all(mobile, feature = "mobile-push"))]
@@ -178,7 +190,14 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![dispatch])
+        .invoke_handler(tauri::generate_handler![
+            dispatch,
+            desktop_version,
+            #[cfg(desktop)]
+            updater::check_app_update,
+            #[cfg(desktop)]
+            updater::install_app_update,
+        ])
         .run(context)
         .expect("Xihe 启动失败");
 }

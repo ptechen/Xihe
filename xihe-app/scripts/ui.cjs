@@ -167,10 +167,22 @@ async function run() {
           host.stdin.write(JSON.stringify(request) + "\n");
         }),
     );
-    await p.addInitScript(() => {
+    await p.addInitScript((mobile) => {
       window.__TAURI__ = {
         core: {
-          invoke: async (cmd, { request, theme }) => {
+          Channel: class {
+            constructor(onmessage) { this.onmessage = onmessage; }
+          },
+          invoke: async (cmd, { request, theme, version, progress }) => {
+            if (cmd === "desktop_version") return mobile ? null : "0.1.0";
+            if (cmd === "check_app_update") return window.appUpdate ?? null;
+            if (cmd === "install_app_update") {
+              window.installVersion = version;
+              progress.onmessage(42);
+              return new Promise((_, reject) => {
+                window.failUpdate = () => reject("Invalid signature");
+              });
+            }
             if (cmd === "plugin:app|set_app_theme") {
               window.appTheme = theme;
               return;
@@ -181,7 +193,7 @@ async function run() {
           },
         },
       };
-    });
+    }, !!process.env.XIHE_DEVICES_ONLY);
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).first().click();
     const shot = async (name) =>
@@ -277,17 +289,41 @@ async function run() {
     await p.locator("xihe-orbit[rendered]").waitFor();
     assert.equal(await p.locator("html").getAttribute("lang"), "zh-CN");
     if (process.env.XIHE_DEVICES_ONLY) {
+      assert.equal(await p.locator(".check-update").count(), 0);
       await require("./device-ui.cjs")(binary, p, click, shot);
       assert.deepEqual(errors, []);
       console.log("PASS two device UIs without a local model");
       return;
     }
+    await click("检查应用更新");
+    await p.getByText("已是最新版本。").waitFor();
+    await click("关闭");
+    await p.evaluate(() => {
+      window.appUpdate = { version: "0.1.2", notes: "Release notes", installable: true };
+    });
+    await click("检查应用更新");
+    await p.getByText("发现新版本 · 0.1.2").waitFor();
+    assert.equal(await p.evaluate(() => window.installVersion), undefined);
+    await shot("app-update");
+    await click("安装并重启");
+    await p.getByText(/正在下载更新.*42%/).waitFor();
+    assert.equal(await p.evaluate(() => window.installVersion), "0.1.2");
+    await p.keyboard.press("Escape");
+    assert(await p.getByRole("button", {name: "关闭", exact: true}).isDisabled());
+    await p.evaluate(() => window.failUpdate());
+    await p.getByText("Invalid signature").waitFor();
+    await click("重试");
+    await p.getByText("Release notes").waitFor();
+    await click("关闭");
     const draft = "保留我的草稿 / Keep this draft";
     await p.getByLabel("消息", { exact: true }).fill(draft);
     await click("切换语言");
     await p.getByText("Hi, I’m Xihe", { exact: true }).waitFor();
     assert.equal(await p.locator("html").getAttribute("lang"), "en");
     assert.equal(await p.getByLabel("Message", { exact: true }).inputValue(), draft);
+    await click("Check app updates");
+    assert(await p.getByRole("button", {name: "Install and restart"}).isDisabled());
+    await click("Close");
     assert.deepEqual(await p.locator("nav button").allTextContents(),
       ["Chat", "Tasks", "Devices", "Agents", "Memory & learning", "Marketplace", "Models"]);
     await click("Tasks");

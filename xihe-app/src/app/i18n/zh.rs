@@ -187,6 +187,22 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::NoChatsFound => "未找到会话",
         TextKey::DeleteChat => "删除会话",
         TextKey::LocalWorkspace => "本机环境",
+        TextKey::CheckAppUpdate => "检查应用更新",
+        TextKey::CheckingAppUpdate => "正在检查新版本…",
+        TextKey::AppUpToDate => "已是最新版本。",
+        TextKey::AppUpdateAvailable => "发现新版本",
+        TextKey::AppUpdateCheckFailed => "暂时无法检查更新，请确认网络连接或稍后重试。",
+        TextKey::AppUpdatePackagedOnly => "请使用正式安装包进行更新。",
+        TextKey::AppUpdateDrafts => "重启会丢失草稿。请先保存文档，发送或清空聊天输入框中的内容。",
+        TextKey::AppUpdateBackground => "请先到「任务中心 → 任务看板」关闭后台运行，再安装更新。",
+        TextKey::AppUpdateBusy => "请等待对话或模型训练完成，再安装更新。",
+        TextKey::AppUpdateNotice => {
+            "安装后将重启羲和。请先保存工作并关闭其他羲和窗口。重启后可能需要重新输入凭据。"
+        }
+        TextKey::InstallAppUpdate => "安装并重启",
+        TextKey::DownloadingAppUpdate => "正在下载更新…",
+        TextKey::InstallingAppUpdate => "正在验证并安装更新…",
+        TextKey::AppUpdateInstallFailed => "更新安装失败，请重新检查更新。",
         TextKey::Models => "模型服务",
         TextKey::ConfigureModels => "配置模型服务",
         TextKey::OpenNavigation => "打开导航",

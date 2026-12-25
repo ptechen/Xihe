@@ -12,6 +12,7 @@ mod navigation;
 mod shell;
 mod skills;
 mod trajectory;
+mod updater;
 use crate::shared::*;
 use chat::Chat;
 use forms::{Editor, Manage};
@@ -47,6 +48,7 @@ async fn call<T: DeserializeOwned>(request: Request) -> Result<T, String> {
 enum Edit {
     #[default]
     Closed,
+    AppUpdate(String),
     Agent(Agent),
     Center(center::Panel),
     Feedback(String, usize),

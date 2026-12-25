@@ -21,6 +21,35 @@ PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按�
 
 构建失败时，可在 Actions 中重跑失败的任务。发布步骤只收集当前运行的产物，重试不会覆盖已经公开的版本。
 
+### 桌面应用更新
+
+在左侧栏的「本机环境」下点「检查应用更新」。羲和只在点击后访问 [GitHub Releases 的更新清单](https://github.com/ptechen/Xihe/releases/latest/download/latest.json)。发现新版本后可查看说明，点「安装并重启」才会下载。安装前会核对签名和签名中的版本号。首次从不带此功能的旧版升级，需要先手动安装一次。
+
+此功能支持上表中的 macOS 应用、Windows NSIS 和 Linux DEB。Linux 安装时可能需要管理员授权。开发模式可以检查版本，不能替换开发目录。Android 和 iOS 继续通过原渠道安装。
+
+更新前请保存文档，发送或清空聊天草稿，等对话和训练结束，关闭其他窗口和「任务中心 → 任务看板」中的后台运行。单独启动的 `--xihe-runtime` 需要自行停止。重启后按需重新输入凭据和连接渠道。
+
+**维护者签名配置**
+
+1. 在仓库的 Actions Secrets 中将 `TAURI_SIGNING_PRIVATE_KEY` 设置为与 [updater 公钥](src-tauri/tauri.conf.json) 配对的私钥文件内容。有密码时另设 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。请离线备份私钥和密码，不要提交到 Git。已有用户依赖相同的公钥验证后续版本。
+2. 合并到 `main` 时，[打包脚本](../scripts/desktop_release.py) 用 Tauri 基础版本的补丁号加 GitHub Actions 的运行序号作为桌面版本号。三端共用同一版本，重跑时保持不变。签名构建会叠加 [更新包配置](src-tauri/tauri.updater.conf.json)，额外发布 macOS 的 `.app.tar.gz`、三份 `.sig` 和 `latest.json`。清单指向对应发布标签下的固定文件。签名密钥标识或版本不一致时终止发布。
+3. PR 预览和普通本地构建无需私钥。未配置私钥的发布仅提供手动下载，应用无法从该版本获取更新清单。首次启用需要完成一次带签名的发布。
+
+从仓库根目录验证 macOS 签名打包时，可用环境变量指定私钥路径。以下命令只在本机生成产物。
+
+```sh
+TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/xihe.key" \
+  scripts/build_macos.sh --config src-tauri/tauri.updater.conf.json
+```
+
+在 Apple Silicon Mac 上，可将同一新版的 `latest.json` 和 `Xihe-macOS-arm64.app.tar.gz` 放进一个目录，用以下命令在临时应用中验证升级、错误版本和受损包。测试不会替换已安装的羲和。
+
+```sh
+cd xihe-app
+XIHE_UPDATE_ASSETS=/absolute/path/to/assets \
+  cargo test --locked -p xihe-app --lib tests::signed_desktop_update -- --ignored --exact
+```
+
 ## 工作台
 
 - 界面默认使用简体中文。点右上角「English」切换到英文，点「中文」切回。语言选择保存在本机。切换界面语言会保留聊天草稿，不会改写会话、工作空间文件或智能体指令。

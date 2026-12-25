@@ -24,6 +24,15 @@
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: https://clawhub.ai/api/v1/skill-icons/; style-src 'self' 'unsafe-inline'; media-src 'self' data:; object-src 'none'; base-uri 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE5NDhBRUNGQzg4QzY5OUIKUldTYmFZekl6NjVJcWV3dGgwMGxZaGx6alB0MXlWTnhnTm1GaFhzMTdHMVNjaEdJdlI4Z25uZTcK",
+      "endpoints": [
+        "https://github.com/ptechen/Xihe/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "macOS": { "signingIdentity": "-" },

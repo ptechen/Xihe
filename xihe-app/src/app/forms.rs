@@ -262,6 +262,7 @@ pub(super) fn Editor(ui: Ui, edit: Edit) -> impl IntoView {
     let input = RwSignal::new(String::new());
     let plugin = RwSignal::new(false);
     let (title,content)= match edit{
+        Edit::AppUpdate(version)=>(tr(TextKey::CheckAppUpdate),updater::panel(ui,version).into_any()),
         Edit::Center(panel)=>center::editor(ui,panel),
         Edit::Learning(id)=>(tr(TextKey::SelfLearning),learning::panel(ui,id).into_any()),
         Edit::Feedback(room,index)=>(tr(TextKey::CorrectionsAndPreferences),learning::options(ui,room,index).into_any()),
