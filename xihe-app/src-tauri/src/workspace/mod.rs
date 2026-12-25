@@ -1,5 +1,6 @@
 mod board;
 mod channels;
+mod devices;
 mod documents;
 mod evaluation;
 mod evolution;
@@ -78,6 +79,7 @@ struct State {
 pub(crate) struct Workspace {
     root: PathBuf,
     state: Mutex<State>,
+    devices: Mutex<devices::Hub>,
     market: Market,
     lifecycle: tokio::sync::Mutex<()>,
     // library.json is atomically replaced, so lock a stable sibling for the full lifetime.
@@ -158,6 +160,7 @@ impl Workspace {
             }
         }
         let workspace = Self {
+            devices: Mutex::default(),
             _ownership: ownership,
             lifecycle: tokio::sync::Mutex::new(()),
             market,
@@ -523,6 +526,7 @@ impl Workspace {
     }
     pub async fn dispatch(self: &Arc<Self>, request: Request) -> Result<Value> {
         match request {
+            Request::Devices { action } => return self.devices(action),
             Request::ReadAgentFile { agent, file } => {
                 return self.read_document(&agent, &file).map(|doc| json!(doc));
             }
@@ -905,7 +909,7 @@ impl Workspace {
                         t.id == *token && t.enabled && t.plan == plan && t.next <= jobs::now()
                     })
                     .ok_or("计划已变更")?;
-                entry.claim(&room, jobs::now());
+                entry.claim(&room, jobs::now())?;
             }
             data.rooms.insert(
                 0,

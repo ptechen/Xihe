@@ -80,7 +80,8 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
         {move||{
             let keyword=if ui.searching.get(){filter.get().trim().to_lowercase()}else{String::new()};
             let rooms=ui.state.with(|s|s.data.rooms.iter()
-                .filter(|r|r.title.to_lowercase().contains(&keyword))
+                .filter(|r|keyword.is_empty() || r.title.to_lowercase().contains(&keyword) ||
+                    r.turns.iter().any(|t|t.question.to_lowercase().contains(&keyword)||t.answer.to_lowercase().contains(&keyword)))
                 .map(|r|(r.id.clone(),r.agent.clone(),r.title.clone(),s.busy.contains(&r.id))).collect::<Vec<_>>());
             if rooms.is_empty(){return view!{<p>{if keyword.is_empty(){tr(TextKey::NoChats)}else{tr(TextKey::NoChatsFound)}}</p>}.into_any()}
             rooms.into_iter().map(|(id,agent,title,busy)|{

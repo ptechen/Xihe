@@ -1,8 +1,10 @@
 //! Credentials stay in the host process and are never returned in a snapshot.
 mod inbox;
+mod webhook;
 use super::*;
 use std::time::Duration;
 use tokio::sync::watch;
+use webhook::OutboundHook;
 
 #[derive(Clone)]
 pub(super) struct Channel {
@@ -28,6 +30,7 @@ impl Channel {
         let chat = chat.trim().parse::<i64>().unwrap_or(0);
         let secret = secret.trim().to_owned();
         let valid = match service.as_str() {
+            "webhook" => secret.valid_hook(),
             "telegram" => {
                 chat > 0
                     && secret.split_once(':').is_some_and(|(bot, key)| {
@@ -54,7 +57,7 @@ impl Channel {
             .timeout(Duration::from_secs(35))
             .build()
             .map_err(|_| "消息客户端不可用")?;
-        let status = if service != "feishu" {
+        let status = if !matches!(service.as_str(), "feishu" | "webhook") {
             "正在连接"
         } else {
             "等待任务推送"
@@ -261,6 +264,9 @@ impl Workspace {
             answer.push_str("\n…完整结果见 Xihe")
         }
         let send = async {
+            if c.info.service == "webhook" {
+                return c.secret.deliver_hook(&c.http, &answer).await;
+            }
             if matches!(c.info.service.as_str(), "feishu_app" | "weixin") {
                 return c.send_text(answer).await;
             }

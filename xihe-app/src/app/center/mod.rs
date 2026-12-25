@@ -36,7 +36,7 @@ impl Ui {
             action,
         })
     }
-    fn panel(self, panel: Panel) {
+    pub(super) fn panel(self, panel: Panel) {
         self.edit(Edit::Center(panel));
     }
     fn connection(self) -> Option<ChannelInfo> {
@@ -48,7 +48,7 @@ impl Ui {
                 .cloned()
         })
     }
-    fn board(self) -> Desk {
+    pub(super) fn board(self) -> Desk {
         let a = self.current();
         self.state
             .with(|s| s.data.desk(&a.id, &a.model).cloned().unwrap_or_default())

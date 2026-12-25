@@ -17,12 +17,66 @@ pub(super) fn now() -> u64 {
         .as_secs()
 }
 
+impl Calendar {
+    fn after_in(&self, time: u64, zone: &impl chrono::TimeZone) -> Option<u64> {
+        use chrono::{Datelike, Days};
+        let day = zone
+            .timestamp_opt(time.try_into().ok()?, 0)
+            .single()?
+            .date_naive();
+        for offset in 0..8 {
+            let date = day.checked_add_days(Days::new(offset))?;
+            if self.weekdays && date.weekday().number_from_monday() > 5 {
+                continue;
+            }
+            let local = date.and_hms_opt(self.hour.into(), self.minute.into(), 0)?;
+            // Skip missing wall times and run once on the first occurrence of a repeated hour.
+            if let Some(next) = zone.from_local_datetime(&local).earliest()
+                && next.timestamp() > time as i64
+            {
+                return Some(next.timestamp() as u64);
+            }
+        }
+        None
+    }
+
+    pub(super) fn after(&self, time: u64) -> Result<u64> {
+        self.after_in(time, &chrono::Local)
+            .ok_or_else(|| "计划时间无效".into())
+    }
+}
+
+#[test]
+fn calendar_uses_wall_time_and_skips_weekends() {
+    use chrono::{TimeZone, Utc};
+    let at = |d, h, m| {
+        Utc.with_ymd_and_hms(2025, 1, d, h, m, 0)
+            .unwrap()
+            .timestamp() as u64
+    };
+    let mut rule = Calendar {
+        hour: 9,
+        minute: 30,
+        weekdays: true,
+    };
+    assert_eq!(rule.after_in(at(3, 9, 29), &Utc), Some(at(3, 9, 30)));
+    assert_eq!(rule.after_in(at(3, 9, 30), &Utc), Some(at(6, 9, 30)));
+    rule.weekdays = false;
+    assert_eq!(rule.after_in(at(3, 10, 0), &Utc), Some(at(4, 9, 30)));
+    rule.minute = 60;
+    assert_eq!(rule.after_in(at(3, 10, 0), &Utc), None);
+}
+
 impl Schedule {
-    pub(super) fn claim(&mut self, room: &str, time: u64) {
-        self.enabled = self.minutes != 0;
-        self.next = time + 60 * u64::from(self.minutes);
+    pub(super) fn claim(&mut self, room: &str, time: u64) -> Result<()> {
+        self.enabled = self.minutes != 0 || self.calendar.is_some();
+        self.next = match &self.calendar {
+            Some(rule) => rule.after(time)?,
+            None => time + 60 * u64::from(self.minutes),
+        };
         self.last_room = room.into();
         self.status = "执行中".into();
+        Ok(())
     }
 }
 
@@ -199,6 +253,7 @@ impl Workspace {
     }
 
     pub(crate) fn background(self: &Arc<Self>) {
+        self.resume_devices();
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut timer = tokio::time::interval(Duration::from_secs(10));

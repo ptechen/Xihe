@@ -9,6 +9,7 @@ pub(super) enum Route {
     Board,
     Plans,
     Runs,
+    Devices,
     Agents,
     Profile,
     Workspace,
@@ -28,9 +29,10 @@ pub(super) enum Route {
 use Route::*;
 
 impl Route {
-    pub const SIDEBAR: [(Self, TextKey, &'static str); 6] = [
+    pub const SIDEBAR: [(Self, TextKey, &'static str); 7] = [
         (Chat, TextKey::Chat, "chat"),
         (Overview, TextKey::TaskCenter, "bolt"),
+        (Devices, TextKey::DeviceHub, "devices"),
         (Agents, TextKey::Agents, "bot"),
         (Memory, TextKey::MemoryAndLearning, "brain"),
         (Market, TextKey::Marketplace, "store"),
@@ -42,7 +44,7 @@ impl Route {
             Overview | Board | Plans | Runs => Overview,
             Agents | Profile | Workspace | Skills | Tools | Channels => Agents,
             Memory | SharedMemory | Journal | Learning | Review | Evaluation => Memory,
-            Chat | Market | Models => self,
+            Chat | Devices | Market | Models => self,
         }
     }
 
@@ -155,6 +157,8 @@ mod tests {
                 assert_eq!(tab.section(), section);
             }
         }
+        assert_eq!(Devices.section(), Devices);
+        assert!(Devices.tabs().is_empty());
         assert_eq!(SharedMemory.section(), Memory);
         assert_eq!(Workspace.section(), Agents);
         assert_eq!(Journal.section(), Memory);

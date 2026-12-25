@@ -18,6 +18,14 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>0.1.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan another Xihe device&apos;s pairing code to read its address and device ID.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_p2p._udp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Discover paired Xihe devices on your local network and connect directly.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

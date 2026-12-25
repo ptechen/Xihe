@@ -257,6 +257,10 @@ fn key(source: &str) -> Option<TextKey> {
         "首次延迟为 1 至 525600 分钟，每个模型最多 32 个计划" => {
             TextKey::InvalidSchedule
         }
+        "配对码无效，请扫描其他羲和设备的配对码。" => TextKey::MeshInvalidCode,
+        "备用地址必须属于同一设备" => TextKey::MeshMismatch,
+        "最多添加 5 个备用地址" => TextKey::MeshAddressLimit,
+        "计划时间无效" => TextKey::InvalidRunTime,
         "等待执行" => TextKey::WaitingToRun,
         "计划已移除" => TextKey::ScheduleRemoved,
         "已暂停" => TextKey::Paused,

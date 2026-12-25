@@ -1,0 +1,39 @@
+[package]
+name = "xihe-p2p"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Xihe device pairing, libp2p connectivity and durable delivery"
+
+[features]
+default = ["runtime"]
+runtime = [
+    "dep:bytecodec", "dep:stun_codec", "dep:reqwest",
+    "dep:base64", "dep:futures", "dep:libp2p", "dep:rusqlite",
+    "dep:serde_json", "dep:tempfile", "dep:tokio", "dep:uuid",
+]
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["time", "net", "rt-multi-thread"], optional = true }
+base64 = { version = "0.22", optional = true }
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+tempfile = { version = "3", optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
+libp2p = { version = "0.57.1", default-features = false, optional = true, features = [
+    "tokio", "macros", "ed25519", "tcp", "quic", "noise", "yamux",
+    "request-response", "json", "mdns", "identify", "ping", "relay",
+    "dcutr", "autonat",
+] }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
+libp2p = { version = "0.57.1", default-features = false, optional = true, features = ["upnp"] }
+bytecodec = { version = "0.5", optional = true }
+stun_codec = { version = "0.4", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+
+[lints]
+workspace = true

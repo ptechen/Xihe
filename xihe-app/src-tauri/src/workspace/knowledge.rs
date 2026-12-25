@@ -195,6 +195,7 @@ impl Desk {
                 }
             }
             DeskAction::Schedule {
+                calendar,
                 plan,
                 delay,
                 minutes,
@@ -203,12 +204,19 @@ impl Desk {
                 {
                     return Err("首次延迟为 1 至 525600 分钟，每个模型最多 32 个计划".into());
                 }
+                let now = super::jobs::now();
+                let next = match &calendar {
+                    Some(rule) if minutes == 0 => rule.after(now)?,
+                    Some(_) => return Err("计划时间无效".into()),
+                    None => now + u64::from(delay) * 60,
+                };
                 self.schedules.push(Schedule {
+                    calendar,
                     destination: String::new(),
                     id: Uuid::new_v4().to_string(),
                     plan,
                     minutes,
-                    next: super::jobs::now() + u64::from(delay) * 60,
+                    next,
                     enabled: true,
                     last_room: String::new(),
                     status: "等待执行".into(),
@@ -225,7 +233,11 @@ impl Desk {
                 } else {
                     task.enabled = !task.enabled;
                     if task.enabled {
-                        task.next = super::jobs::now() + u64::from(task.minutes.max(1)) * 60;
+                        let now = super::jobs::now();
+                        task.next = match &task.calendar {
+                            Some(rule) => rule.after(now)?,
+                            None => now + u64::from(task.minutes.max(1)) * 60,
+                        };
                         if task.status != "执行中" {
                             task.status = "等待执行".into();
                         }

@@ -13,6 +13,7 @@
 		3AFBB4902EE8247BC9DCA4A0 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 82BC5B91D292BD5FCD850DBC /* main.mm */; };
 		536E65DA4826FE4A71B209F1 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = A3B1EACC2742E521C95DAD09 /* LaunchScreen.storyboard */; };
 		5EB94C67735615CFC9C07D42 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 83A4D1987E63DCDB342F2588 /* Security.framework */; };
+		9F30039E4F098165D3856357 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 508CC4F18DEEB93E4C465320 /* SystemConfiguration.framework */; };
 		5FDACF586E04A0AB8E4AE333 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 7D5DCAC5BC56B1D494A9853A /* libapp.a */; };
 		85E7934A4BB44E2CB8863A33 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 423C9DA6FC275B794F6D7366 /* QuartzCore.framework */; };
 		B3E61F9B4EB9CE76A6EA4924 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F07AB8A428E6C7FA1CE9EAEA /* MetalKit.framework */; };
@@ -33,6 +34,7 @@
 		7D5DCAC5BC56B1D494A9853A /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		82BC5B91D292BD5FCD850DBC /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		83A4D1987E63DCDB342F2588 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		508CC4F18DEEB93E4C465320 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		92285B2FD94B0562BBBFFEAF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		946645319CD03C2FBFD25B77 /* xihe-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "xihe-app_iOS.entitlements"; sourceTree = "<group>"; };
 		A3B1EACC2742E521C95DAD09 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -53,6 +55,7 @@
 				B3E61F9B4EB9CE76A6EA4924 /* MetalKit.framework in Frameworks */,
 				85E7934A4BB44E2CB8863A33 /* QuartzCore.framework in Frameworks */,
 				5EB94C67735615CFC9C07D42 /* Security.framework in Frameworks */,
+				9F30039E4F098165D3856357 /* SystemConfiguration.framework in Frameworks */,
 				E63CB712AD992C4B7A69E15A /* UIKit.framework in Frameworks */,
 				F7950AC4E8711ED790D6DDCA /* WebKit.framework in Frameworks */,
 			);
@@ -70,6 +73,7 @@
 				F07AB8A428E6C7FA1CE9EAEA /* MetalKit.framework */,
 				423C9DA6FC275B794F6D7366 /* QuartzCore.framework */,
 				83A4D1987E63DCDB342F2588 /* Security.framework */,
+				508CC4F18DEEB93E4C465320 /* SystemConfiguration.framework */,
 				3261D35D940C149AB0EE5AFA /* UIKit.framework */,
 				3B81E958B4E0C993794A7C59 /* WebKit.framework */,
 			);
@@ -275,7 +279,7 @@
 				);
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = "co.app.xihe-app";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.app.xihe-app";
 				PRODUCT_NAME = "xihe-app";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -306,7 +310,7 @@
 				);
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = "co.app.xihe-app";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.app.xihe-app";
 				PRODUCT_NAME = "xihe-app";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
