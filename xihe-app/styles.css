@@ -429,6 +429,12 @@ small {
   color: var(--m);
   background: var(--hover);
 }
+.language {
+  font-size: 13px;
+  color: var(--m);
+  min-height: 32px;
+  padding: 0 6px;
+}
 .lamp {
   margin: 0;
   color: var(--m);
@@ -1256,8 +1262,7 @@ button:disabled.send:hover {
   background: none;
 }
 .room .remove:hover svg,
-.icon[aria-label^="删除"]:hover,
-.icon[aria-label="卸载"]:hover {
+.icon.destructive:hover {
   color: #ed6445;
 }
 .state.waiting b {
@@ -2638,3 +2643,49 @@ nav button:nth-child(3)::after,nav button:nth-child(5)::after {
 .learn-history .learn-source:hover { text-decoration:underline; }
 .learn-history .learn-transition { display:block; color:var(--lit); overflow-wrap:anywhere; }
 @media (max-width: 730px) { .trajectory { margin-left: 0; } }
+
+/* Allow longer translations to wrap on small screens. */
+html:lang(en) .task-totals button {
+  white-space: normal;
+  text-align: left;
+  justify-content: space-between;
+}
+html:lang(en) .desk-line button,
+html:lang(en) .desk-actions button,
+html:lang(en) .desk-buttons button,
+html:lang(en) .modal .save {
+  white-space: normal;
+  height: auto;
+  min-height: 34px;
+  padding-block: 6px;
+}
+html:lang(en) .trajectory li {
+  grid-template-columns: minmax(7em, 24%) 1fr;
+}
+@media (max-width: 645px) {
+  html:lang(en) .manage p { white-space: normal; }
+  html:lang(en) .manage { grid-template-columns: 55% 45%; }
+  html:lang(en) .manage .service-art { width: 100%; margin-left: 0; }
+  html:lang(en) .desk-top h2.cut { white-space: normal; overflow-wrap: anywhere; }
+  html:lang(en) #space .hero > div:first-child { max-width: 48%; }
+}
+@media (max-width: 510px) {
+  header .language { font-size: 12px; padding-inline: 2px; }
+  header .ext span { display: none; }
+  header .ext i { display: inline-flex; }
+  html:lang(en) .ideas button { padding-inline: 10px; }
+  html:lang(en) .desk-line { flex-direction: column; }
+  html:lang(en) .desk-line small { max-width: 100%; }
+  html:lang(en) .desk-top .refresh span { display: none; }
+  html:lang(en) .desk-top .refresh { padding: 0; width: 34px; }
+  html:lang(en) .task-controls { flex-wrap: wrap; }
+  html:lang(en) .task-controls p { flex-basis: 100%; }
+  html:lang(en) #market .tabs { gap: 10px; font-size: 12px; }
+  html:lang(en) .tools .route { max-width: 59%; }
+  html:lang(en) #market .identity h3 {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}

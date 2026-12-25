@@ -275,6 +275,36 @@ async function run() {
     await p.goto("http://127.0.0.1:" + server.address().port);
     await p.getByText("羲和助手", { exact: true }).first().waitFor();
     await p.locator("xihe-orbit[rendered]").waitFor();
+    assert.equal(await p.locator("html").getAttribute("lang"), "zh-CN");
+    const draft = "保留我的草稿 / Keep this draft";
+    await p.getByLabel("消息", { exact: true }).fill(draft);
+    await click("切换语言");
+    await p.getByText("Hi, I’m Xihe", { exact: true }).waitFor();
+    assert.equal(await p.locator("html").getAttribute("lang"), "en");
+    assert.equal(await p.getByLabel("Message", { exact: true }).inputValue(), draft);
+    assert.deepEqual(await p.locator("nav button").allTextContents(),
+      ["Chat", "Tasks", "Agents", "Memory & learning", "Marketplace", "Models"]);
+    await click("Tasks");
+    await click("Add model");
+    await p.getByLabel("Model ID").fill("test");
+    await p.getByLabel("Service URL").fill("http://example.invalid/v1");
+    await click("Save model");
+    await p.getByRole("alert").filter({ hasText: "an HTTPS URL" }).waitFor();
+    await click("Close");
+    await click("Marketplace");
+    await p.getByLabel("Search extensions").fill("Proposal Review");
+    await p.getByText("Proposal Review", { exact: true }).waitFor();
+    await p.setViewportSize({ width: 320, height: 640 });
+    assert(await p.locator("#market").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await p.reload();
+    await p.getByText("Xihe Assistant", { exact: true }).first().waitFor();
+    await click("Brainstorm");
+    assert.match(await p.getByLabel("Message", { exact: true }).inputValue(), /five distinct ideas/);
+    await click("Switch language");
+    await p.setViewportSize({ width: 1240, height: 824 });
+    await click("新对话");
+    await p.getByText("羲和助手", { exact: true }).first().waitFor();
+    assert.equal(await p.evaluate(() => localStorage.getItem("xihe.language")), "zh-CN");
     await shot("home");
     assert.deepEqual(await p.locator("nav button").allTextContents(),
       ["对话","任务中心","智能体","记忆与学习","扩展市场","模型服务"]);
@@ -641,6 +671,11 @@ async function run() {
     await switchAgent("分析师");
     assert.notEqual(await editor.inputValue(),soul);
     await editor.fill("分析师独立草稿");
+    await click("切换语言");
+    assert.equal(await p.getByLabel("File contents").inputValue(), "分析师独立草稿");
+    assert.equal(await p.getByLabel("Current agent", { exact: true }).innerText(), "分析师");
+    await click("Switch language");
+    assert.equal(await editor.inputValue(), "分析师独立草稿");
     await switchAgent("羲和助手");
     assert.equal(await editor.inputValue(),soul);
     await p.keyboard.press("Meta+s");

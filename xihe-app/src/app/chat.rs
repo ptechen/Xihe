@@ -89,12 +89,12 @@ fn approval(ui: Ui, request: ToolApproval) -> impl IntoView {
         });
     };
     view! {
-        <section class="notice mcp-approval"><b>{format!("允许调用 {}？",request.name)}</b>
+        <section class="notice mcp-approval"><b>{tr(FormatKey::AllowTool(&request.name))}</b>
             <pre>{request.arguments}</pre>
-            <small>"仅本次有效，90 秒后自动拒绝。"</small>
+            <small>{tr(TextKey::ApprovalTimeoutHint)}</small>
             <div class="mcp-actions">
-                <button disabled=move||waiting.get() on:click=move|_|decide(false)>"拒绝"</button>
-                <button disabled=move||waiting.get() on:click=move|_|decide(true)>"允许一次"</button>
+                <button disabled=move||waiting.get() on:click=move|_|decide(false)>{tr(TextKey::Deny)}</button>
+                <button disabled=move||waiting.get() on:click=move|_|decide(true)>{tr(TextKey::AllowOnce)}</button>
             </div>
         </section>
     }
@@ -105,7 +105,7 @@ fn rate_match(ui: Ui, index: usize, usage: &SkillUse) -> AnyView {
         return ().into_any();
     }
     if let Some(correct) = usage.matched {
-        return view!{<small class="trace">{if correct{"已标记 · 匹配正确"}else{"已标记 · 误触发"}}</small>}.into_any();
+        return view!{<small class="trace">{if correct{tr(TextKey::RatedCorrectMatch)}else{tr(TextKey::RatedFalseTrigger)}}</small>}.into_any();
     }
     let room = ui.room.get_untracked();
     let rate = move |matched| {
@@ -118,9 +118,9 @@ fn rate_match(ui: Ui, index: usize, usage: &SkillUse) -> AnyView {
     let hit = rate.clone();
     view! {
         <div class="match-verdict">
-            <span>{format!("/{} 选对了吗？",usage.name)}</span>
-            <button disabled=move||ui.pending.get() on:click=move|_|hit(true)>"匹配正确"</button>
-            <button disabled=move||ui.pending.get() on:click=move|_|rate(false)>"误触发"</button>
+            <span>{tr(FormatKey::RateSkill(&usage.name))}</span>
+            <button disabled=move||ui.pending.get() on:click=move|_|hit(true)>{tr(TextKey::CorrectMatch)}</button>
+            <button disabled=move||ui.pending.get() on:click=move|_|rate(false)>{tr(TextKey::FalseTrigger)}</button>
         </div>
     }
     .into_any()
@@ -139,8 +139,12 @@ fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
         .evolution
         .as_ref()
         .and_then(|e| e.release.as_ref())
-        .map(|v| format!("本地适配器 · {}", v.chars().take(8).collect::<String>()));
-    let name = ui.current().name;
+        .map(|v| {
+            tr(FormatKey::LocalAdapter(
+                &v.chars().take(8).collect::<String>(),
+            ))
+        });
+    let name = ui.current().display_name();
     let tool_log = turn.tools.join("  ·  ");
     let recalled = turn.recalled.join(" · ");
     let has_error = !turn.error.is_empty();
@@ -151,22 +155,22 @@ fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
             <div class="author"><img src="public/mark.svg" alt=""/>{name}</div>
             {release.map(|label|view!{<small class="trace">{icon("trend")}{label}</small>})}
             {(!tool_log.is_empty()).then(||view!{<small class="trace">{icon("plug")}{tool_log}</small>})}
-            {turn.skill_log.into_iter().map(|message|view!{<small class="trace">{icon("skill")}{message}</small>}).collect_view()}
-            {turn.mcp_log.into_iter().map(|message|view!{<small class="trace">{message}</small>}).collect_view()}
+            {turn.skill_log.into_iter().map(|message|view!{<small class="trace">{icon("skill")}{i18n::message(&message)}</small>}).collect_view()}
+            {turn.mcp_log.into_iter().map(|message|view!{<small class="trace">{i18n::message(&message)}</small>}).collect_view()}
             {active.then_some(turn.approval).flatten().map(|a|approval(ui,a))}
             {(!turn.progress.is_empty()).then(||view!{<small role="status" class="trace">{turn.progress}</small>})}
             {turn.media.into_iter().filter_map(|m|{
                 let src=format!("data:{};base64,{}",m.mime,m.data);
                 match m.mime.as_str(){
-                    "image/png"|"image/jpeg"|"image/gif"|"image/webp"=>Some(view!{<img class="mcp-media" src=src alt="工具返回的图片"/>}.into_any()),
+                    "image/png"|"image/jpeg"|"image/gif"|"image/webp"=>Some(view!{<img class="mcp-media" src=src alt=tr(TextKey::ToolImage)/>}.into_any()),
                     "audio/wav"|"audio/mpeg"|"audio/ogg"|"audio/mp4"|"audio/webm"=>Some(view!{<audio controls preload="none" class="mcp-media" src=src></audio>}.into_any()),
                     _=>None,
                 }
             }).collect_view()}
-            {(!recalled.is_empty()).then(||view!{<small class="trace">{icon("book")}{format!("参考了 {recalled}")}</small>})}
+            {(!recalled.is_empty()).then(||view!{<small class="trace">{icon("book")}{tr(FormatKey::RecalledItems(&recalled))}</small>})}
             {turn.consulted.into_iter().map(|v|view!{<details class="consult"><summary>{format!("{} · {}",v.name,v.status.label())}</summary><b>{v.assignment}</b><small>{v.tools.join(" → ")}</small><p>{v.reply}</p></details>}).collect_view()}
             <div class="answer">{turn.answer}{active.then(||view!{<i class="cursor"></i>})}</div>
-            {has_error.then(||view!{<div class="issue">{turn.error}<button on:click=move|_|ui.draft.set(retry.clone())>"重新编辑"</button></div>})}
+            {has_error.then(||view!{<div class="issue">{i18n::message(&turn.error)}<button on:click=move|_|ui.draft.set(retry.clone())>{tr(TextKey::EditMessage)}</button></div>})}
             {timeline}
             {rating}
             {feedback}
@@ -211,9 +215,9 @@ impl Ui {
                 .cloned()
                 .map(|mut item| {
                     if chosen.len() >= MAX_SKILL_STEPS {
-                        item.issue = "最多串联 4 个技能".into();
+                        item.issue = tr(TextKey::SkillChainLimit).into();
                     } else if direct || (!chosen.is_empty() && item.dispatch) {
-                        item.issue = "直调工具需单独调用".into();
+                        item.issue = tr(TextKey::DirectToolOnly).into();
                     }
                     item
                 })
@@ -226,7 +230,7 @@ impl Ui {
 fn ModelMenu(ui: Ui) -> impl IntoView {
     view! {
         <div class="popup popover shown">
-            <p>{move||format!("{}的默认模型",ui.current().name)}</p>
+            <p>{move||tr(FormatKey::AgentDefaultModel(&ui.current().display_name()))}</p>
             {move||{
                 let selected=ui.current().model;
                 ui.state.with(|s|s.data.models.iter().map(|model|{
@@ -238,7 +242,7 @@ fn ModelMenu(ui: Ui) -> impl IntoView {
                     </button>}
                 }).collect_view())
             }}
-            <button class="more" on:click=move|_|ui.edit(Edit::Model(Model::default()))>{icon("plus")}"添加模型"</button>
+            <button class="more" on:click=move|_|ui.edit(Edit::Model(Model::default()))>{icon("plus")}{tr(TextKey::AddModel)}</button>
         </div>
     }
 }
@@ -277,8 +281,12 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
           <div class="intro">
             <xihe-orbit aria-hidden="true"></xihe-orbit>
             <h1>{move||{
-                let name=ui.current().name;
-                if name.is_empty()||name=="羲和助手"{"你好，我是羲和".into()}else{format!("你好，我是{name}")}
+                let agent=ui.current();
+                if agent.name.is_empty() || agent.is_default_assistant() {
+                    tr(TextKey::XiheGreeting).into()
+                } else {
+                    tr(FormatKey::AgentGreeting(&agent.name))
+                }
             }}</h1>
           </div>
         </Show>
@@ -290,7 +298,7 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
         </div>
         <div class="dock">
           <div class="compose">
-            <textarea node_ref=text aria-label="消息" placeholder="输入消息，或按 / 选择技能" prop:value=move||ui.draft.get()
+            <textarea node_ref=text aria-label=tr(TextKey::Message) placeholder=tr(TextKey::MessagePlaceholder) prop:value=move||ui.draft.get()
               on:input=move|e|{
                 let draft=event_target_value(&e);
                 ui.menu.set(if draft.starts_with('/') && !draft.contains(char::is_whitespace){Menu::Skills}else{Menu::Closed});
@@ -304,39 +312,39 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
                 }
               }></textarea>
             <div class="tools">
-              <button class="route menu-trigger" title="切换当前智能体的默认模型" aria-expanded=move||(ui.menu.get()==Menu::Models).to_string() on:click=move|_|{
+              <button class="route menu-trigger" title=tr(TextKey::ChangeAgentModel) aria-expanded=move||(ui.menu.get()==Menu::Models).to_string() on:click=move|_|{
                   if ui.state.with_untracked(|s|s.data.models.is_empty()){ui.edit(Edit::Model(Model::default()))}
                   else{ui.toggle(Menu::Models)}
               }>
-                {icon("layers")}<span class="cut">{move||ui.model().map(|m|m.name).unwrap_or_else(||"连接模型".into())}</span>{icon("down")}
+                {icon("layers")}<span class="cut">{move||ui.model().map(|m|m.name).unwrap_or_else(||tr(TextKey::ConnectModel).into())}</span>{icon("down")}
               </button>
               <span class="sep"></span>
-              <button class="menu-trigger" aria-expanded=move||(ui.menu.get()==Menu::Skills).to_string() on:click=move|_|ui.toggle(Menu::Skills)>{icon("skill")}"技能"</button>
+              <button class="menu-trigger" aria-expanded=move||(ui.menu.get()==Menu::Skills).to_string() on:click=move|_|ui.toggle(Menu::Skills)>{icon("skill")}{tr(TextKey::Skills)}</button>
               <span class="enter">"Enter ↵"</span>
-              <button class="send" aria-label=move||if busy(){"停止"}else{"发送"} disabled=move||ui.pending.get()||(!busy()&&ui.draft.get().trim().is_empty()) on:click=move|_|ui.submit()>
+              <button class="send" aria-label=move||if busy(){tr(TextKey::Stop)}else{tr(TextKey::Send)} disabled=move||ui.pending.get()||(!busy()&&ui.draft.get().trim().is_empty()) on:click=move|_|ui.submit()>
               {move||icon(if busy(){"stop"}else{"up"})}</button>
             </div>
             <Show when=move||ui.menu.get()==Menu::Models><ModelMenu ui/></Show>
             <Show when=move||ui.menu.get()==Menu::Skills>
               <div class="popup popover shown" data-cat="skill">
-                <p>"用 + 串联，最多 4 步。每步分别请求模型。"</p>
+                <p>{tr(TextKey::SkillChainHint)}</p>
                 {move||{
                     let names=ui.skills();
-                    if names.is_empty(){return view!{<p>{if ui.draft.get().len()>1{"没有匹配的技能"}else{"当前智能体还没有启用技能"}}</p>}.into_any()}
+                    if names.is_empty(){return view!{<p>{if ui.draft.get().len()>1{tr(TextKey::NoMatchingSkills)}else{tr(TextKey::NoEnabledSkills)}}</p>}.into_any()}
                     names.into_iter().map(|item|{
                         let label=format!("/{}",item.name);
                         let blocked=!item.issue.is_empty();
-                        let help=if blocked{item.issue}else{item.source};
+                        let help=item.help();
                         view!{<button disabled=blocked title=help.clone() aria-label=label.clone() on:click=move|_|pick_skill(&item.name)>{icon("skill")}<div class="cut"><span>{label.clone()}</span><small class="cut">{help.clone()}</small></div></button>}
                     }).collect_view().into_any()
                 }}
-                <button class="more" on:click=move|_|ui.goto(Route::Skills)>{icon("store")}"管理技能与插件"</button>
+                <button class="more" on:click=move|_|ui.goto(Route::Skills)>{icon("store")}{tr(TextKey::ManageSkillsAndPlugins)}</button>
               </div>
             </Show>
           </div>
           <Show when=empty>
             <div class="ideas">
-              {[("pen","写作润色","请帮我润色以下内容，保留原意，让表达更简洁。\n"),("code","代码分析","请检查下面的代码，说明潜在问题并给出修复建议。\n"),("book","总结资料","请提炼这份材料的核心结论、关键证据和待确认的问题。\n"),("bulb","头脑风暴","请围绕下面的主题，提出五个不同方向的创意。\n")].into_iter().map(|(symbol,name,prompt)|view!{
+              {[("pen",tr(TextKey::PolishText),tr(TextKey::PolishTextPrompt)),("code",tr(TextKey::ReviewCode),tr(TextKey::ReviewCodePrompt)),("book",tr(TextKey::Summarize),tr(TextKey::SummarizePrompt)),("bulb",tr(TextKey::Brainstorm),tr(TextKey::BrainstormPrompt))].into_iter().map(|(symbol,name,prompt)|view!{
                <button on:click=move|_|fill(prompt)>{icon(symbol)}{name}</button>
               }).collect_view()}
             </div>

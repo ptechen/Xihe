@@ -85,33 +85,33 @@ impl Ui {
 
 pub(super) fn editor(ui: Ui, panel: Panel) -> (&'static str, AnyView) {
     match panel{
-        Panel::Card{plan,..}=>(if plan {"新建任务"}else{"新建作业"},board::editor(ui,panel)),
-        Panel::Evaluate=>("学习对照评测",evaluate(ui).into_any()),
-        Panel::Intelligence=>("检索与模型建议",intelligence(ui).into_any()),
+        Panel::Card{plan,..}=>(if plan {tr(TextKey::NewTask)}else{tr(TextKey::NewJob)},board::editor(ui,panel)),
+        Panel::Evaluate=>(tr(TextKey::LearningComparison),evaluate(ui).into_any()),
+        Panel::Intelligence=>(tr(TextKey::RetrievalAndSuggestions),intelligence(ui).into_any()),
         Panel::Write(e)=>{
             let title=match (e.skill,e.id.is_empty()){
-                (true,true)=>"新建专属技能",
-                (true,false)=>"编辑专属技能",
-                (false,true)=>"新建模型专属记忆",
-                (false,false)=>"编辑模型专属记忆",
+                (true,true)=>tr(TextKey::NewPrivateSkill),
+                (true,false)=>tr(TextKey::EditPrivateSkill),
+                (false,true)=>tr(TextKey::NewModelMemory),
+                (false,false)=>tr(TextKey::EditModelMemory),
             };
             (title,write(ui,e).into_any())
         },
-        Panel::Forget(id)=>("删除条目",view!{<form on:submit=move|ev|{ev.prevent_default();ui.desk(DeskAction::Update{id:id.clone(),action:Change::Forget})}>
-            <p>"此条目和它的修订历史会被删除，已保存的对话不变。"</p>
-            <button class="primary save">"确认删除"</button></form>}.into_any()),
-        Panel::Connect=>("配置工具",connect(ui).into_any()),
-        Panel::Channel=>("连接消息渠道",channel(ui).into_any()),
-        Panel::Remove(id)=>("删除计划",view!{<form on:submit=move|ev|{ev.prevent_default();ui.desk(DeskAction::Manage{id:id.clone(),delete:true})}>
-            <p>"删除后不再安排新任务，正在执行的任务和已有会话会保留。"</p>
-            <button class="primary save">"确认删除"</button></form>}.into_any())
+        Panel::Forget(id)=>(tr(TextKey::DeleteEntry),view!{<form on:submit=move|ev|{ev.prevent_default();ui.desk(DeskAction::Update{id:id.clone(),action:Change::Forget})}>
+            <p>{tr(TextKey::DeleteEntryWarning)}</p>
+            <button class="primary save">{tr(TextKey::ConfirmDelete)}</button></form>}.into_any()),
+        Panel::Connect=>(tr(TextKey::ConfigureTools),connect(ui).into_any()),
+        Panel::Channel=>(tr(TextKey::ConnectMessagingChannel),channel(ui).into_any()),
+        Panel::Remove(id)=>(tr(TextKey::DeleteSchedule),view!{<form on:submit=move|ev|{ev.prevent_default();ui.desk(DeskAction::Manage{id:id.clone(),delete:true})}>
+            <p>{tr(TextKey::DeleteScheduleWarning)}</p>
+            <button class="primary save">{tr(TextKey::ConfirmDelete)}</button></form>}.into_any())
     }
 }
 
 fn no_model(ui: Ui) -> impl IntoView {
     view! {
-        <div class="desk-empty">{icon("layers")}<h3>"先为当前智能体选择模型"</h3>
-            <p>"连接模型后即可使用此功能。"</p>
+        <div class="desk-empty">{icon("layers")}<h3>{tr(TextKey::ChooseAgentModelFirst)}</h3>
+            <p>{tr(TextKey::ConnectModelFirst)}</p>
             <button class="import" on:click=move|_|{
                 if ui.model_list_empty(){
                     ui.goto(Route::Models);
@@ -121,7 +121,7 @@ fn no_model(ui: Ui) -> impl IntoView {
                     ui.edit(Edit::Agent(ui.current()));
                 }
             }>
-                {if ui.model_list_empty(){"添加模型"}else{"选择模型"}}
+                {if ui.model_list_empty(){tr(TextKey::AddModel)}else{tr(TextKey::ChooseModel)}}
             </button>
         </div>
     }
@@ -166,9 +166,9 @@ pub(super) fn Center(ui: Ui, page: Route) -> impl IntoView {
     let search = RwSignal::new(String::new());
     let refresh = |glyph| {
         view! {
-            <button class="refresh" aria-label="刷新" title="刷新"
+            <button class="refresh" aria-label=tr(TextKey::Refresh) title=tr(TextKey::Refresh)
                 disabled=move||ui.pending.get() on:click=move|_|ui.apply(Request::Load)>
-                {icon(glyph)}<span>"刷新"</span>
+                {icon(glyph)}<span>{tr(TextKey::Refresh)}</span>
             </button>
         }
     };
@@ -185,16 +185,16 @@ pub(super) fn Center(ui: Ui, page: Route) -> impl IntoView {
             <div class="desk-top">
                 <div>
                     {(section==Route::Agents).then(||view!{
-                        <button class="crumb" on:click=move|_|ui.goto(Route::Agents)>{icon("left")}"智能体列表"</button>
+                        <button class="crumb" on:click=move|_|ui.goto(Route::Agents)>{icon("left")}{tr(TextKey::AllAgents)}</button>
                     })}
                     <h2 class="cut">{move||match section {
-                        Route::Overview=>"任务中心".to_owned(),
-                        Route::Agents=>ui.current().name,
-                        _=>"记忆与学习".to_owned(),
+                        Route::Overview=>tr(TextKey::TaskCenter).to_owned(),
+                        Route::Agents=>ui.current().display_name(),
+                        _=>tr(TextKey::MemoryAndLearning).to_owned(),
                     }}</h2>
                     <p class="cut">{move||{
-                        let model=ui.model().map(|m|m.name).unwrap_or_else(||"未选择模型".into());
-                        if section==Route::Agents{format!("默认模型 · {model}")}else{format!("{}  /  {model}",ui.current().name)}
+                        let model=ui.model().map(|m|m.name).unwrap_or_else(||tr(TextKey::NoModelSelected).into());
+                        if section==Route::Agents{tr(FormatKey::DefaultModel(&model))}else{format!("{}  /  {model}",ui.current().display_name())}
                     }}</p>
                 </div>
                 {corner}
@@ -203,7 +203,7 @@ pub(super) fn Center(ui: Ui, page: Route) -> impl IntoView {
             {move||{
                 let (agent,model)=scope.get();
                 if agent.is_empty() {
-                    return view!{<div class="desk-empty"><h3>"还没有智能体"</h3><button class="import" on:click=move|_|ui.goto(Route::Agents)>"管理智能体"</button></div>}.into_any();
+                    return view!{<div class="desk-empty"><h3>{tr(TextKey::NoAgents)}</h3><button class="import" on:click=move|_|ui.goto(Route::Agents)>{tr(TextKey::ManageAgents)}</button></div>}.into_any();
                 }
                 if section==Route::Overview {
                     if model.is_none(){

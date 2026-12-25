@@ -3,14 +3,14 @@ use super::*;
 impl Review {
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Helpful => "有帮助",
-            Self::Unhelpful => "没帮助",
-            Self::CheckArguments => "检查工具参数",
-            Self::VerifyResult => "核实回答结果",
-            Self::RespectDenial => "避免重试被拒的调用",
-            Self::Concise => "简洁回答",
-            Self::ExplainSteps => "解释步骤",
-            Self::DefaultStyle => "恢复默认风格",
+            Self::Helpful => tr(TextKey::Helpful),
+            Self::Unhelpful => tr(TextKey::Unhelpful),
+            Self::CheckArguments => tr(TextKey::CheckToolArguments),
+            Self::VerifyResult => tr(TextKey::VerifyAnswer),
+            Self::RespectDenial => tr(TextKey::AvoidDeniedRetries),
+            Self::Concise => tr(TextKey::AnswerBriefly),
+            Self::ExplainSteps => tr(TextKey::ExplainSteps),
+            Self::DefaultStyle => tr(TextKey::ResetStyle),
         }
     }
 }
@@ -55,7 +55,7 @@ pub(super) fn feedback(ui: Ui, index: usize, sequence: u64) -> Option<impl IntoV
         });
     let capture_room = room.clone();
     let choices = if let Some(review) = review {
-        view! {<span role="status">{icon("check")}{format!("已反馈 · {}",review.label())}</span>}
+        view! {<span role="status">{icon("check")}{tr(FormatKey::Feedback(review.label()))}</span>}
             .into_any()
     } else {
         let more = room.clone();
@@ -65,7 +65,7 @@ pub(super) fn feedback(ui: Ui, index: usize, sequence: u64) -> Option<impl IntoV
                 view!{<button class:negative=review==Review::Unhelpful title=review.label() aria-label=review.label()
                     disabled=move||ui.pending.get() on:click=move|_|ui.apply(Request::Review{room:room.clone(),index,review})>{icon("thumb")}</button>}
             }).collect_view()}
-            <button on:click=move|_|ui.edit(Edit::Feedback(more.clone(),index))>"纠正与偏好"</button>
+            <button on:click=move|_|ui.edit(Edit::Feedback(more.clone(),index))>{tr(TextKey::CorrectionsAndPreferences)}</button>
         }.into_any()
     };
     Some(view! {
@@ -74,10 +74,10 @@ pub(super) fn feedback(ui: Ui, index: usize, sequence: u64) -> Option<impl IntoV
           {sample.map(|(model,submitted)|view!{
               <button disabled=submitted on:click=move|_|ui.edit(Edit::ConfirmEvolution(model.clone(),
                   EvolutionAction::Capture{room:capture_room.clone(),index}))>
-                  {if submitted{"已加入训练集"}else{"加入训练集"}}</button>
+                  {if submitted{tr(TextKey::AddedToTrainingSet)}else{tr(TextKey::AddToTrainingSet)}}</button>
           })}
-          {drafts.then(||view!{<button on:click=move|_|ui.goto(Route::Review)>{icon("book")}"审核草稿"</button>})}
-          <button class="log-link" on:click=move|_|ui.edit(Edit::Learning(agent.clone()))>{icon("brain")}"学习记录"</button>
+          {drafts.then(||view!{<button on:click=move|_|ui.goto(Route::Review)>{icon("book")}{tr(TextKey::ReviewDrafts)}</button>})}
+          <button class="log-link" on:click=move|_|ui.edit(Edit::Learning(agent.clone()))>{icon("brain")}{tr(TextKey::LearningHistory)}</button>
         </div>
     })
 }
@@ -91,10 +91,10 @@ pub(super) fn options(ui: Ui, room: String, index: usize) -> impl IntoView {
     };
     view! {
         <div class="learn-options">
-            <small>"每条回答只能反馈一次。选择后会应用到这个智能体的后续对话。"</small>
-            <h3>"纠正这次回答"</h3>
+            <small>{tr(TextKey::FeedbackHint)}</small>
+            <h3>{tr(TextKey::CorrectAnswer)}</h3>
             {choice(Review::VerifyResult)}{choice(Review::CheckArguments)}{choice(Review::RespectDenial)}
-            <h3>"只调整回答风格"</h3>
+            <h3>{tr(TextKey::AdjustStyleOnly)}</h3>
             {choice(Review::Concise)}{choice(Review::ExplainSteps)}{choice(Review::DefaultStyle)}
         </div>
     }
@@ -110,24 +110,27 @@ struct Source {
 fn history_entry(ui: Ui, entry: LearningEntry, source: Option<Source>) -> impl IntoView {
     let mut details = Vec::new();
     if !entry.finished {
-        details.push("未完成".into());
+        details.push(tr(TextKey::Incomplete).into());
     }
     if entry.denied > 0 {
-        details.push(format!("未获授权 {} 次", entry.denied));
+        details.push(tr(FormatKey::DeniedCount(entry.denied)));
     }
     if entry.tool_errors > 0 {
-        details.push(format!("工具出错 {} 次", entry.tool_errors));
+        details.push(tr(FormatKey::ToolErrorCount(entry.tool_errors)));
     }
     if !entry.tools.is_empty() {
         details.push(entry.tools.join(" → "));
     }
     let task = if details.is_empty() {
-        "文本回答".into()
+        tr(TextKey::TextReply).into()
     } else {
         details.join(" · ")
     };
     let verdict = if entry.finished {
-        entry.review.map(Review::label).unwrap_or("未反馈")
+        entry
+            .review
+            .map(Review::label)
+            .unwrap_or(tr(TextKey::Unrated))
     } else {
         "—"
     };
@@ -144,7 +147,7 @@ fn history_entry(ui: Ui, entry: LearningEntry, source: Option<Source>) -> impl I
     view! {
         <li>
             <span>{format!("#{}",entry.sequence)}</span>
-            <div>{label}<small>{task}{entry.reused.then_some(" · 已复用")}</small></div>
+            <div>{label}<small>{task}{entry.reused.then_some(tr(TextKey::ReusedSuffix))}</small></div>
             <span>{verdict}</span>
         </li>
     }
@@ -188,7 +191,7 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
                 .agents
                 .iter()
                 .find(|a| a.id == id)
-                .map(|a| a.name.clone())
+                .map(|a| a.display_name())
                 .unwrap_or_default(),
             summary,
             sources,
@@ -226,51 +229,57 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
         }
         let rate = |x: usize, n: usize| {
             if n == 0 {
-                "暂无样本".to_owned()
+                tr(TextKey::NoSamples).to_owned()
             } else {
-                format!("{x}/{n}（{:.0}%）", 100. * x as f32 / n as f32)
+                tr(FormatKey::RatingRatio {
+                    x,
+                    n,
+                    percent: 100. * x as f32 / n as f32,
+                })
             }
         };
-        format!(
-            "无错完成 {}，有效好评 {}",
-            rate(clean, total),
-            rate(good, rated)
-        )
+        tr(FormatKey::LearningRates {
+            clean: &rate(clean, total),
+            positive: &rate(good, rated),
+        })
     };
     let comparison = [group(false), group(true)];
     let count = summary.entries.len();
     let active = !summary.active.is_empty();
     let candidate = !summary.candidate.is_empty();
     let [discover, verify] = summary.thresholds;
-    let style = summary.preference.map(Review::label).unwrap_or("默认风格");
+    let style = summary
+        .preference
+        .map(Review::label)
+        .unwrap_or(tr(TextKey::DefaultStyle));
     view! {
         <div class="learning">
           <div class="learn-heading">
             {icon("brain")}<b class="cut">{name}</b>
             <button disabled=move||ui.pending.get() on:click=move|_|ui.apply(Request::Learning{agent:toggle.clone(),action})>
-              {if summary.paused{"恢复学习"}else{"暂停学习"}}
+              {if summary.paused{tr(TextKey::ResumeLearning)}else{tr(TextKey::PauseLearning)}}
             </button>
           </div>
-          <small>{if summary.paused{"学习已暂停。已保存的经验会保留，期间的对话不读取或新增经验。"}else{"在此智能体的各个会话和模型间沿用反馈。学习记录保存在本机，最多保留最近 64 次任务。"} }</small>
+          <small>{if summary.paused{tr(TextKey::PausedLearningHint)}else{tr(TextKey::LearningScopeHint)} }</small>
           <dl class="learn-counts">
-            <div><dt>"近期任务"</dt><dd>{count}</dd></div>
-            <div><dt>"有帮助"</dt><dd>{summary.accepted}</dd></div>
-            <div><dt>"流程复用"</dt><dd>{summary.reused}</dd></div>
+            <div><dt>{tr(TextKey::RecentTasks)}</dt><dd>{count}</dd></div>
+            <div><dt>{tr(TextKey::Helpful)}</dt><dd>{summary.accepted}</dd></div>
+            <div><dt>{tr(TextKey::WorkflowReuse)}</dt><dd>{summary.reused}</dd></div>
           </dl>
-          <details class="learn-compare"><summary>"学习效果对比"</summary>
-            <p>{format!("未复用　{}",comparison[0])}</p><p>{format!("已复用　{}",comparison[1])}</p>
-            <small>"统计近期工具任务。有效好评只计已评价且无错完成的好评，忽略风格偏好。两组任务难度可能不同。"</small>
+          <details class="learn-compare"><summary>{tr(TextKey::LearningComparisonTitle)}</summary>
+            <p>{tr(FormatKey::WithoutReuse(&comparison[0]))}</p><p>{tr(FormatKey::WithReuse(&comparison[1]))}</p>
+            <small>{tr(TextKey::ComparisonHint)}</small>
           </details>
           <dl class="learn-info">
-            <div><dt>"回答风格"</dt><dd>{style}</dd></div>
-            <div><dt>"生效流程"</dt><dd>{if active {summary.active.join(" → ")} else {"暂无".to_string()}}</dd></div>
-            {candidate.then(||view!{<div><dt>"待验证"</dt><dd>{format!("{}（{}/{verify}）",summary.candidate.join(" → "),summary.validations)}</dd></div>})}
-            {(summary.rollbacks>0).then(||view!{<div><dt>"已回滚"</dt><dd>{format!("{} 次",summary.rollbacks)}</dd></div>})}
+            <div><dt>{tr(TextKey::ReplyStyle)}</dt><dd>{style}</dd></div>
+            <div><dt>{tr(TextKey::ActiveWorkflow)}</dt><dd>{if active {summary.active.join(" → ")} else {tr(TextKey::None).to_string()}}</dd></div>
+            {candidate.then(||view!{<div><dt>{tr(TextKey::PendingValidation)}</dt><dd>{format!("{}（{}/{verify}）",summary.candidate.join(" → "),summary.validations)}</dd></div>})}
+            {(summary.rollbacks>0).then(||view!{<div><dt>{tr(TextKey::RolledBack)}</dt><dd>{tr(FormatKey::RollbackCount(summary.rollbacks))}</dd></div>})}
           </dl>
-          {(count>0).then(||view!{<small>{format!("同一工具流程获得 {discover} 次好评后进入候选，另需 {verify} 次新任务好评才会推荐。")}</small>})}
-          <h3>"近期记录"</h3>
+          {(count>0).then(||view!{<small>{tr(FormatKey::WorkflowThresholds { discover, verify })}</small>})}
+          <h3>{tr(TextKey::RecentHistory)}</h3>
           {if count==0 {
-              view!{<small>"还没有学习记录。对话完成后，可在回答下方评价或设置偏好。"</small>}.into_any()
+              view!{<small>{tr(TextKey::NoLearningHistory)}</small>}.into_any()
           } else {
               view!{<ol class="learn-history">
                 {summary.entries.into_iter().map(|e|{
@@ -280,8 +289,8 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
               </ol>}.into_any()
           }}
           <div class="learn-actions">
-            {active.then(||view!{<button disabled=move||ui.pending.get() on:click=move|_|ui.edit(Edit::ConfirmLearning(rollback.clone(),LearningAction::Rollback))>{icon("history")}"回滚流程"</button>})}
-            <button disabled=move||ui.pending.get() on:click=move|_|ui.edit(Edit::ConfirmLearning(id.clone(),LearningAction::Clear))>{icon("delete")}"清除学习记录"</button>
+            {active.then(||view!{<button disabled=move||ui.pending.get() on:click=move|_|ui.edit(Edit::ConfirmLearning(rollback.clone(),LearningAction::Rollback))>{icon("history")}{tr(TextKey::RollbackWorkflow)}</button>})}
+            <button disabled=move||ui.pending.get() on:click=move|_|ui.edit(Edit::ConfirmLearning(id.clone(),LearningAction::Clear))>{icon("delete")}{tr(TextKey::ClearLearningHistory)}</button>
           </div>
         </div>
     }
@@ -289,14 +298,11 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
 
 pub(super) fn confirm(ui: Ui, agent: String, action: LearningAction) -> impl IntoView {
     let (explain, label) = if action == LearningAction::Clear {
-        (
-            "清除该智能体的全部经验、反馈、偏好和工具流程？聊天记录、专属记忆和技能会保留，旧回答将无法再次反馈。此操作不可撤销。",
-            "确认清除",
-        )
+        (tr(TextKey::ClearLearningWarning), tr(TextKey::ConfirmClear))
     } else {
         (
-            "回滚当前工具流程？后续任务将使用上一个已验证的版本。没有更早版本时，将停止推荐流程。",
-            "确认回滚",
+            tr(TextKey::RollbackWorkflowWarning),
+            tr(TextKey::ConfirmRollback),
         )
     };
     view! {

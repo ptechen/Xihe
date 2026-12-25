@@ -1,4 +1,4 @@
-use super::{Menu, Ui};
+use super::{Menu, TextKey, Ui, tr};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -28,13 +28,13 @@ pub(super) enum Route {
 use Route::*;
 
 impl Route {
-    pub const SIDEBAR: [(Self, &'static str, &'static str); 6] = [
-        (Chat, "对话", "chat"),
-        (Overview, "任务中心", "bolt"),
-        (Agents, "智能体", "bot"),
-        (Memory, "记忆与学习", "brain"),
-        (Market, "扩展市场", "store"),
-        (Models, "模型服务", "layers"),
+    pub const SIDEBAR: [(Self, TextKey, &'static str); 6] = [
+        (Chat, TextKey::Chat, "chat"),
+        (Overview, TextKey::TaskCenter, "bolt"),
+        (Agents, TextKey::Agents, "bot"),
+        (Memory, TextKey::MemoryAndLearning, "brain"),
+        (Market, TextKey::Marketplace, "store"),
+        (Models, TextKey::Models, "layers"),
     ];
 
     pub fn section(self) -> Self {
@@ -66,27 +66,27 @@ impl Route {
         })
     }
 
-    fn tabs(self) -> &'static [(Self, &'static str)] {
+    fn tabs(self) -> &'static [(Self, TextKey)] {
         match self.section() {
             Overview => &[
-                (Overview, "任务概览"),
-                (Board, "任务看板"),
-                (Plans, "任务计划"),
-                (Runs, "执行记录"),
+                (Overview, TextKey::TaskOverview),
+                (Board, TextKey::TaskBoard),
+                (Plans, TextKey::TaskSchedules),
+                (Runs, TextKey::RunHistory),
             ],
             Agents => &[
-                (Profile, "基本信息"),
-                (Workspace, "工作空间"),
-                (Skills, "技能与插件"),
-                (Tools, "工具与权限"),
-                (Channels, "消息渠道"),
+                (Profile, TextKey::Profile),
+                (Workspace, TextKey::Workspace),
+                (Skills, TextKey::SkillsAndPlugins),
+                (Tools, TextKey::ToolsAndPermissions),
+                (Channels, TextKey::Channels),
             ],
             Memory => &[
-                (Memory, "记忆"),
-                (Journal, "每日日志"),
-                (Learning, "学习记录"),
-                (Review, "待审核"),
-                (Evaluation, "效果评测"),
+                (Memory, TextKey::Memory),
+                (Journal, TextKey::Journal),
+                (Learning, TextKey::LearningHistory),
+                (Review, TextKey::PendingReview),
+                (Evaluation, TextKey::Evaluation),
             ],
             _ => &[],
         }
@@ -106,15 +106,15 @@ impl Route {
             }
         });
         view! {
-            <div class="section-tabs" role="group" aria-label="页面导航">
+            <div class="section-tabs" role="group" aria-label=tr(TextKey::PageNavigation)>
                 {self.tabs().iter().copied().map(|(page, title)|view!{
                     <button class:selected=selected==page aria-current=(selected==page).then_some("page")
-                        on:click=move|_|ui.goto(page)>{title}
+                        on:click=move|_|ui.goto(page)>{tr(title)}
                         {(page==Review).then(||view!{ {move||{
                             let agent = ui.current();
                             let n=ui.state.with(|s|s.data.desk(&agent.id,&agent.model)
                                 .map_or(0,|d|d.entries.iter().filter(|e|!e.pending.is_empty()).count()));
-                            (n>0).then(||view!{<small aria-label="待审核数量">{n}</small>})
+                            (n>0).then(||view!{<small aria-label=tr(TextKey::PendingReviews)>{n}</small>})
                         }} })}
                     </button>
                 }).collect_view()}

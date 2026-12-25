@@ -3,9 +3,9 @@ use super::*;
 impl Scene {
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Standard => "标准协作",
-            Self::Knowledge => "知识问答",
-            Self::Isolated => "独立问答",
+            Self::Standard => tr(TextKey::Collaboration),
+            Self::Knowledge => tr(TextKey::KnowledgeQa),
+            Self::Isolated => tr(TextKey::IsolatedQa),
         }
     }
 }
@@ -13,10 +13,10 @@ impl Scene {
 impl BranchStatus {
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Running => "协作中",
-            Self::Completed => "查看协作意见",
-            Self::Failed => "协作失败",
-            Self::Interrupted => "已中断",
+            Self::Running => tr(TextKey::Collaborating),
+            Self::Completed => tr(TextKey::ViewCollaboratorFeedback),
+            Self::Failed => tr(TextKey::CollaborationFailed),
+            Self::Interrupted => tr(TextKey::Interrupted),
         }
     }
 }
@@ -24,16 +24,16 @@ impl BranchStatus {
 impl ToolState {
     fn label(self) -> &'static str {
         match self {
-            Self::Waiting => "等待确认",
-            Self::Running => "执行中",
-            Self::Completed => "成功",
-            Self::Failed => "执行失败",
-            Self::Refused => "已拒绝，未执行",
-            Self::Unavailable => "无法审批，未执行",
-            Self::Disconnected => "连接失效，未发送",
-            Self::Expired => "审批超时，未执行",
-            Self::Cancelled => "审批取消，未执行",
-            Self::Unknown => "已中断，请核实执行结果",
+            Self::Waiting => tr(TextKey::AwaitingConfirmation),
+            Self::Running => tr(TextKey::InProgress),
+            Self::Completed => tr(TextKey::Succeeded),
+            Self::Failed => tr(TextKey::RunFailed),
+            Self::Refused => tr(TextKey::DeniedNotRun),
+            Self::Unavailable => tr(TextKey::ApprovalUnavailable),
+            Self::Disconnected => tr(TextKey::ConnectionExpiredNotSent),
+            Self::Expired => tr(TextKey::ApprovalTimedOut),
+            Self::Cancelled => tr(TextKey::ApprovalCancelled),
+            Self::Unknown => tr(TextKey::VerifyInterruptedRun),
         }
     }
 }
@@ -41,7 +41,9 @@ impl ToolState {
 impl RunEvent {
     pub(super) fn describe(&self, turn: &Turn) -> (&'static str, String) {
         match self {
-            Self::Started { model, scene } => ("模型", format!("{} · {model}", scene.label())),
+            Self::Started { model, scene } => {
+                (tr(TextKey::Model), format!("{} · {model}", scene.label()))
+            }
             Self::Context {
                 step,
                 skill,
@@ -49,12 +51,16 @@ impl RunEvent {
                 recalled,
                 tools,
             } => {
-                let mut detail = format!("第 {step} 步 · 引用 {recalled} 项 · 可用工具 {tools} 个");
+                let mut detail = tr(FormatKey::RunContext {
+                    step: *step,
+                    recalled: *recalled,
+                    tools: *tools,
+                });
                 if let Some(usage) = skill.and_then(|i| turn.skill_uses.get(i)) {
                     let version = match &usage.version {
                         SkillVersion::Package { digest, .. } => digest.chars().take(10).collect(),
                         SkillVersion::Desk { revision, .. } => {
-                            format!("第 {} 版", revision.saturating_add(1))
+                            tr(FormatKey::Version(revision.saturating_add(1)))
                         }
                     };
                     detail.push_str(&format!(" · /{} {version}", usage.name));
@@ -64,9 +70,9 @@ impl RunEvent {
                         .recalled
                         .get(*recall_start..recall_start.saturating_add(*recalled))
                 {
-                    detail.push_str(&format!(" · {}", items.join("、")));
+                    detail.push_str(&format!(" · {}", items.join(tr(TextKey::ListSeparator))));
                 }
-                ("上下文", detail)
+                (tr(TextKey::Context), detail)
             }
             Self::Request {
                 estimated,
@@ -74,62 +80,80 @@ impl RunEvent {
                 removed,
                 compacted,
             } => {
-                let mut label = format!("输入约 {estimated} / {budget} token");
+                let mut label = tr(FormatKey::TokenBudget {
+                    estimated: *estimated,
+                    budget: *budget,
+                });
                 if *removed > 0 {
-                    label.push_str(&format!(" · 省略 {removed} 轮"));
+                    label.push_str(&tr(FormatKey::OmittedTurnsSuffix(*removed)));
                 }
                 if *compacted > 0 {
-                    label.push_str(&format!(" · 压缩 {compacted} 条"));
+                    label.push_str(&tr(FormatKey::CompressedMessagesSuffix(*compacted)));
                 }
-                ("请求", label)
+                (tr(TextKey::Request), label)
             }
-            Self::Overflow => ("窗口超限", "服务拒绝请求，尝试缩减上下文".into()),
+            Self::Overflow => (
+                tr(TextKey::ContextLimitExceeded),
+                tr(TextKey::ReducingContext).into(),
+            ),
             Self::Response {
                 input: 0,
                 output: 0,
-            } => ("响应", "已收到，服务未报告用量".into()),
-            Self::Response { input, output } => {
-                ("响应", format!("输入 {input} · 输出 {output} token"))
-            }
-            Self::Guidance { version } => ("策略提示", format!("已提供流程提示 v{version}")),
+            } => (tr(TextKey::Response), tr(TextKey::UsageUnavailable).into()),
+            Self::Response { input, output } => (
+                tr(TextKey::Response),
+                tr(FormatKey::TokenUsage {
+                    input: *input,
+                    output: *output,
+                }),
+            ),
+            Self::Guidance { version } => (
+                tr(TextKey::StrategyHint),
+                tr(FormatKey::WorkflowHint(*version)),
+            ),
             Self::Approval { name, allowed } => (
-                "审批",
+                tr(TextKey::Approval),
                 format!(
                     "{name} · {}",
                     if *allowed {
-                        "允许一次"
+                        tr(TextKey::AllowOnce)
                     } else {
-                        "未批准"
+                        tr(TextKey::NotApproved)
                     }
                 ),
             ),
-            Self::Tool { name, state } => ("工具", format!("{name} · {}", state.label())),
-            Self::Workflow { count } => ("只读流程", format!("按顺序读取 {count} 份技能资料")),
+            Self::Tool { name, state } => {
+                (tr(TextKey::Tools), format!("{name} · {}", state.label()))
+            }
+            Self::Workflow { count } => (
+                tr(TextKey::ReadOnlyWorkflow),
+                tr(FormatKey::ReadSkillFiles(*count)),
+            ),
             Self::Branch { index, reused } => {
                 let detail = turn.consulted.get(*index).map(|c| {
                     format!(
                         "{} · {}",
                         c.name,
                         if *reused {
-                            "沿用已完成意见"
+                            tr(TextKey::ReusedFeedback)
                         } else if c.status == BranchStatus::Completed {
-                            "已完成"
+                            tr(TextKey::Completed)
                         } else {
                             c.status.label()
                         }
                     )
                 });
-                ("协作者", detail.unwrap_or_default())
+                (tr(TextKey::Collaborator), detail.unwrap_or_default())
             }
             Self::Finished { elapsed_ms } => (
                 if turn.error.is_empty() {
-                    "完成"
+                    tr(TextKey::Done)
                 } else {
-                    "停止"
+                    tr(TextKey::Stop)
                 },
-                format!("耗时 {:.2} 秒", *elapsed_ms as f64 / 1000.),
+                tr(FormatKey::ElapsedSeconds(*elapsed_ms as f64 / 1000.)),
             ),
-            Self::Review { value } => ("用户反馈", value.label().into()),
+            Self::Review { value } => (tr(TextKey::UserFeedback), value.label().into()),
             Self::Strategy {
                 change,
                 evidence,
@@ -137,27 +161,30 @@ impl RunEvent {
                 version,
                 validations,
             } => {
-                let current = version.map_or_else(|| "基线".to_owned(), |v| format!("v{v}"));
+                let current =
+                    version.map_or_else(|| tr(TextKey::Baseline).to_owned(), |v| format!("v{v}"));
                 let mut label = match change {
-                    StrategyChange::Candidate => "产生候选，等待新任务验证".into(),
-                    StrategyChange::Validated => format!("独立验证已通过 {validations} 次"),
-                    StrategyChange::Discarded => "候选已撤下".into(),
-                    StrategyChange::Activated => format!("验证通过，启用 {current}"),
-                    StrategyChange::RolledBack => format!("自动回滚至 {current}"),
-                    StrategyChange::ManualRollback => format!("用户手动回滚至 {current}"),
+                    StrategyChange::Candidate => tr(TextKey::CandidateCreated).into(),
+                    StrategyChange::Validated => tr(FormatKey::ValidationCount(*validations)),
+                    StrategyChange::Discarded => tr(TextKey::CandidateWithdrawn).into(),
+                    StrategyChange::Activated => tr(FormatKey::StrategyActivated(&current)),
+                    StrategyChange::RolledBack => tr(FormatKey::StrategyRolledBack(&current)),
+                    StrategyChange::ManualRollback => {
+                        tr(FormatKey::StrategyManualRollback(&current))
+                    }
                 };
                 if !evidence.is_empty() {
                     let ids = evidence
                         .iter()
                         .map(|seq| format!("#{seq}"))
                         .collect::<Vec<_>>()
-                        .join("、");
-                    label.push_str(&format!(" · 依据 {ids}"));
+                        .join(tr(TextKey::ListSeparator));
+                    label.push_str(&tr(FormatKey::EvidenceSuffix(&ids)));
                 }
                 if !tools.is_empty() {
                     label.push_str(&format!(" · {}", tools.join(" → ")));
                 }
-                ("策略变化", label)
+                (tr(TextKey::StrategyChanged), label)
             }
         }
     }
@@ -212,7 +239,10 @@ pub(super) fn timeline(ui: Ui, turn: &Turn, index: Option<usize>) -> AnyView {
         .find(|e| matches!(e, RunEvent::Strategy { .. }))
     {
         Some(event) => event.describe(turn).1,
-        None => format!("{calls} 次主模型请求 · {} 次工具请求", turn.tools.len()),
+        None => tr(FormatKey::RequestCounts {
+            calls,
+            tools: turn.tools.len(),
+        }),
     };
     let lines = turn
         .trace
@@ -233,10 +263,10 @@ pub(super) fn timeline(ui: Ui, turn: &Turn, index: Option<usize>) -> AnyView {
         .collect_view();
     view!{
         <details class="trajectory">
-            <summary><strong>"本次执行"</strong><span class="cut">{headline}</span>{icon("down")}</summary>
+            <summary><strong>{tr(TextKey::CurrentRun)}</strong><span class="cut">{headline}</span>{icon("down")}</summary>
             <ol>{lines}</ol>
         </details>
         {retry.map(|i|view!{<button class="retry-team" disabled=move||ui.pending.get()
-            on:click=move|_|ui.retry_team(room.clone(),i)>{icon("refresh")}"仅重试未完成的协作并汇总"</button>})}
+            on:click=move|_|ui.retry_team(room.clone(),i)>{icon("refresh")}{tr(TextKey::RetryCollaborationHint)}</button>})}
     }.into_any()
 }

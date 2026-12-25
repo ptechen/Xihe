@@ -16,15 +16,13 @@ pub(super) fn panel(ui: Ui) -> impl IntoView {
             .map(|row| {
                 let version = match &row.version {
                     SkillVersion::Desk { revision, .. } => {
-                        format!("专属技能 · 第 {} 版", revision.saturating_add(1))
+                        tr(FormatKey::PrivateSkillVersion(revision.saturating_add(1)))
                     }
                     SkillVersion::Package { id, digest } => {
-                        let source = s
-                            .data
-                            .addons
-                            .iter()
-                            .find(|p| p.id == *id)
-                            .map_or("已卸载扩展", |p| p.info.name.as_str());
+                        let source = s.data.addons.iter().find(|p| p.id == *id).map_or_else(
+                            || tr(TextKey::UninstalledExtension).to_owned(),
+                            |p| p.info.display_name(),
+                        );
                         format!("{source} · {}", digest.chars().take(12).collect::<String>())
                     }
                 };
@@ -35,21 +33,21 @@ pub(super) fn panel(ui: Ui) -> impl IntoView {
     let total: usize = rows.iter().map(|(_, _, n)| n.runs).sum();
     view! {
         <details class="consult skill-stats">
-          <summary>{format!("技能效果 · {} 个版本 · {total} 次调用",rows.len())}</summary>
-          <small>"当前智能体和模型的会话记录。命中率和误触发率仅统计你标记过的自动匹配。任务成功要求整轮完成且无工具错误，回答反馈按整轮归入各参与技能。"</small>
-          {rows.is_empty().then(||view!{<p>"调用后会在这里按版本显示结果。可用 /技能一+技能二 串联任务。"</p>})}
+          <summary>{tr(FormatKey::SkillPerformance { versions: rows.len(), total })}</summary>
+          <small>{tr(TextKey::RunStatsHint)}</small>
+          {rows.is_empty().then(||view!{<p>{tr(TextKey::EmptyStatsHint)}</p>})}
           {rows.into_iter().map(|(name,version,n)|{
               let rated=n.matched+n.mismatched;
               view!{
                 <section>
                   <b>{format!("/{name}")}<small>{version}</small></b>
                   <div class="skill-metrics">
-                    <span>"调用次数"<strong>{format!("{} 次 · 自动 {}",n.runs,n.automatic)}</strong></span>
-                    <span>"命中率"<strong>{ratio(n.matched,rated)}</strong></span>
-                    <span>"误触发率"<strong>{ratio(n.mismatched,rated)}</strong></span>
-                    <span>"任务成功率"<strong>{ratio(n.completed,n.runs)}</strong></span>
+                    <span>{tr(TextKey::InvocationCount)}<strong>{tr(FormatKey::CallCounts { calls: n.runs, automatic: n.automatic })}</strong></span>
+                    <span>{tr(TextKey::MatchRate)}<strong>{ratio(n.matched,rated)}</strong></span>
+                    <span>{tr(TextKey::FalseTriggerRate)}<strong>{ratio(n.mismatched,rated)}</strong></span>
+                    <span>{tr(TextKey::TaskSuccessRate)}<strong>{ratio(n.completed,n.runs)}</strong></span>
                   </div>
-                  <small>{format!("本步成功 {} 次 · 有帮助 {} 次 · 负评或纠正 {} 次 · 未标记匹配 {} 次",n.succeeded,n.helpful,n.corrections,n.automatic-rated)}</small>
+                  <small>{tr(FormatKey::SkillOutcomes { successes: n.succeeded, helpful: n.helpful, corrections: n.corrections, unrated: n.automatic-rated })}</small>
                 </section>
               }
           }).collect_view()}

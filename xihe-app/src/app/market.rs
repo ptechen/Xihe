@@ -18,6 +18,7 @@ trait CatalogItem {
 impl CatalogItem for Listing {
     fn matches(&self, query: &str) -> bool {
         query.is_empty()
+            || self.matches_builtin(query)
             || [&self.name, &self.summary, &self.source, &self.publisher]
                 .iter()
                 .any(|s| s.to_lowercase().contains(query))
@@ -105,16 +106,17 @@ fn tile(item: &Listing, installed: bool) -> AnyView {
 }
 
 fn heading(item: &Listing, installed: bool) -> impl IntoView + use<> {
-    let kind = if item.plugin { "插件" } else { "技能" };
-    let publisher = if item.publisher.is_empty() {
-        "ClawHub"
+    let kind = if item.plugin {
+        tr(TextKey::Plugin)
     } else {
-        item.publisher.as_str()
+        tr(TextKey::Skills)
     };
+    let publisher = item.display_publisher();
     let detail = format!("{} {}", publisher, item.version);
+    let name = item.display_name();
     view! {
         {tile(item, installed)}
-        <div class="identity"><h3 class="cut" title=item.name.clone()>{item.name.clone()}</h3>
+        <div class="identity"><h3 class="cut" title=name.clone()>{name.clone()}</h3>
           <div class="meta">{kind}<em></em><span class="cut">{detail}</span></div>
         </div>
     }
@@ -127,18 +129,18 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
     let enable = !agent.addons.contains(&id);
     let pinned = binding.map(|b| b.version.as_str()).unwrap_or("");
     let Some(addon) = ui.state.with(|s| s.data.version(&id, pinned).cloned()) else {
-        return view!{<div class="item card installed"><b>{global.info.name}</b><p>"绑定的版本不可用"</p>
-          <button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(id.clone()))>"移除绑定"</button></div>}.into_any();
+        return view!{<div class="item card installed"><b>{global.info.display_name()}</b><p>{tr(TextKey::BoundVersionUnavailable)}</p>
+          <button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(id.clone()))>{tr(TextKey::RemoveBinding)}</button></div>}.into_any();
     };
     let entry = addon.clone();
     let version = skills::version(&addon);
     let other = addon.version_id() != global.version_id();
     let status = if !bound {
-        "未绑定"
+        tr(TextKey::Unbound)
     } else if enable {
-        "已停用"
+        tr(TextKey::Disabled)
     } else {
-        "已启用"
+        tr(TextKey::Enabled)
     };
     let details = id.clone();
     let settings = id.clone();
@@ -150,7 +152,7 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
         .iter()
         .map(|tool| {
             if binding.is_some_and(|b| b.settings.blocked_tools.contains(tool)) {
-                format!("{tool}（已关闭）")
+                tr(FormatKey::ToolDisabled(tool))
             } else {
                 tool.clone()
             }
@@ -164,9 +166,9 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
                 .and_then(|b| b.settings.skills.get(&i.name))
                 .is_some_and(|s| s.disabled)
             {
-                "（已关闭）"
+                tr(TextKey::OffMarker)
             } else if i.hidden {
-                "（无手动命令）"
+                tr(TextKey::NoManualCommand)
             } else {
                 ""
             };
@@ -177,7 +179,12 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
         .index
         .iter()
         .filter(|i| !i.missing.is_empty())
-        .map(|i| format!("/{} 缺少 {}", i.name, i.missing.join("、")))
+        .map(|i| {
+            tr(FormatKey::MissingSkillRequirements {
+                name: &i.name,
+                missing: &i.missing.join(tr(TextKey::ListSeparator)),
+            })
+        })
         .collect::<Vec<_>>();
     let missing = !addon.missing.is_empty();
     let title = heading(&addon.info, true);
@@ -188,26 +195,26 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
             if enable&&entry.info.plugin{ui.edit(Edit::Enable(entry.clone()))}
             else if enable {ui.apply(Request::EnableVersion{agent:owner.clone(),id:entry.id.clone(),version:entry.version_id().into()})}
             else{ui.apply(Request::Toggle{agent:owner.clone(),id:entry.id.clone(),enable:false})}
-          }>{if enable{"启用"}else{"停用"}}</button>
+          }>{if enable{tr(TextKey::Enable)}else{tr(TextKey::Disable)}}</button>
         </div>
-        <p class="clamp">{addon.info.summary}</p>
-        <div class="pin"><b class:active=!enable>{status}</b>{version}{other.then_some(" · 非默认版本")}</div>
-        {missing.then(||view!{<div class="issue">{format!("暂不可用  {}",addon.missing.join("、"))}</div>})}
+        <p class="clamp">{addon.info.display_description()}</p>
+        <div class="pin"><b class:active=!enable>{status}</b>{version}{other.then_some(tr(TextKey::NonDefaultVersionSuffix))}</div>
+        {missing.then(||view!{<div class="issue">{tr(FormatKey::UnavailableDependencies(&addon.missing.join(tr(TextKey::ListSeparator))))}</div>})}
         {issues.into_iter().map(|msg|view!{<div class="issue">{msg}</div>}).collect_view()}
         <div class="actions">
           <div class="grow">
-            {(!names.is_empty()).then(||view!{<small>{format!("技能  {}",names.join("  "))}</small>})}
-            {(!tools.is_empty()).then(||view!{<small>{format!("工具  {}",tools.join("、"))}</small>})}
+            {(!names.is_empty()).then(||view!{<small>{tr(FormatKey::ListedSkills(&names.join("  ")))}</small>})}
+            {(!tools.is_empty()).then(||view!{<small>{tr(FormatKey::ListedTools(&tools.join(tr(TextKey::ListSeparator))))}</small>})}
           </div>
         </div>
         <div class="binding-actions">
-          <button class="bindings" on:click=move|_|ui.edit(Edit::Binding(settings.clone()))>{if bound{"绑定设置"}else{"添加绑定"}}</button>
-          {(bound&&addon.info.plugin).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Config(id.clone()))>"插件配置"</button>})}
-          {bound.then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(remove.clone()))>"移除绑定"</button>})}
+          <button class="bindings" on:click=move|_|ui.edit(Edit::Binding(settings.clone()))>{if bound{tr(TextKey::BindingSettings)}else{tr(TextKey::AddBinding)}}</button>
+          {(bound&&addon.info.plugin).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Config(id.clone()))>{tr(TextKey::PluginSettings)}</button>})}
+          {bound.then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(remove.clone()))>{tr(TextKey::RemoveBinding)}</button>})}
         </div>
         <div class="binding-actions global">
-          <button class="bindings" on:click=move|_|ui.edit(Edit::Skills(details.clone()))>"技能与版本"</button>
-          {(ui.page.get_untracked()==Route::Market).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Uninstall(addon.id.clone()))>{icon("delete")}"全局卸载"</button>})}
+          <button class="bindings" on:click=move|_|ui.edit(Edit::Skills(details.clone()))>{tr(TextKey::SkillsAndVersions)}</button>
+          {(ui.page.get_untracked()==Route::Market).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Uninstall(addon.id.clone()))>{icon("delete")}{tr(TextKey::UninstallGlobally)}</button>})}
         </div>
       </div>
     }.into_any()
@@ -215,15 +222,15 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
 
 fn listing(ui: Ui, item: Listing, exists: bool, catalog: Catalog) -> impl IntoView {
     let title = heading(&item, exists);
-    let summary = item.summary.clone();
+    let summary = item.display_summary();
     let action = if item.gateway_only && !exists {
-        view! {<span class="gateway-label" title="此内置插件依赖 OpenClaw 运行时，请通过网关使用">"网关内置"</span>}.into_any()
+        view! {<span class="gateway-label" title=tr(TextKey::GatewayRequired)>{tr(TextKey::GatewayBuiltin)}</span>}.into_any()
     } else {
         view! {
             <button class="get" class:done=exists on:click=move|_|{
                 if exists { catalog.select(Tab::Installed) }
                 else { ui.edit(Edit::Install(item.clone())) }
-            }>{icon(if exists{"check"}else{"plus"})}{if exists{"已安装"}else{"安装"}}</button>
+            }>{icon(if exists{"check"}else{"plus"})}{if exists{tr(TextKey::Installed)}else{tr(TextKey::Install)}}</button>
         }
         .into_any()
     };
@@ -352,7 +359,7 @@ impl Catalog {
         self.fetch(Fetch::First);
     }
 
-    // Each category owns its cursor, including when both are shown in "全部".
+    // Each category owns its cursor, including when both are shown together.
     fn fetch(self, fetch: Fetch) {
         let tab = self.tab.get_untracked();
         let epoch = self.epoch.get_untracked();
@@ -391,8 +398,16 @@ impl Catalog {
                             self.remote.update(|rows| rows.extend(page.items));
                         }
                         Err(error) => {
-                            let kind = if plugin { "插件" } else { "技能" };
-                            state.warning = format!("{kind}加载失败 · {error}");
+                            let error = i18n::message(&error);
+                            let kind = if plugin {
+                                tr(TextKey::Plugin)
+                            } else {
+                                tr(TextKey::Skills)
+                            };
+                            state.warning = tr(FormatKey::CatalogLoadFailed {
+                                kind,
+                                error: &error,
+                            });
                         }
                     }
                 });
@@ -460,7 +475,7 @@ impl Catalog {
             })
             .collect::<Vec<_>>();
         if self.by_name.get() {
-            rows.sort_by_cached_key(|(l, _)| l.name.to_lowercase());
+            rows.sort_by_cached_key(|(l, _)| l.display_name().to_lowercase());
         }
         rows
     }
@@ -474,10 +489,10 @@ impl Catalog {
                 && (a.info.matches(&q) || a.skills.iter().any(|n| n.to_lowercase().contains(&q)))
         });
         if self.by_name.get() {
-            addons.sort_by_cached_key(|a| a.info.name.to_lowercase());
+            addons.sort_by_cached_key(|a| a.info.display_name().to_lowercase());
         }
         if addons.is_empty() {
-            return view! {<div class="blank">"没有匹配的已安装扩展"</div>}.into_any();
+            return view! {<div class="blank">{tr(TextKey::NoInstalledMatches)}</div>}.into_any();
         }
         addons
             .into_iter()
@@ -513,44 +528,44 @@ pub(super) fn Market(ui: Ui) -> impl IntoView {
           }
       }><div class="content">
         <div class="hero">
-          <div><h2>"扩展市场"</h2><p class="cut">{move||format!("为{}添加技能与插件",ui.current().name)}</p></div>
+          <div><h2>{tr(TextKey::Marketplace)}</h2><p class="cut">{move||tr(FormatKey::MarketplaceFor(&ui.current().display_name()))}</p></div>
           <div class="stack" aria-hidden="true" inner_html=include_str!("stack.svg")></div>
         </div>
         <div class="fields">
           <form class="find" on:submit=move|e|{e.prevent_default();c.search()}>
-            <button type="submit" title="搜索" aria-label="搜索">{icon("search")}</button>
-            <input id="market-search" type="search" aria-label="搜索扩展"
-              placeholder=move||if c.tab.get()==Tab::Installed{"搜索已安装扩展"}else{"搜索 ClawHub 和本机扩展"}
+            <button type="submit" title=tr(TextKey::Search) aria-label=tr(TextKey::Search)>{icon("search")}</button>
+            <input id="market-search" type="search" aria-label=tr(TextKey::SearchExtensions)
+              placeholder=move||if c.tab.get()==Tab::Installed{tr(TextKey::SearchInstalledExtensions)}else{tr(TextKey::SearchCatalog)}
               prop:value=move||c.query.get() on:input=move|e|c.reset(event_target_value(&e))/>
             <kbd>"⌘ K"</kbd>
           </form>
-          <button class="import" on:click=move|_|ui.edit(Edit::Local)>{icon("plus")}"本地导入"</button>
+          <button class="import" on:click=move|_|ui.edit(Edit::Local)>{icon("plus")}{tr(TextKey::LocalImport)}</button>
         </div>
         <div class="tabs">
-          {[(Tab::All,"全部"),(Tab::Skills,"技能"),(Tab::Plugins,"插件"),(Tab::Installed,"已安装")].into_iter().map(|(tab,title)|view!{
+          {[(Tab::All,tr(TextKey::All)),(Tab::Skills,tr(TextKey::Skills)),(Tab::Plugins,tr(TextKey::Plugin)),(Tab::Installed,tr(TextKey::Installed))].into_iter().map(|(tab,title)|view!{
             <button class:current=move||c.tab.get()==tab on:click=move|_|c.select(tab)>{title}
               {(tab==Tab::Installed).then(||view!{<small>{move||ui.state.with(|s|s.data.addons.len())}</small>})}
             </button>
           }).collect_view()}
-          <span></span><button class="sort" on:click=move|_|c.by_name.update(|v|*v = !*v)>{move||if c.by_name.get(){"按名称"}else{"推荐排序"}}{icon("down")}</button>
+          <span></span><button class="sort" on:click=move|_|c.by_name.update(|v|*v = !*v)>{move||if c.by_name.get(){tr(TextKey::SortByName)}else{tr(TextKey::SortRecommended)}}{icon("down")}</button>
         </div>
         <Show when=move||c.tab.get()!=Tab::Installed fallback=move||view!{<div class="catalog-status">
-          <span>{move||{let a=ui.current();format!("{} · {} · {} 已绑定 · {} 已启用",if bound_only.get(){"当前绑定"}else{"全局技能库"},a.name,a.bindings.len(),a.addons.len())}}</span>
-          <button aria-pressed=move||bound_only.get().to_string() on:click=move|_|bound_only.update(|v|*v = !*v)>{move||if bound_only.get(){"查看全局技能库"}else{"只看当前绑定"}}</button>
+          <span>{move||{let a=ui.current();tr(FormatKey::MarketplaceBindings { scope: if bound_only.get(){tr(TextKey::CurrentBindings)}else{tr(TextKey::GlobalSkillLibrary)}, agent: &a.display_name(), bound: a.bindings.len(), enabled: a.addons.len() })}}</span>
+          <button aria-pressed=move||bound_only.get().to_string() on:click=move|_|bound_only.update(|v|*v = !*v)>{move||if bound_only.get(){tr(TextKey::ViewGlobalSkillLibrary)}else{tr(TextKey::CurrentBindingsOnly)}}</button>
         </div><div class="cards">{move||c.installed_cards(ui,bound_only.get())}</div>}>
           <div class="catalog-status">
-            <span>{move||if c.local.with(Option::is_none) {"正在读取扩展…".to_string()}
-                else if c.online_only.get(){format!("ClawHub · 已加载 {} 项",total())}
-                else if typed(){format!("匹配 {} 项",total())}
-                else if !c.remote.with(Vec::is_empty){format!("本机和 ClawHub · 已加载 {} 项",total())}
-                else{format!("本机 {} 项",total())}}</span>
+            <span>{move||if c.local.with(Option::is_none) {tr(TextKey::ReadingExtensions).to_string()}
+                else if c.online_only.get(){tr(FormatKey::ClawHubCount(total()))}
+                else if typed(){tr(FormatKey::MatchCount(total()))}
+                else if !c.remote.with(Vec::is_empty){tr(FormatKey::CombinedCatalogCount(total()))}
+                else{tr(FormatKey::LocalCount(total()))}}</span>
             <button on:click=move|_|{
                 if c.online_only.get(){c.online_only.set(false);c.visible.set(BATCH)}
                 else{c.search()}
-            }>{move||if c.online_only.get(){"返回本机"}else if typed(){"搜索 ClawHub"}else{"浏览 ClawHub"}}</button>
+            }>{move||if c.online_only.get(){tr(TextKey::BackToLocal)}else if typed(){tr(TextKey::SearchClawHub)}else{tr(TextKey::BrowseClawHub)}}</button>
           </div>
           <Show when=move||!ui.state.with(|s|s.cli)&&c.active().any(|f|f.started)>
-            <p class="search-status">"安装 ClawHub 扩展需要 OpenClaw CLI。"</p>
+            <p class="search-status">{tr(TextKey::ClawHubCliRequired)}</p>
           </Show>
           <div class="cards">
             <For each=move||rows.with(|list| list.iter().take(c.visible.get()).cloned().collect::<Vec<_>>())
@@ -560,16 +575,16 @@ pub(super) fn Market(ui: Ui) -> impl IntoView {
           <div class="catalog-footer" role="status">
             {move||{
                 if c.local.with(Option::is_none){return ().into_any()}
-                if pending(){return view!{<span>"正在加载 ClawHub…"</span>}.into_any()}
+                if pending(){return view!{<span>{tr(TextKey::LoadingClawHub)}</span>}.into_any()}
                 let message = error();
-                if !message.is_empty(){return view!{<span>{message}</span><button on:click=move|_|c.fetch(Fetch::Retry)>"重试"</button>}.into_any()}
+                if !message.is_empty(){return view!{<span>{message}</span><button on:click=move|_|c.fetch(Fetch::Retry)>{tr(TextKey::Retry)}</button>}.into_any()}
                 if total()>c.visible.get() || (!typed() && c.active().any(|f|f.accepts(Fetch::Next))){
-                    return view!{<button on:click=move|_|more()>{if total()>c.visible.get(){"加载更多"}else{"加载更多 ClawHub 扩展"}}</button>}.into_any()
+                    return view!{<button on:click=move|_|more()>{if total()>c.visible.get(){tr(TextKey::LoadMore)}else{tr(TextKey::LoadMoreClawHub)}}</button>}.into_any()
                 }
-                let text=if c.active().any(|f|f.limited){"已达到搜索上限，试试更具体的关键词。"}
-                    else if total()==0 && local_filter(){"本机暂无匹配结果，按回车搜索 ClawHub。"}
-                    else if total()==0{"暂无匹配结果"}
-                    else{"已显示全部结果"};
+                let text=if c.active().any(|f|f.limited){tr(TextKey::SearchLimit)}
+                    else if total()==0 && local_filter(){tr(TextKey::NoLocalMatches)}
+                    else if total()==0{tr(TextKey::NoMatches)}
+                    else{tr(TextKey::AllResultsShown)};
                 view!{<span>{text}</span>}.into_any()
             }}
           </div>

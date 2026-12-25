@@ -1,3 +1,4 @@
+use super::{TextKey, tr};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
 use pulldown_cmark_escape::escape_html_body_text;
 use std::fmt::Write;
@@ -10,7 +11,10 @@ pub(super) trait Markdown {
 impl Markdown for str {
     fn preview(&self) -> String {
         if self.trim().is_empty() {
-            return "<p class=\"emptydraft\">还没有内容，切换到编辑即可开始书写。</p>".into();
+            return format!(
+                r#"<p class="emptydraft">{}</p>"#,
+                tr(TextKey::EmptyMarkdown)
+            );
         }
         // Document text is untrusted. Keep link labels and image descriptions,
         // but never navigate, load external resources or interpret raw HTML.

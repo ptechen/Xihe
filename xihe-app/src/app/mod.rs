@@ -3,6 +3,7 @@ mod chat;
 mod documents;
 mod evolution;
 mod forms;
+mod i18n;
 mod icons;
 mod learning;
 mod market;
@@ -14,6 +15,7 @@ use crate::shared::*;
 use chat::Chat;
 use forms::{Editor, Manage};
 use gloo_timers::future::TimeoutFuture;
+use i18n::{DisplayName, FormatKey, Language, LanguagePreference, TextKey, Translate, tr};
 use icons::icon;
 use leptos::{prelude::*, task::spawn_local};
 use market::Market;
@@ -34,7 +36,7 @@ async fn call<T: DeserializeOwned>(request: Request) -> Result<T, String> {
         .map_err(|e| e.to_string())?;
     let value = invoke("dispatch", args).await.map_err(|e| {
         e.as_string()
-            .unwrap_or("请从 Xihe 桌面应用打开工作台".into())
+            .unwrap_or(tr(TextKey::DesktopAppRequired).into())
     })?;
     serde_wasm_bindgen::from_value(value).map_err(|e| e.to_string())
 }
@@ -268,6 +270,7 @@ pub fn App() -> impl IntoView {
         pending: RwSignal::new(false),
         live: RwSignal::new(None),
     };
+    window().restore_language();
     window().restore_theme();
     ui.apply(Request::Load);
     window_event_listener(leptos::ev::keydown, move |ev| {
@@ -327,22 +330,26 @@ pub fn App() -> impl IntoView {
             ui.menu.set(Menu::Closed)
         }
     });
-    view! {
-        <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get() class:immersive=move||ui.files.focus.get()>
-          <div class="backdrop" on:click=move|_|ui.mobile.set(false)></div>
-          <Sidebar ui/>
-          <main>
-            <Header ui/>
-            {move||match ui.page.get(){
-                Route::Chat=>view!{<Chat ui/>}.into_any(),
-                Route::Market=>view!{<Market ui/>}.into_any(),
-                Route::Agents|Route::Models=>view!{<Manage ui/>}.into_any(),
-                page if page.is_editor()=>view!{<documents::Workspace ui/>}.into_any(),
-                page=>view!{<center::Center ui page/>}.into_any(),
-            }}
-          </main>
-          {move||{let edit=ui.dialog.get();(edit!=Edit::Closed).then(||view!{<Editor ui edit/>})}}
-          <Show when=move||!ui.error.get().is_empty()><button class="toast" role="alert" on:click=move|_|ui.error.set(String::new())>{move||ui.error.get()}{icon("close")}</button></Show>
-        </div>
+    // Rebuild translated views without restarting the host or losing drafts.
+    move || {
+        Language::track();
+        view! {
+            <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get() class:immersive=move||ui.files.focus.get()>
+              <div class="backdrop" on:click=move|_|ui.mobile.set(false)></div>
+              <Sidebar ui/>
+              <main>
+                <Header ui/>
+                {move||match ui.page.get(){
+                    Route::Chat=>view!{<Chat ui/>}.into_any(),
+                    Route::Market=>view!{<Market ui/>}.into_any(),
+                    Route::Agents|Route::Models=>view!{<Manage ui/>}.into_any(),
+                    page if page.is_editor()=>view!{<documents::Workspace ui/>}.into_any(),
+                    page=>view!{<center::Center ui page/>}.into_any(),
+                }}
+              </main>
+              {move||{let edit=ui.dialog.get();(edit!=Edit::Closed).then(||view!{<Editor ui edit/>})}}
+              <Show when=move||!ui.error.get().is_empty()><button class="toast" role="alert" on:click=move|_|ui.error.set(String::new())>{move||ui.error.with(|error| i18n::message(error))}{icon("close")}</button></Show>
+            </div>
+        }
     }
 }
