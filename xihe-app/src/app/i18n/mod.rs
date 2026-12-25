@@ -340,4 +340,98 @@ mod tests {
         assert_eq!(private.skill_log(), private);
         assert_eq!(mcp.mcp_log(), mcp);
     }
+
+    #[test]
+    fn mcp_skip_logs_preserve_server_names_and_unknown_reasons() {
+        let cases = [
+            (
+                "MCP 已跳过，docs · echo · 未批准",
+                "MCP 已跳过，docs · echo · Denied",
+            ),
+            (
+                "MCP 已跳过，docs · 已跳过，MCP 握手超时",
+                "MCP 已跳过，docs · Skipped · MCP handshake timed out",
+            ),
+            (
+                "MCP 已跳过，docs · echo · MCP HTTP 503",
+                "MCP 已跳过，docs · echo · MCP HTTP 503",
+            ),
+            (
+                "已完成 · docs · 已跳过，MCP 握手超时",
+                "已完成 · docs · Skipped · MCP handshake timed out",
+            ),
+            (
+                "docs · 已跳过，定义已变化，请重新发现并授权",
+                "docs · Skipped · Definitions changed. Discover and authorize again.",
+            ),
+            (
+                "docs · 已跳过，MCP HTTP 503",
+                "docs · Skipped · MCP HTTP 503",
+            ),
+            (
+                "MCP 已跳过，服务名称不能重复",
+                "MCP skipped · Server names must be unique",
+            ),
+            (
+                "MCP 已跳过，请为 docs · 已完成 · 本机 授权 1 至 20 个项目",
+                "MCP skipped · Authorize 1 to 20 items for docs · 已完成 · 本机",
+            ),
+        ];
+        LANGUAGE.with(|lang| lang.set(Language::English));
+        for (source, english) in cases {
+            assert_eq!(source.mcp_log(), english);
+        }
+        LANGUAGE.with(|lang| lang.set(Language::Chinese));
+        for (source, _) in cases {
+            assert_eq!(source.mcp_log(), source);
+        }
+    }
+
+    #[test]
+    fn training_programs_preserve_targets_rates_and_unknown_formats() {
+        use crate::shared::EvolutionStatus;
+
+        for (source, english) in [
+            ("固定参数", "Fixed parameters"),
+            (
+                "Agent · QKVO · 秩 8 · 0.0003 → 1e-05",
+                "Agent · QKVO · Rank 8 · 0.0003 → 1e-05",
+            ),
+            ("Agent · QV · 秩未知", "Agent · QV · 秩未知"),
+        ] {
+            let status = EvolutionStatus {
+                program: source.into(),
+                ..Default::default()
+            };
+            LANGUAGE.with(|lang| lang.set(Language::English));
+            assert_eq!(status.display_program(), english);
+            LANGUAGE.with(|lang| lang.set(Language::Chinese));
+            assert_eq!(status.display_program(), source);
+        }
+    }
+
+    #[test]
+    fn worker_notices_and_mps_errors_follow_the_ui_language() {
+        let interrupted = "上次训练已中断，可手动重新启动。";
+        let failed = "训练失败。请检查模型大小、注意力层、样本长度和可用内存后重试。";
+        let mps = "当前 Python 环境无法使用 MPS，请改用 CPU";
+        LANGUAGE.with(|lang| lang.set(Language::English));
+        assert_eq!(
+            message("已导入 1 条独立问答"),
+            "Imported 1 independent Q&A pair"
+        );
+        assert_eq!(
+            message("已导入 42 条独立问答"),
+            "Imported 42 independent Q&A pairs"
+        );
+        assert_eq!(message("已导入 N 条独立问答"), "已导入 N 条独立问答");
+        assert!(message(interrupted).contains("interrupted"));
+        assert!(message(failed).starts_with("Training failed"));
+        assert!(message(mps).contains("Uncheck"));
+        assert!(tr(TextKey::UseAppleGpu).contains("Uncheck"));
+        LANGUAGE.with(|lang| lang.set(Language::Chinese));
+        for source in [interrupted, failed, mps, "已导入 42 条独立问答"] {
+            assert_eq!(message(source), source);
+        }
+    }
 }

@@ -1146,10 +1146,15 @@ async function run() {
     }}));
     await click("导入配置");
     await p.getByText("offline",{exact:true}).waitFor();
+    const docsService = p.locator(".mcp-service").filter({hasText: "docs"});
+    assert(!await docsService.getByLabel("已停用", {exact:true}).isChecked());
     assert(await p.locator(".mcp-service").last().getByRole("button",{name:"发现工具"}).isDisabled());
     await click("发现工具");
     await p.getByText(/测试通过.*2025-06-18/).waitFor();
     await p.getByLabel(/工具.*echo/).check();
+    await docsService.getByLabel("已启用", {exact:true}).uncheck();
+    await docsService.getByLabel("已停用", {exact:true}).check();
+    assert(await docsService.getByLabel("已启用", {exact:true}).isChecked());
     assert(!await p.getByLabel("自动调用",{exact:true}).isChecked());
     await click("重新连接");
     await p.getByText(/测试通过.*2025-06-18/).waitFor();

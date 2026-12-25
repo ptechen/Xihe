@@ -927,7 +927,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         }
         TextKey::ModelWeightsDirectory => "Model weights directory",
         TextKey::WeightsPathPlaceholder => "Absolute path to local safetensors folder",
-        TextKey::UseAppleGpu => "Use Apple GPU (MPS) if available, otherwise CPU",
+        TextKey::UseAppleGpu => "Use Apple GPU (MPS). Uncheck to use the CPU.",
         TextKey::EnableEvolutionHint => {
             "Approve samples separately and start training manually. A phased trial begins after evaluation passes. Enable tool suggestions separately under Memory & learning → Evaluation."
         }
@@ -1407,6 +1407,17 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "No training result returned. Check dependencies and available memory."
         }
         TextKey::LocalModelTimeout => "Local model operation timed out",
+        // Host · evolution/worker
+        TextKey::MpsUnavailable => {
+            "MPS is unavailable in this Python environment. Uncheck “Use Apple GPU (MPS)” to use the CPU."
+        }
+        TextKey::FixedParameters => "Fixed parameters",
+        TextKey::TrainingInterrupted => {
+            "The last training run was interrupted. You can restart it manually."
+        }
+        TextKey::TrainingFailed => {
+            "Training failed. Check the model size, attention layers, sample length and available memory, then try again."
+        }
         // Host · service
         TextKey::PrivateIpcRequired => {
             "The workspace .ipc directory must be private to the current user"
@@ -1628,6 +1639,15 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         FormatKey::FilePath(content) => format!("File path · {content}"),
         FormatKey::CopyPathFailed(content) => format!("Couldn’t copy the file path. {content}"),
         // evolution
+        FormatKey::AgentProgram {
+            target,
+            rank,
+            rates,
+        } => {
+            format!("Agent · {target} · Rank {rank} · {rates}")
+        }
+        FormatKey::ImportedPairs(1) => "Imported 1 independent Q&A pair".into(),
+        FormatKey::ImportedPairs(count) => format!("Imported {count} independent Q&A pairs"),
         FormatKey::ReleaseRatings { reviewed, accepted } => {
             format!("Rated {reviewed}/20 · Positive {accepted}")
         }
@@ -1747,6 +1767,9 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         FormatKey::SkillScript(path) => format!("Skill script {path}"),
         FormatKey::LogScore(score) => format!("Score {score}"),
         FormatKey::LogStep(step) => format!("Step {step}"),
+        FormatKey::McpServerSkipped { server, reason } => format!("{server} · Skipped · {reason}"),
+        FormatKey::McpSkipped(reason) => format!("MCP skipped · {reason}"),
+        FormatKey::McpAuthorizationRange(server) => format!("Authorize 1 to 20 items for {server}"),
         FormatKey::SkillNotEnabled(name) => {
             format!("/{name} is disabled for this agent. Check Agents → Skills & plugins.")
         }
