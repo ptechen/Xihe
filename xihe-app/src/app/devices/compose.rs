@@ -1,8 +1,8 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-impl Kind {
-    pub(super) fn label(&self) -> &'static str {
+impl KindLabel for Kind {
+    fn label(&self) -> &'static str {
         tr(match self {
             Self::Ask => MeshAsk,
             Self::Review => MeshReview,
@@ -113,8 +113,9 @@ impl Link {
             })
         };
         view! {
-            <section>
-              <h3>{tr(MeshSend)}</h3>
+            <details class="mesh-panel mesh-send">
+              <summary>{icon("up")}{tr(MeshSend)}{icon("down")}</summary>
+              <small>{move||self.agent_label()}</small>
               <form on:submit=move|e|{
                   e.prevent_default();
                   let a=self.ui.current();
@@ -170,7 +171,7 @@ impl Link {
                 </Show>
                 <button class="on" disabled=move||self.pending.get()||reading.get()||checked.with(Vec::is_empty)||text.with(|v|v.trim().is_empty())>{tr(Send)}</button>
               </form>
-            </section>
+            </details>
         }
     }
 }

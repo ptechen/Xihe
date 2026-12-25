@@ -1,29 +1,28 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use device::{Invitation, Peer};
+use device::{Invitation, PairStatus, Peer};
 use qrcode::{QrCode, render::svg};
 
-fn qr_image(address: String, platform: String, listeners: &[String]) -> Option<String> {
+fn qr_image(address: String, platform: String, endpoint: &Endpoint) -> Option<String> {
     // Share the other transport on this interface only. Do not disclose unrelated interfaces.
-    let alternatives = listeners
+    let alternatives = endpoint
+        .listeners
         .iter()
-        .filter(|a| {
-            **a != address
-                && !address.contains("p2p-circuit")
-                && !a.contains("p2p-circuit")
-                && a.split('/').nth(2) == address.split('/').nth(2)
-                && a.contains("/tcp/") != address.contains("/tcp/")
-        })
-        .take(1)
-        .cloned()
+        .filter(|l| l.available && l.address != address && endpoint.scope != Scope::Relay)
+        .map(|l| l.address.clone())
         .collect();
     let invite = Invitation {
+        token: String::new(),
         alternatives,
         protocol: Invitation::PROTOCOL.into(),
         address,
         platform,
     };
     let bytes = serde_json::to_vec(&invite).ok()?;
+    render_qr(bytes)
+}
+
+fn render_qr(bytes: impl AsRef<[u8]>) -> Option<String> {
     let image = QrCode::new(bytes)
         .ok()?
         .render::<svg::Color>()
@@ -51,7 +50,12 @@ fn cancel_scan() {
     });
 }
 
-async fn scan(active: RwSignal<bool>) -> Result<Peer, TextKey> {
+enum Scanned {
+    Legacy(Peer),
+    Desktop(String),
+}
+
+async fn scan(active: RwSignal<bool>) -> Result<Scanned, TextKey> {
     let permission = scanner_command("request_permissions", serde_json::json!({}))
         .await
         .map_err(|_| MeshPermission)?;
@@ -73,37 +77,57 @@ async fn scan(active: RwSignal<bool>) -> Result<Peer, TextKey> {
         .as_str()
         .filter(|s| s.len() <= 1024)
         .ok_or(MeshInvalidCode)?;
+    if serde_json::from_str::<Invitation>(code).is_ok_and(|i| i.protocol == Invitation::BOOTSTRAP) {
+        // The native host validates the entire invitation before dialing.
+        return Ok(Scanned::Desktop(code.into()));
+    }
     call(Request::Devices {
         action: Action::Inspect { code: code.into() },
     })
     .await
+    .map(Scanned::Legacy)
     .map_err(|_| MeshInvalidCode)
 }
 
 impl Link {
-    pub(super) fn pairing_code(self, address: Memo<String>) -> impl IntoView {
-        let visible = RwSignal::new(false);
-        let sources = Memo::new(move |_| {
-            self.state
-                .with(|s| (s.platform.clone(), s.addresses.clone()))
-        });
+    pub(super) fn pairing_code(
+        self,
+        address: Memo<String>,
+        selected: Memo<Option<Endpoint>>,
+    ) -> impl IntoView {
+        let desktop = self.desktop();
+        let showing =
+            Memo::new(move |_| self.state.with(|s| s.pairing.status == PairStatus::Showing));
+        let manual = RwSignal::new(false);
+        let visible = move || if desktop { showing.get() } else { manual.get() };
+        let platform = Memo::new(move |_| self.state.with(|s| s.platform.clone()));
         view! {
             <div class="mesh-qr">
-                <button type="button" aria-expanded=move||visible.get().to_string()
-                    disabled=move||address.with(String::is_empty)
-                    on:click=move|_|visible.update(|show| *show = !*show)>
-                    {icon("qr")}{move||tr(if visible.get(){MeshHideCode}else{MeshShowCode})}
+                <button type="button" aria-expanded=move||visible().to_string()
+                    disabled=move||self.pending.get()||(!visible() && address.with(|a| a.is_empty() || Scope::of(a)==Scope::Loopback))||
+                        self.state.with(|s|s.pairing.status==PairStatus::Confirm)
+                    on:click=move|_|{
+                        if desktop {
+                            self.request(if showing.get_untracked(){Action::CancelPairing}
+                            else{Action::Invite{address:address.get_untracked()}});
+                        } else {manual.update(|show| *show = !*show)}
+                    }>
+                    {icon("qr")}{move||tr(if visible(){MeshHideCode}else{MeshShowCode})}
                 </button>
-                <Show when=move||visible.get()>
+                <Show when=move||visible()>
                     {move||{
                         let addr=address.get();
-                        if addr.is_empty() || addr.starts_with("/ip4/127.") {
-                            return view!{<small>{tr(MeshLocalOnly)}</small>}.into_any();
+                        if addr.is_empty() {
+                            return view!{<small>{tr(MeshNoAddress)}</small>}.into_any();
                         }
-                        let (platform,listeners)=sources.get();
-                        let src=qr_image(addr,platform,&listeners).unwrap_or_default();
+
+                        let src=if desktop {
+                            self.state.with(|s|render_qr(&s.pairing.code))
+                        } else {
+                            selected.with(|row| row.as_ref().and_then(|r|qr_image(addr,platform.get(),r)))
+                        }.unwrap_or_default();
                         view!{<figure><img src=src alt=tr(MeshShowCode)/>
-                            <figcaption>{tr(MeshCodeHint)}</figcaption>
+                            <figcaption>{tr(if desktop{MeshCodeDesktop}else{MeshCodeHint})}</figcaption>
                         </figure>}.into_any()
                     }}
                 </Show>
@@ -111,20 +135,57 @@ impl Link {
         }
     }
 
-    pub(super) fn scanner(
-        self,
-        name: RwSignal<String>,
-        address: RwSignal<String>,
-        trusted: RwSignal<bool>,
-        alternatives: RwSignal<String>,
-    ) -> impl IntoView {
+    pub(super) fn pairing_status(self) -> impl IntoView {
+        let pairing = Memo::new(move |_| self.state.with(|s| s.pairing.clone()));
+        view! {
+            {move ||{
+                let state=pairing.get();
+                let text=match state.status {
+                    PairStatus::Idle | PairStatus::Showing | PairStatus::Approved => return ().into_any(),
+                    PairStatus::Connecting => MeshContacting,
+                    PairStatus::Waiting => MeshAwaiting,
+                    PairStatus::Confirm => MeshIncoming,
+                    PairStatus::Expired => MeshPairExpired,
+                    PairStatus::Rejected => MeshPairDeclined,
+                };
+                let confirming=state.status==PairStatus::Confirm;
+                let joining=matches!(state.status,PairStatus::Connecting | PairStatus::Waiting);
+                if !confirming && !joining {
+                    return view!{<p class="mesh-response" role="status">{tr(text)}</p>}.into_any();
+                }
+                let peer=state.remote;
+                let other=peer.clone();
+                let local=self.state.with_untracked(|s|s.identity.clone());
+                view!{
+                    <div class="mesh-handshake" role="status">
+                        <strong>{tr(text)}</strong>
+                        {confirming.then(||view!{
+                            <span>{state.name.clone()}</span>
+                            <small>{tr(MeshVerifyPhone)}</small>
+                            <code>{peer.clone()}</code>
+                            <div>
+                                <button class="on" disabled=move||self.pending.get() on:click=move|_|self.request(Action::AnswerPairing{peer:peer.clone(),accept:true})>{tr(MeshAdd)}</button>
+                                <button disabled=move||self.pending.get() on:click=move|_|self.request(Action::AnswerPairing{peer:other.clone(),accept:false})>{tr(MeshRejectPair)}</button>
+                            </div>
+                        })}
+                        {joining.then(||view!{
+                            <span>{state.name}</span>
+                            <code>{local}</code>
+                            <button disabled=move||self.pending.get() on:click=move|_|self.request(Action::CancelPairing)>{tr(MeshCancelPair)}</button>
+                        })}
+                    </div>
+                }.into_any()
+            }}
+        }
+    }
+
+    pub(super) fn scanner(self, form: PairForm) -> impl IntoView {
         let mobile = self
             .state
             .with_untracked(|s| matches!(s.platform.as_str(), "ios" | "android"));
         let active = RwSignal::new(false);
         let busy = RwSignal::new(false);
         let cancelled = RwSignal::new(false);
-        let scanned = RwSignal::new(Option::<Peer>::None);
         on_cleanup(move || {
             if active.try_get_untracked() == Some(true) {
                 cancel_scan()
@@ -147,13 +208,11 @@ impl Link {
                 }
                 active.set(false);
                 match result {
-                    Ok(peer) => {
-                        name.set(peer.name.clone());
-                        address.set(peer.address.clone());
-                        alternatives.set(peer.alternatives.join("\n"));
-                        trusted.set(false);
-                        scanned.set(Some(peer));
+                    Ok(Scanned::Desktop(code)) => {
+                        form.clear();
+                        self.request(Action::Join { code });
                     }
+                    Ok(Scanned::Legacy(peer)) => form.fill(peer, false),
                     Err(key) => self.ui.error.set(tr(key).into()),
                 }
             });
@@ -170,9 +229,6 @@ impl Link {
                         }>{tr(MeshCancelScan)}</button>
                     </div>
                 </Show>
-                {move||scanned.get().filter(|p|p.address==address.get()).map(|p|view!{
-                    <div class="mesh-preview"><small>{tr(MeshVerify)}</small><code>{p.id}</code></div>
-                })}
             })}
         }
     }

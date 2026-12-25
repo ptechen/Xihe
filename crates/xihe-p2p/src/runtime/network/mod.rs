@@ -4,14 +4,24 @@
     unreachable_code,
     reason = "NetworkBehaviour derives conversions for the infallible allowlist and connection limits events"
 )]
+mod bootstrap;
+mod gate;
+mod hosting;
+mod listeners;
+#[cfg(desktop)]
+mod probe;
 mod routes;
+pub(super) use bootstrap::Session;
+#[cfg(desktop)]
+pub(super) use probe::Probe;
 #[cfg(test)]
 mod tests;
 use super::*;
 use futures::StreamExt;
+pub use libp2p::PeerId;
 use libp2p::{
-    Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder, allow_block_list, connection_limits,
-    dcutr, identify, mdns,
+    Multiaddr, StreamProtocol, Swarm, SwarmBuilder, autonat, connection_limits, dcutr, identify,
+    mdns,
     multiaddr::Protocol,
     noise, ping, relay,
     request_response::{self as rpc, Message, OutboundRequestId, ProtocolSupport},
@@ -22,8 +32,9 @@ use libp2p::{
     },
     yamux,
 };
+use listeners::Listen;
 use routes::{Address, Discover, Routes, SelectPath};
-use std::{collections::HashSet, sync::Weak, time::Duration};
+use std::{collections::HashSet, time::Duration};
 use tokio::time::{Instant, interval};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -35,7 +46,15 @@ enum Receipt {
 
 #[derive(NetworkBehaviour)]
 struct Protocols {
-    allow: allow_block_list::Behaviour<allow_block_list::AllowedPeers>,
+    allow: gate::Gate,
+    bootstrap: bootstrap::Bootstrap,
+    autonat: autonat::v2::client::Behaviour,
+    #[cfg(desktop)]
+    probe: Toggle<autonat::v2::server::Behaviour>,
+    #[cfg(desktop)]
+    server: Toggle<relay::Behaviour>,
+    #[cfg(desktop)]
+    mapping: Toggle<libp2p::upnp::tokio::Behaviour>,
     limits: connection_limits::Behaviour,
     link: rpc::json::Behaviour<Packet, Receipt>,
     local: Toggle<mdns::tokio::Behaviour>,
@@ -45,7 +64,8 @@ struct Protocols {
     ping: ping::Behaviour,
 }
 
-pub(super) fn endpoint(text: &str) -> Result<(Multiaddr, PeerId)> {
+/// Parse an IPv4 or IPv6 TCP, QUIC or circuit endpoint and its authenticated destination.
+pub fn endpoint(text: &str) -> Result<(Multiaddr, PeerId)> {
     if text.len() > 512 {
         return Err("设备地址过长".into());
     }
@@ -53,7 +73,18 @@ pub(super) fn endpoint(text: &str) -> Result<(Multiaddr, PeerId)> {
         .parse::<Multiaddr>()
         .map_err(|_| "请输入完整设备地址")?;
     let mut parts = address.iter();
-    let valid_ip = matches!(parts.next(),Some(Protocol::Ip4(ip)) if !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast());
+    let valid_ip = match parts.next() {
+        Some(Protocol::Ip4(ip)) => !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast(),
+        // A link-local IPv6 address needs a zone identifier, which cannot be
+        // transferred between devices with a pairing code.
+        Some(Protocol::Ip6(ip)) => {
+            !ip.is_unspecified()
+                && !ip.is_multicast()
+                && !ip.is_unicast_link_local()
+                && ip.to_ipv4().is_none_or(|_| ip.is_loopback())
+        }
+        _ => false,
+    };
     let valid_transport = match parts.next() {
         Some(Protocol::Tcp(p)) => p != 0,
         Some(Protocol::Udp(p)) => p != 0 && parts.next() == Some(Protocol::QuicV1),
@@ -76,7 +107,27 @@ pub(super) fn endpoint(text: &str) -> Result<(Multiaddr, PeerId)> {
             return Ok((address, id));
         }
     }
-    Err("请输入包含设备身份的 IPv4 TCP 或 QUIC 地址".into())
+    Err("请输入包含设备身份的 IPv4 或 IPv6 TCP、QUIC 地址".into())
+}
+
+// Desktop approvals can receive connections and use mDNS without learning
+// a phone's private IP or dialing an address supplied by an untrusted caller.
+pub(super) fn paired_endpoint(text: &str) -> Result<(Option<Multiaddr>, PeerId)> {
+    if let Some(id) = text.strip_prefix("/p2p/") {
+        return Ok((None, id.parse().map_err(|_| "设备身份无效")?));
+    }
+    endpoint(text).map(|(a, id)| (Some(a), id))
+}
+
+fn platform_name(platform: &str) -> Option<&'static str> {
+    Some(match platform {
+        "macos" => "Mac",
+        "ios" => "iOS",
+        "android" => "Android",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        _ => return None,
+    })
 }
 
 const MAX_ALTERNATIVES: usize = 5;
@@ -103,28 +154,29 @@ pub(super) fn alternatives(
     Ok(result)
 }
 
-// Decoding a code never authorizes a peer or starts a connection.
-pub(super) fn inspect(code: &str, local: PeerId) -> Result<Peer> {
+/// Validate a QR code without granting access or contacting a host.
+pub fn inspect(code: &str, local: PeerId) -> Result<Peer> {
     const INVALID: &str = "配对码无效，请扫描其他羲和设备的配对码。";
     if code.len() > 1024 {
         return Err(INVALID.into());
     }
     let invite: device::Invitation = serde_json::from_str(code).map_err(|_| INVALID)?;
-    if invite.protocol != device::Invitation::PROTOCOL {
+    let desktop = matches!(invite.platform.as_str(), "macos" | "windows" | "linux");
+    match invite.protocol.as_str() {
+        device::Invitation::PROTOCOL if invite.token.is_empty() => {}
+        device::Invitation::BOOTSTRAP
+            if desktop
+                && Uuid::parse_str(&invite.token).is_ok_and(|u| u.get_version_num() == 4) => {}
+        _ => return Err(INVALID.into()),
+    }
+    if invite.address.is_empty() {
         return Err(INVALID.into());
     }
     let (address, id) = endpoint(&invite.address).map_err(|_| INVALID)?;
-    if id == local || matches!(address.iter().next(),Some(Protocol::Ip4(ip)) if ip.is_loopback()) {
+    if id == local || address.host().is_none_or(|ip| ip.is_loopback()) {
         return Err(INVALID.into());
     }
-    let platform = match invite.platform.as_str() {
-        "macos" => "Mac",
-        "ios" => "iOS",
-        "android" => "Android",
-        "windows" => "Windows",
-        "linux" => "Linux",
-        _ => return Err(INVALID.into()),
-    };
+    let platform = platform_name(&invite.platform).ok_or(INVALID)?;
     let alternatives = alternatives(&address, id, invite.alternatives, true)?;
     let id = id.to_string();
     Ok(Peer {
@@ -136,9 +188,37 @@ pub(super) fn inspect(code: &str, local: PeerId) -> Result<Peer> {
     })
 }
 
-pub(super) struct Network {
+/// An opaque transport event. No application lock is needed while waiting.
+pub struct Event(Option<SwarmEvent<ProtocolsEvent>>);
+
+/// Work for the host after a transport event.
+pub enum Update {
+    /// No application work due.
+    Progress,
+    /// Run the application scheduler and optionally wake offline devices.
+    Tick {
+        /// Peer identities with a newly pending delivery.
+        wake: Vec<String>,
+    },
+}
+
+/// One active network driver per local device.
+pub struct Network {
+    tick: tokio::time::Interval,
+    bind_deadline: Option<Instant>,
+    notifications: Vec<String>,
+    refresh: HashMap<PeerId, Instant>,
     swarm: Swarm<Protocols>,
     relays: HashSet<PeerId>,
+    reservation: Option<(
+        Multiaddr,
+        Option<libp2p::core::transport::ListenerId>,
+        Instant,
+    )>,
+    hosting: device::Hosting,
+    observed: HashMap<PeerId, Multiaddr>,
+    #[cfg(desktop)]
+    reservations: hosting::Reservations,
     flight: HashMap<OutboundRequestId, (String, Phase, PeerId)>,
     routes: Routes,
     wakes: HashMap<PeerId, (String, Instant)>,
@@ -146,8 +226,12 @@ pub(super) struct Network {
 }
 
 impl Network {
+    /// Start listening with a persistent local identity inside a Tokio runtime.
     pub fn start(db: &Ledger) -> Result<Self> {
         let id = db.key.public().to_peer_id();
+        let hosting = device::Hosting::load(db)?;
+        #[cfg(desktop)]
+        let reservations = hosting::Reservations::default();
         let mut swarm = SwarmBuilder::with_existing_identity(db.key.clone())
             .with_tokio()
             .with_tcp(
@@ -174,6 +258,14 @@ impl Network {
                 .ok();
                 Protocols {
                     allow: Default::default(),
+                    bootstrap: bootstrap::protocol(),
+                    autonat: Default::default(),
+                    #[cfg(desktop)]
+                    probe: Toggle::from(hosting.serve_relay.then(Default::default)),
+                    #[cfg(desktop)]
+                    server: Toggle::from(hosting.serve_relay.then(|| reservations.server(id))),
+                    #[cfg(desktop)]
+                    mapping: Toggle::from(hosting.auto_map.then(Default::default)),
                     limits: connection_limits::Behaviour::new(
                         connection_limits::ConnectionLimits::default()
                             .with_max_pending_incoming(Some(16))
@@ -207,40 +299,36 @@ impl Network {
                 }
             })
             .unwrap_or_else(|never| match never {})
-            .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(Duration::from_secs(90)))
+            .with_swarm_config(|cfg| {
+                cfg.with_smart_dial()
+                    .with_idle_connection_timeout(Duration::from_secs(90))
+            })
             .with_connection_timeout(Duration::from_secs(5))
             .build();
         let mut relays = HashSet::new();
+        let mut reservation = None;
         let relay = db.get("relay")?;
         if !relay.is_empty() {
             let (addr, r) = endpoint(&relay)?;
             swarm.behaviour_mut().allow.allow_peer(r);
             relays.insert(r);
-            swarm
-                .listen_on(addr.with(Protocol::P2pCircuit))
-                .map_err(|e| e.to_string())?;
+            reservation = Some((addr.with(Protocol::P2pCircuit), None, Instant::now()));
         }
-        for proto in ["tcp", "udp"] {
-            let port = db.get(proto)?.parse::<u16>().unwrap_or_default();
-            let bind = |port| {
-                format!(
-                    "/ip4/0.0.0.0/{proto}/{port}{}",
-                    if proto == "tcp" { "" } else { "/quic-v1" }
-                )
-                .parse::<Multiaddr>()
-                .unwrap()
-            };
-            if let Err(error) = swarm
-                .listen_on(bind(port))
-                .or_else(|_| swarm.listen_on(bind(0)))
-                && proto == "tcp"
-            {
-                return Err(error.to_string());
-            }
-        }
+        let bind_deadline = swarm.listen_devices(db, Instant::now() + Duration::from_secs(3))?;
+        let mut tick = interval(Duration::from_millis(650));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         Ok(Self {
+            tick,
+            bind_deadline,
+            notifications: Vec::new(),
+            refresh: HashMap::new(),
             swarm,
             relays,
+            hosting,
+            observed: HashMap::new(),
+            reservation,
+            #[cfg(desktop)]
+            reservations,
             flight: HashMap::new(),
             routes: Routes::default(),
             wakes: HashMap::new(),
@@ -248,16 +336,52 @@ impl Network {
         })
     }
 
-    fn reconcile(&mut self, h: &mut Hub) -> Result<()> {
-        let db = h.db()?;
+    fn reconcile(&mut self, h: &mut Node) -> Result<()> {
+        let now = Instant::now();
+        h.pairing.expire(now);
+        if let Some(deadline) = self.bind_deadline {
+            self.bind_deadline = self.swarm.listen_devices(h.db()?, deadline)?;
+            if self.bind_deadline.is_some() {
+                return Ok(());
+            }
+        }
+        #[cfg(desktop)]
+        if h.probe.collect(&mut h.diagnostics)
+            || (!h.diagnostics.checked && !h.diagnostics.candidates.is_empty())
+        {
+            self.sync_exit_ports(h);
+        }
+        if let Some((addr, listener, retry)) = &mut self.reservation
+            && listener.is_none()
+            && *retry <= now
+        {
+            *retry = now + Duration::from_secs(15);
+            match self.swarm.listen_on(addr.clone()) {
+                Ok(id) => *listener = Some(id),
+                Err(e) => h.issue = e.to_string(),
+            }
+        }
+        let peers = h.db()?.peers()?;
+        let paired = peers
+            .iter()
+            .filter_map(|p| p.id.parse::<PeerId>().ok())
+            .collect::<HashSet<_>>();
+        #[cfg(desktop)]
+        self.reservations.update(&paired);
         let mut wanted = self.relays.clone();
+        wanted.extend(h.pairing.claimant());
         let mut targets = vec![];
-        for peer in db.peers()? {
-            let (addr, id) = endpoint(&peer.address)?;
+        let joining = h.pairing.target();
+        for peer in peers
+            .iter()
+            .filter(|p| !joining.is_some_and(|j| j.id == p.id))
+            .chain(joining)
+        {
+            let (addr, id) = paired_endpoint(&peer.address)?;
             wanted.insert(id);
-            let mut configured = vec![addr];
-            for extra in peer.alternatives {
-                let (address, target) = endpoint(&extra)?;
+            let mut configured = addr.into_iter().collect::<Vec<_>>();
+            for extra in &peer.alternatives {
+                let (address, target) = endpoint(extra)?;
                 if target == id {
                     configured.push(address);
                 }
@@ -271,16 +395,26 @@ impl Network {
             }
             targets.push((configured, id));
         }
-        let allow = &mut self.swarm.behaviour_mut().allow;
-        for old in allow.allowed_peers().clone().difference(&wanted) {
-            allow.disallow_peer(*old);
+        let accepting = h.pairing.accepting() || self.hosting.serve_relay;
+        let gate = &mut self.swarm.behaviour_mut().allow;
+        gate.accepting = accepting;
+        let previous = std::mem::replace(&mut gate.known, wanted.clone());
+        for old in previous.difference(&wanted) {
+            self.refresh.remove(old);
+            self.observed.remove(old);
             self.wakes.remove(old);
             self.busy.remove(old);
+            let _ = self.swarm.disconnect_peer_id(*old);
         }
-        for id in wanted {
-            allow.allow_peer(id);
+        if !accepting {
+            for id in self.swarm.connected_peers().copied().collect::<Vec<_>>() {
+                if !wanted.contains(&id) {
+                    let _ = self.swarm.disconnect_peer_id(id);
+                }
+            }
         }
-        let now = Instant::now();
+        self.request_pairing(&mut h.pairing, now)?;
+        let db = h.db()?;
         self.routes.maintain(now);
         let mut online = HashMap::new();
         for (configured, peer) in targets {
@@ -288,22 +422,31 @@ impl Network {
             for old in self.routes.superseded(peer) {
                 self.swarm.close_connection(old);
             }
-            if let Some(kind) = self.routes.active(peer) {
+            if paired.contains(&peer)
+                && let Some(kind) = self.routes.active(peer)
+            {
                 online.insert(peer.to_string(), kind);
+                if !configured.is_empty() && self.refresh.get(&peer).is_none_or(|at| now >= *at) {
+                    self.swarm
+                        .behaviour_mut()
+                        .bootstrap
+                        .send_request(&peer, bootstrap::Query::Routes);
+                    self.refresh.insert(peer, now + Duration::from_secs(60));
+                }
             }
-            if let Some(addr) = self.routes.next(peer, &configured, now) {
+            if let Some(addresses) = self.routes.next(peer, &configured, now) {
                 let opts = DialOpts::peer_id(peer)
                     .condition(PeerCondition::Always)
-                    .addresses(vec![addr.clone()])
+                    .addresses(addresses.clone())
                     .build();
                 let id = opts.connection_id();
-                self.routes.dialing(id, peer, addr);
+                self.routes.dialing(id, peer, addresses);
                 if self.swarm.dial(opts).is_err() {
                     self.routes.failed(id, now);
                 }
             }
         }
-        let notify = push::Notice::configured().is_some() && db.get("notify")? == "1";
+        let notify = db.get("notify")? == "1";
         for (id, target) in db.due()? {
             let peer = target.parse::<PeerId>().map_err(|_| "设备身份无效")?;
             if notify
@@ -314,14 +457,9 @@ impl Network {
                     .is_none_or(|(previous, at)| previous != &id && now >= *at)
                 && db.load(&id)?.phase != Phase::Running
             {
-                let notice = push::Notice::new(db, json!({"type":"wake","target":target}))?;
+                self.notifications.push(target);
                 self.wakes
                     .insert(peer, (id.clone(), now + Duration::from_secs(60)));
-                tokio::spawn(async move {
-                    if let Err(e) = notice.send().await {
-                        eprintln!("设备推送未送达，{e}")
-                    }
-                });
             }
             if self.swarm.is_connected(&peer)
                 && !self.flight.values().any(|(_, _, p)| *p == peer)
@@ -346,7 +484,9 @@ impl Network {
         let Some(mut paired) = db.peers()?.into_iter().find(|p| p.id == peer.to_string()) else {
             return Ok(());
         };
-        let (primary, _) = endpoint(&paired.address)?;
+        let (Some(primary), _) = paired_endpoint(&paired.address)? else {
+            return Ok(());
+        };
         if primary.transport() == device::PathKind::Relay
             || paired.alternatives.len() >= MAX_ALTERNATIVES
         {
@@ -378,32 +518,45 @@ impl Network {
         Ok(())
     }
 
-    fn handle(&mut self, h: &mut Hub, event: SwarmEvent<ProtocolsEvent>) -> Result<()> {
+    fn handle(&mut self, h: &mut Node, event: SwarmEvent<ProtocolsEvent>) -> Result<()> {
         match event {
-            SwarmEvent::NewListenAddr { address, .. } => {
-                if !address.iter().any(|p| p == Protocol::P2pCircuit) {
-                    for p in address.iter() {
-                        match p {
-                            Protocol::Tcp(port) => h.remember_port("tcp", port)?,
-                            Protocol::Udp(port) => h.remember_port("udp", port)?,
-                            _ => {}
-                        }
-                    }
+            SwarmEvent::NewListenAddr { address, .. } => self.listener(h, address, true),
+            SwarmEvent::ExpiredListenAddr { address, .. } => self.listener(h, address, false),
+            SwarmEvent::ListenerClosed {
+                listener_id,
+                addresses,
+                ..
+            } => {
+                for address in addresses {
+                    self.listener(h, address, false);
                 }
-                let full = address
-                    .with(Protocol::P2p(*self.swarm.local_peer_id()))
-                    .to_string();
-                if !h.addresses.contains(&full) {
-                    h.addresses.push(full);
+                if let Some((_, current, retry)) = &mut self.reservation
+                    && *current == Some(listener_id)
+                {
+                    *current = None;
+                    *retry = Instant::now() + Duration::from_secs(10);
                 }
-                h.addresses
-                    .sort_by_key(|a| (a.starts_with("/ip4/127."), a.contains("/udp/")));
             }
-            SwarmEvent::ExpiredListenAddr { address, .. } => {
-                let full = address
-                    .with(Protocol::P2p(*self.swarm.local_peer_id()))
-                    .to_string();
-                h.addresses.retain(|a| a != &full);
+            SwarmEvent::Behaviour(ProtocolsEvent::Bootstrap(event)) => {
+                self.handle_bootstrap(h, event)?
+            }
+            SwarmEvent::Behaviour(ProtocolsEvent::Autonat(event)) => {
+                self.reachability(h, event.tested_addr, event.result.is_ok());
+            }
+            #[cfg(desktop)]
+            SwarmEvent::Behaviour(ProtocolsEvent::Mapping(event)) => {
+                use crate::address::Gateway;
+                use libp2p::upnp::Event;
+                match event {
+                    Event::NewExternalAddr { external_addr, .. } => {
+                        self.mapping(h, external_addr, true)
+                    }
+                    Event::ExpiredExternalAddr { external_addr, .. } => {
+                        self.mapping(h, external_addr, false)
+                    }
+                    Event::GatewayNotFound => h.diagnostics.gateway = Gateway::Missing,
+                    Event::NonRoutableGateway => h.diagnostics.gateway = Gateway::Private,
+                }
             }
             SwarmEvent::Behaviour(ProtocolsEvent::Local(mdns::Event::Discovered(found))) => {
                 for (id, addr) in found {
@@ -421,10 +574,20 @@ impl Network {
                 endpoint,
                 ..
             } => {
+                // Incoming relay connections have only /p2p/<caller> as
+                // their return address. The circuit marker is on the listener.
+                let route = match &endpoint {
+                    libp2p::core::ConnectedPoint::Listener { local_addr, .. }
+                        if endpoint.is_relayed() =>
+                    {
+                        local_addr
+                    }
+                    _ => endpoint.get_remote_address(),
+                };
                 self.routes.established(
                     connection_id,
                     peer_id,
-                    endpoint.get_remote_address().clone(),
+                    route.clone(),
                     !endpoint.is_dialer(),
                 );
             }
@@ -452,7 +615,15 @@ impl Network {
                 peer_id,
                 ..
             })) => {
-                self.swarm.add_external_address(info.observed_addr);
+                if !self.swarm.behaviour().allow.known.contains(&peer_id) {
+                    return Ok(());
+                }
+                // Observations are candidates only. AutoNAT validates them before
+                // we advertise them to the scanner or a relay client.
+                if info.observed_addr.host().is_some_and(hosting::public) {
+                    self.probe_endpoint(&info.observed_addr);
+                    self.observed.insert(peer_id, info.observed_addr);
+                }
                 Self::learn_transports(h.db()?, peer_id, info.listen_addrs)?;
             }
             SwarmEvent::Behaviour(ProtocolsEvent::Link(rpc::Event::Message {
@@ -518,25 +689,21 @@ impl Network {
         Ok(())
     }
 
-    pub async fn run(mut self, host: Weak<Workspace>, generation: u64) {
-        let mut tick = interval(Duration::from_millis(650));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            let event =
-                tokio::select! {e=self.swarm.select_next_some()=>Some(e),_=tick.tick()=>None};
-            let Some(ws) = host.upgrade() else { break };
-            let Ok(mut h) = ws.devices.lock() else { break };
-            if h.generation != generation {
-                break;
-            }
-            let result = if let Some(e) = event {
-                self.handle(&mut h, e)
-            } else {
-                self.reconcile(&mut h).and_then(|_| ws.run_approved(&mut h))
-            };
-            if let Err(e) = result {
-                h.issue = e;
-            }
+    /// Wait for transport I/O or a maintenance tick without holding a node lock.
+    pub async fn next_event(&mut self) -> Event {
+        Event(tokio::select! {e=self.swarm.select_next_some()=>Some(e),_=self.tick.tick()=>None})
+    }
+
+    /// Apply an event to the same node that owns this driver's identity.
+    pub fn process(&mut self, node: &mut Node, event: Event) -> Result<Update> {
+        if let Some(event) = event.0 {
+            self.handle(node, event)?;
+            Ok(Update::Progress)
+        } else {
+            self.reconcile(node)?;
+            Ok(Update::Tick {
+                wake: std::mem::take(&mut self.notifications),
+            })
         }
     }
 }

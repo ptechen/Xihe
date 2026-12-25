@@ -157,7 +157,7 @@ async fn pins_quic_and_deduplicates_after_deleting_a_received_item() {
         },
     );
     let mut hub = two.devices.lock().unwrap();
-    let db = hub.db_mut().unwrap();
+    let db = hub.node.db_mut().unwrap();
     let peer = &db.peers().unwrap()[0].id;
     assert!(!db.accept(peer, item.packet()).unwrap());
     assert!(db.list().unwrap().is_empty());
@@ -169,81 +169,13 @@ async fn pins_quic_and_deduplicates_after_deleting_a_received_item() {
 }
 
 #[test]
-fn durable_running_claims_are_not_replayed_and_peer_cannot_forge_a_release() {
-    let a = tempfile::tempdir().unwrap();
-    let mut db = Ledger::open(a.path()).unwrap();
-    for id in ["trusted", "other"] {
-        db.pair(&Peer {
-            id: id.into(),
-            tasks: true,
-            name: id.into(),
-            ..Default::default()
-        })
-        .unwrap();
-    }
-    let id = Uuid::new_v4().to_string();
-    db.insert(&[Item {
-        batch: String::new(),
-        id: id.clone(),
-        peer: "trusted".into(),
-        incoming: false,
-        created: 0,
-        pending: true,
-        due: 0,
-        content: Content {
-            kind: Kind::Review,
-            text: "ask".into(),
-            ..Default::default()
-        },
-        phase: Phase::Waiting,
-        answer: String::new(),
-        agent: "a".into(),
-        model: "m".into(),
-    }])
-    .unwrap();
-    let grant = Packet::Status {
-        id: id.clone(),
-        phase: Phase::Approved,
-        answer: String::new(),
-    };
-    assert!(db.accept("other", grant.clone()).is_err());
-    assert!(db.accept("trusted", grant.clone()).unwrap());
-    let mut job = db.ready().unwrap().unwrap();
-    job.phase = Phase::Running;
-    db.save(&job).unwrap();
-    assert!(!db.accept("trusted", grant.clone()).unwrap());
-    drop(db);
-    let mut db = Ledger::open(a.path()).unwrap();
-    assert!(db.ready().unwrap().is_none());
-    assert_eq!(db.load(&id).unwrap().phase, Phase::Interrupted);
-    assert!(!db.accept("trusted", grant).unwrap());
-    assert_eq!(db.due().unwrap(), [(id, "trusted".to_string())]);
-}
-
-#[test]
-fn validates_content_and_addresses_before_persisting() {
-    assert!(endpoint("/ip4/127.0.0.1/tcp/80").is_err());
-    let mut content = Content {
-        text: "x".into(),
-        image: "data:image/svg+xml;base64,dGVzdA==".into(),
-        ..Default::default()
-    };
-    assert!(content.check().is_err());
-    content.image.clear();
-    content.text = "x".repeat(65537);
-    assert!(content.check().is_err());
-    assert!(serde_json::from_value::<Packet>(json!({"op":"send","text":"invalid"})).is_err());
-}
-
-#[test]
 fn changes_polling_does_not_rebuild_an_unchanged_inbox() {
     let dir = tempfile::tempdir().unwrap();
     let ws = open(&dir);
     let poll = |version: String| ws.devices(Action::Changes { version }).unwrap();
     assert!(poll(String::new()).is_null());
     assert!(!dir.path().join(".device-key").exists());
-    let db = Ledger::open(dir.path()).unwrap();
-    ws.devices.lock().unwrap().store = Some(db);
+    ws.devices.lock().unwrap().node = Node::open(dir.path()).unwrap();
     let v = act(&ws, Action::List).version;
     assert!(poll(v.clone()).is_null());
     act(&ws, Action::Notifications { enabled: true });
@@ -278,7 +210,14 @@ async fn scheduled_items_can_be_cancelled_and_do_not_block_the_outbox() {
     let now = act(&one, send(&peer, Kind::Chat, "now")).items.remove(0);
     let _another = act(&one, send(&peer, Kind::Memory, "second"));
     assert_eq!(
-        one.devices.lock().unwrap().db().unwrap().due().unwrap(),
+        one.devices
+            .lock()
+            .unwrap()
+            .node
+            .db()
+            .unwrap()
+            .due()
+            .unwrap(),
         [(now.id, peer)]
     );
     act(&one, Action::Dismiss { id: later.id });
@@ -294,67 +233,6 @@ async fn scheduled_items_can_be_cancelled_and_do_not_block_the_outbox() {
     let received = until(&two, |s| s.items.len() == 2).await;
     assert_eq!(received.items[1].content.text, "now");
     assert_eq!(received.items[0].content.text, "second");
-}
-
-#[test]
-fn full_inbox_is_retryable_but_invalid_offers_are_not() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut db = Ledger::open(dir.path()).unwrap();
-    db.pair(&Peer {
-        id: "friend".into(),
-        name: "name".into(),
-        ..Default::default()
-    })
-    .unwrap();
-    let offer = || Packet::Offer {
-        id: Uuid::new_v4().to_string(),
-        content: Content {
-            kind: Kind::Memory,
-            text: "hello".into(),
-            ..Default::default()
-        },
-    };
-    for _ in 0..128 {
-        assert!(db.accept("friend", offer()).unwrap())
-    }
-    let extra = offer();
-    assert!(matches!(
-        db.accept("friend", extra.clone()),
-        Err(ledger::ReceiveError::Storage(_))
-    ));
-    assert!(matches!(
-        db.accept("unknown", extra.clone()),
-        Err(ledger::ReceiveError::Declined(_))
-    ));
-    db.dismiss(&db.list().unwrap()[0].id).unwrap();
-    assert!(db.accept("friend", extra).unwrap());
-}
-
-#[test]
-fn scan_decodes_a_public_endpoint_but_cannot_grant_permissions() {
-    use libp2p::PeerId;
-    let remote = PeerId::random();
-    let local = PeerId::random();
-    let address = format!("/ip4/192.168.1.17/tcp/9876/p2p/{remote}");
-    let mut invite =
-        json!({"protocol":device::Invitation::PROTOCOL,"platform":"macos","address":address});
-    let decoded = network::inspect(&invite.to_string(), local).unwrap();
-    assert_eq!(decoded.address, address);
-    assert_eq!(decoded.id, remote.to_string());
-    assert!(decoded.name.starts_with("Mac · "));
-    assert!(!decoded.tasks && !decoded.online);
-    assert!(network::inspect(&invite.to_string(), remote).is_err());
-    assert!(network::inspect("https://example.org", local).is_err());
-    assert!(
-        network::inspect(
-            &invite.to_string().replace("192.168.1.17", "127.0.0.1"),
-            local
-        )
-        .is_err()
-    );
-    assert!(network::inspect(&invite.to_string().replace("device/1", "device/9"), local).is_err());
-    invite["tasks"] = json!(true);
-    assert!(network::inspect(&invite.to_string(), local).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -394,4 +272,32 @@ async fn live_mdns_finds_paired_studios_with_unusable_saved_addresses() {
         s.items.iter().any(|i| i.content.text == "lan only")
     })
     .await;
+}
+
+#[cfg(desktop)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saving_hosting_settings_keeps_port_forwarding_valid() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = open(&dir);
+    let (_, before) = start(&ws, "/ip4/127.0.0.1/tcp/").await;
+    let port = before.split('/').nth(4).unwrap();
+    let config = device::Hosting {
+        public_ip: "11.12.13.14".into(),
+        ..Default::default()
+    };
+    act(&ws, Action::Hosting { config });
+    let state = until(&ws, |s| {
+        s.addresses
+            .iter()
+            .any(|a| a.starts_with("/ip4/127.0.0.1/udp/"))
+    })
+    .await;
+    assert!(
+        state
+            .addresses
+            .iter()
+            .all(|a| a.split('/').nth(4) == Some(port)),
+        "{:?}",
+        state.addresses
+    );
 }

@@ -3,20 +3,29 @@
 use super::*;
 use device::PathKind;
 use libp2p::swarm::ConnectionId;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 const RETRY: Duration = Duration::from_secs(8);
 const UPGRADE: Duration = Duration::from_secs(30);
 
 pub(super) trait Address {
-    fn host(&self) -> Option<Ipv4Addr>;
+    fn host(&self) -> Option<IpAddr>;
+    fn port(&self) -> Option<u16>;
     fn transport(&self) -> PathKind;
 }
 
 impl Address for Multiaddr {
-    fn host(&self) -> Option<Ipv4Addr> {
+    fn host(&self) -> Option<IpAddr> {
         match self.iter().next() {
-            Some(Protocol::Ip4(ip)) => Some(ip),
+            Some(Protocol::Ip4(ip)) => Some(ip.into()),
+            Some(Protocol::Ip6(ip)) => Some(ip.into()),
+            _ => None,
+        }
+    }
+
+    fn port(&self) -> Option<u16> {
+        match self.iter().nth(1) {
+            Some(Protocol::Tcp(port) | Protocol::Udp(port)) => Some(port),
             _ => None,
         }
     }
@@ -44,7 +53,7 @@ pub(super) struct Routes {
     // May be discovered before pairing. Only configured peers are ever dialled.
     local: HashMap<PeerId, HashSet<Multiaddr>>,
     live: HashMap<ConnectionId, Connection>,
-    pending: HashMap<ConnectionId, (PeerId, Multiaddr)>,
+    pending: HashMap<ConnectionId, (PeerId, Vec<Multiaddr>)>,
     cooldown: HashMap<Multiaddr, Instant>,
 }
 
@@ -99,7 +108,7 @@ impl Connection {
 }
 
 pub(super) trait SelectPath {
-    fn next(&self, peer: PeerId, configured: &[Multiaddr], now: Instant) -> Option<Multiaddr>;
+    fn next(&self, peer: PeerId, configured: &[Multiaddr], now: Instant) -> Option<Vec<Multiaddr>>;
     fn active(&self, peer: PeerId) -> Option<PathKind>;
     fn superseded(&self, peer: PeerId) -> Vec<ConnectionId>;
 }
@@ -126,15 +135,19 @@ impl Routes {
             .map(|c| self.rank(c))
             .min()
     }
-    pub fn dialing(&mut self, id: ConnectionId, peer: PeerId, addr: Multiaddr) {
-        self.pending.insert(id, (peer, addr));
+    pub fn dialing(&mut self, id: ConnectionId, peer: PeerId, addresses: Vec<Multiaddr>) {
+        self.pending.insert(id, (peer, addresses));
     }
     pub fn established(&mut self, id: ConnectionId, peer: PeerId, addr: Multiaddr, incoming: bool) {
-        let address = self
-            .pending
-            .remove(&id)
-            .map(|(_, a)| a)
-            .unwrap_or_else(|| addr.clone().with_p2p(peer).unwrap_or(addr));
+        // Smart Dial may have won on TCP even if QUIC was the first candidate.
+        let address = addr.clone().with_p2p(peer).unwrap_or(addr);
+        if let Some((_, candidates)) = self.pending.remove(&id) {
+            for candidate in candidates {
+                if candidate.transport() < address.transport() {
+                    self.cooldown.insert(candidate, Instant::now() + UPGRADE);
+                }
+            }
+        }
         self.cooldown.remove(&address);
         let mut conn = Connection {
             peer,
@@ -146,13 +159,14 @@ impl Routes {
         self.live.insert(id, conn);
     }
     pub fn failed(&mut self, id: ConnectionId, now: Instant) {
-        if let Some((peer, addr)) = self.pending.remove(&id) {
+        if let Some((peer, addresses)) = self.pending.remove(&id) {
             let delay = if self.active(peer).is_some() {
                 UPGRADE
             } else {
                 RETRY
             };
-            self.cooldown.insert(addr, now + delay);
+            self.cooldown
+                .extend(addresses.into_iter().map(|addr| (addr, now + delay)));
         }
     }
     pub fn closed(&mut self, id: ConnectionId, now: Instant, unhealthy: bool) {
@@ -179,14 +193,15 @@ impl Routes {
 }
 
 impl SelectPath for Routes {
-    fn next(&self, peer: PeerId, configured: &[Multiaddr], now: Instant) -> Option<Multiaddr> {
+    fn next(&self, peer: PeerId, configured: &[Multiaddr], now: Instant) -> Option<Vec<Multiaddr>> {
         if self.pending.values().any(|(target, _)| *target == peer) {
             return None;
         }
         let best = self.best(peer);
         let local = self.local.get(&peer);
-        let visible = local.into_iter().flatten();
-        visible
+        let mut eligible = local
+            .into_iter()
+            .flatten()
             .chain(configured)
             .filter_map(|addr| {
                 let path = Self::kind(addr, local.is_some_and(|s| s.contains(addr)));
@@ -200,13 +215,27 @@ impl SelectPath for Routes {
                     return None;
                 }
                 let retry = self.cooldown.get(addr).copied();
-                let local_only = addr
-                    .host()
-                    .is_some_and(|ip| ip.is_private() || ip.is_link_local());
+                let local_only = addr.host().is_some_and(|ip| !hosting::public(ip));
                 Some(((retry, path, local_only), addr))
             })
-            .min_by_key(|(order, _)| *order)
-            .map(|(_, addr)| addr.clone())
+            .collect::<Vec<_>>();
+        eligible.sort_by_key(|(order, _)| *order);
+        let &((_, kind, _), first) = eligible.first()?;
+        let mut addresses = vec![first.clone()];
+        // Keep LAN, direct and relay selection separate. Let libp2p race the
+        // advertised transports for one host, including legacy split ports.
+        if let Some(tcp) = match kind {
+            PathKind::LanQuic => Some(PathKind::LanTcp),
+            PathKind::Quic => Some(PathKind::Tcp),
+            _ => None,
+        } && let Some((_, fallback)) = eligible
+            .iter()
+            .filter(|((_, path, _), addr)| *path == tcp && addr.host() == first.host())
+            .min_by_key(|(_, addr)| addr.port() != first.port())
+        {
+            addresses.push((*fallback).clone());
+        }
+        Some(addresses)
     }
 
     fn active(&self, peer: PeerId) -> Option<PathKind> {

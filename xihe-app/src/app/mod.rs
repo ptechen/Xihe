@@ -74,6 +74,7 @@ enum Menu {
     #[default]
     Closed,
     Agents,
+    DeviceAddresses,
     Files,
     FileHelp,
     Models,

@@ -37,8 +37,7 @@ walkdir = "2"
 oauth2 = { version = "5", default-features = false, features = ["reqwest", "timing-resistant-secret-traits"] }
 sha2 = "0.10"
 json5 = "0.4.1"
-libp2p = { version = "0.57.1", default-features = false, features = ["tokio", "macros", "ed25519", "tcp", "quic", "noise", "yamux", "request-response", "json", "mdns", "identify", "ping", "relay", "dcutr"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+xihe-p2p = { path = "../../crates/xihe-p2p" }
 tauri-plugin-notification = "2"
 
 [features]

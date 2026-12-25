@@ -1,30 +1,53 @@
 //! One durable outbox per studio. A receipt is only sent after SQLite commits.
 //! Clearing a row removes its content but keeps its ID so a lost receipt is harmless.
 use super::*;
+use std::{
+    fs,
+    io::Write,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use libp2p::identity::Keypair;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
 const LIMIT: usize = 128;
-pub(super) const MAX_TEXT: usize = 64 * 1024;
+/// Largest supported text payload in bytes.
+pub const MAX_TEXT: usize = 64 * 1024;
 const MAX_IMAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) enum Packet {
+/// The only application messages accepted on the device protocol.
+pub enum Packet {
+    /// A new request or excerpt.
     Offer {
+        /// Stable delivery UUID.
         id: String,
+        /// Selected payload.
         content: Content,
     },
+    /// A state update for an existing delivery.
     Status {
+        /// Stable delivery UUID.
         id: String,
+        /// Proposed transition.
         phase: Phase,
+        /// Reply text.
         answer: String,
     },
 }
 
 impl Packet {
+    /// Stable identifier shared by all retries.
     pub fn id(&self) -> &str {
         match self {
             Self::Offer { id, .. } | Self::Status { id, .. } => id,
@@ -32,8 +55,11 @@ impl Packet {
     }
 }
 
-pub(super) trait Exchange {
+/// Project local state onto the restricted packet format.
+pub trait Exchange {
+    /// Create an offer or a state update.
     fn packet(&self) -> Packet;
+    /// Whether this side performs the requested operation.
     fn executes_here(&self) -> bool;
 }
 
@@ -58,7 +84,9 @@ impl Exchange for Item {
     }
 }
 
-pub(super) trait Validate {
+/// Local and incoming payload checks.
+pub trait Validate {
+    /// Validate content limits and media types.
     fn check(&self) -> Result<()>;
 }
 impl Validate for Content {
@@ -88,11 +116,15 @@ impl Validate for Content {
 }
 
 #[derive(Debug)]
-pub(super) enum ReceiveError {
+/// Distinguishes retryable failures from permanent refusals.
+pub enum ReceiveError {
+    /// Temporary storage failure.
     Storage(String),
+    /// Incoming packet failed validation or policy.
     Declined(String),
 }
 impl ReceiveError {
+    /// User-facing failure description.
     pub fn message(self) -> String {
         match self {
             Self::Storage(s) | Self::Declined(s) => s,
@@ -110,9 +142,10 @@ impl From<String> for ReceiveError {
     }
 }
 
-pub(super) struct Ledger {
+/// SQLite-backed peer permissions, delivery queue and local identity.
+pub struct Ledger {
     db: Connection,
-    pub key: Keypair,
+    pub(super) key: Keypair,
 }
 
 fn err(e: rusqlite::Error) -> String {
@@ -120,6 +153,22 @@ fn err(e: rusqlite::Error) -> String {
 }
 
 impl Ledger {
+    /// Public identity used to authenticate sessions.
+    pub fn peer_id(&self) -> libp2p::PeerId {
+        self.key.public().to_peer_id()
+    }
+
+    /// Sign a local application notice without exporting the device key.
+    pub fn sign(&self, payload: &[u8]) -> Result<Vec<u8>> {
+        self.key.sign(payload).map_err(|_| "设备签名失败".into())
+    }
+
+    /// Verify a locally signed notice.
+    pub fn verify(&self, payload: &[u8], signature: &[u8]) -> bool {
+        self.key.public().verify(payload, signature)
+    }
+
+    /// Open or create the peer store and key in the given directory.
     pub fn open(root: &Path) -> Result<Self> {
         let file = root.join("devices.sqlite");
         let key_file = root.join(".device-key");
@@ -191,9 +240,11 @@ impl Ledger {
         }
         Ok(ledger)
     }
+    /// Total writes in this database connection.
     pub fn changes(&self) -> u64 {
         self.db.total_changes()
     }
+    /// Read a local setting, returning an empty string for an unset key.
     pub fn get(&self, key: &str) -> Result<String> {
         Ok(self
             .db
@@ -202,6 +253,7 @@ impl Ledger {
             .map_err(err)?
             .unwrap_or_default())
     }
+    /// Replace a local setting.
     pub fn set(&self, key: &str, value: &str) -> Result<()> {
         self.db
             .execute(
@@ -211,6 +263,7 @@ impl Ledger {
             .map_err(err)?;
         Ok(())
     }
+    /// Read persisted peers and routes.
     pub fn peers(&self) -> Result<Vec<Peer>> {
         let mut q = self
             .db
@@ -244,6 +297,7 @@ impl Ledger {
         }
         Ok(peers)
     }
+    /// Atomically persist a validated peer and its routes.
     pub fn pair(&self, peer: &Peer) -> Result<()> {
         if peer.name.trim().is_empty()
             || peer.name.chars().count() > 48
@@ -276,6 +330,7 @@ impl Ledger {
         }
         tx.commit().map_err(err)
     }
+    /// Remove a peer and its deliveries.
     pub fn revoke(&mut self, peer: &str) -> Result<()> {
         let tx = self.db.transaction().map_err(err)?;
         tx.execute("DELETE FROM peer_routes WHERE peer=?1", [peer])
@@ -289,6 +344,7 @@ impl Ledger {
         .map_err(err)?;
         tx.commit().map_err(err)
     }
+    /// Read inbox and outbox records.
     pub fn list(&self) -> Result<Vec<Item>> {
         let mut q = self
             .db
@@ -298,6 +354,7 @@ impl Ledger {
         rows.map(|r| serde_json::from_slice(&r.map_err(err)?).map_err(|e| e.to_string()))
             .collect()
     }
+    /// Read a single delivery.
     pub fn load(&self, id: &str) -> Result<Item> {
         let bytes: Vec<u8> = self
             .db
@@ -311,6 +368,7 @@ impl Ledger {
             .ok_or("设备记录已移除")?;
         serde_json::from_slice(&bytes).map_err(|e| e.to_string())
     }
+    /// Save an updated delivery.
     pub fn save(&self, item: &Item) -> Result<()> {
         Self::write(&self.db, item)
     }
@@ -319,6 +377,7 @@ impl Ledger {
             params![item.id,item.peer,serde_json::to_vec(item).map_err(|e|e.to_string())?,item.pending,item.due,item.executes_here() && item.phase==Phase::Approved]).map_err(err)?;
         Ok(())
     }
+    /// Queue a batch in one transaction.
     pub fn insert(&mut self, items: &[Item]) -> Result<()> {
         let count: usize = self
             .db
@@ -337,9 +396,10 @@ impl Ledger {
         }
         tx.commit().map_err(err)
     }
+    /// Discard a delivery without losing deduplication history.
     pub fn dismiss(&self, id: &str) -> Result<()> {
         let item = self.load(id)?;
-        let scheduled = !item.incoming && item.pending && item.due > jobs::now();
+        let scheduled = !item.incoming && item.pending && item.due > now();
         if !scheduled
             && (item.pending
                 || matches!(
@@ -357,6 +417,7 @@ impl Ledger {
             .map_err(err)?;
         Ok(())
     }
+    /// Next approved task for local execution.
     pub fn ready(&self) -> Result<Option<Item>> {
         self.db
             .query_row(
@@ -370,6 +431,7 @@ impl Ledger {
             .transpose()
     }
     // Only the oldest due envelope per peer can enter the transport at a time.
+    /// Pending delivery and peer IDs ready to transmit.
     pub fn due(&self) -> Result<Vec<(String, String)>> {
         let mut q = self
             .db
@@ -379,11 +441,12 @@ impl Ledger {
         )",
             )
             .map_err(err)?;
-        q.query_map([jobs::now()], |r| Ok((r.get(0)?, r.get(1)?)))
+        q.query_map([now()], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(err)?
             .collect::<rusqlite::Result<_>>()
             .map_err(err)
     }
+    /// Validate and commit a packet from an authenticated peer before acknowledging it.
     pub fn accept(
         &mut self,
         peer: &str,
@@ -425,7 +488,7 @@ impl Ledger {
                     content,
                     peer: peer.into(),
                     phase,
-                    created: jobs::now(),
+                    created: now(),
                     incoming: true,
                     pending: false,
                     answer: String::new(),

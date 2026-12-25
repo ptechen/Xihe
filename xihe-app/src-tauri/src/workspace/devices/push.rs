@@ -24,14 +24,10 @@ impl Notice {
     }
 
     pub(super) fn envelope(db: &Ledger, action: Value) -> Result<Value> {
-        let payload =
-            json!({"protocol":"xihe.push/1","source":db.key.public().to_peer_id().to_string(),
+        let payload = json!({"protocol":"xihe.push/1","source":db.peer_id().to_string(),
             "at":jobs::now(),"nonce":Uuid::new_v4().to_string(),"action":action})
-            .to_string();
-        let signature = db
-            .key
-            .sign(payload.as_bytes())
-            .map_err(|_| "设备签名失败")?;
+        .to_string();
+        let signature = db.sign(payload.as_bytes()).map_err(|_| "设备签名失败")?;
         Ok(json!({"payload":payload,"signature":STANDARD.encode(signature)}))
     }
     pub(super) fn new(db: &Ledger, action: Value) -> Result<Self> {
@@ -63,7 +59,7 @@ impl Notice {
 impl Workspace {
     pub(crate) fn report_push_error(&self, error: String) {
         if let Ok(mut hub) = self.devices.lock() {
-            hub.issue = error;
+            hub.node.issue = error;
         }
     }
 
@@ -79,7 +75,7 @@ impl Workspace {
         }
         let peers = {
             let hub = self.devices.lock().map_err(|_| "设备互联已停止")?;
-            let Some(db) = &hub.store else { return Ok(()) };
+            let Ok(db) = hub.node.db() else { return Ok(()) };
             if hub.task.is_some() && db.get("notify")? == "1" {
                 Some(db.peers()?.into_iter().map(|p| p.id).collect::<Vec<_>>())
             } else if db.get("push_registered")? == "1" {
@@ -106,7 +102,7 @@ impl Workspace {
         };
         let notice = {
             let hub = self.devices.lock().map_err(|_| "设备互联已停止")?;
-            let db = hub.db()?;
+            let db = hub.node.db()?;
             if let Some(allowed) = &peers {
                 if hub.task.is_none()
                     || db.get("notify")? != "1"
@@ -124,6 +120,7 @@ impl Workspace {
             self.devices
                 .lock()
                 .map_err(|_| "设备互联已停止")?
+                .node
                 .db()?
                 .set("push_registered", "0")?;
         }
@@ -141,7 +138,7 @@ fn signs_only_the_wake_hint() {
     let sig = STANDARD
         .decode(data["signature"].as_str().unwrap())
         .unwrap();
-    assert!(db.key.public().verify(payload.as_bytes(), &sig));
+    assert!(db.verify(payload.as_bytes(), &sig));
     let parsed: Value = serde_json::from_str(payload).unwrap();
     assert_eq!(parsed["action"], json!({"type":"wake","target":"phone"}));
     assert_eq!(parsed.as_object().unwrap().len(), 5);

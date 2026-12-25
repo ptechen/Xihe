@@ -1,28 +1,26 @@
 //! Peer-to-peer requests never enter Workspace::dispatch. Only the local UI
 //! can grant access, choose a model, approve tools, or import shared text.
 mod execute;
-mod ledger;
-mod network;
 mod push;
 #[cfg(test)]
 mod tests;
 
 use super::*;
-use device::{Action, Content, Devices, Item, Kind, Peer, Phase};
-use ledger::{Exchange, Ledger, Packet, Validate};
-use network::{Network, endpoint};
+use device::{Action, Content, Devices, Item, Kind, Phase};
 use std::collections::HashSet;
 use tokio::task::JoinHandle;
+use xihe_p2p::{
+    Node, PairDevices,
+    ledger::{self, Exchange, Ledger, Validate},
+    network::{self, Network, Update},
+};
 
 #[derive(Default)]
 pub(super) struct Hub {
-    store: Option<Ledger>,
+    node: Node,
     task: Option<JoinHandle<()>>,
     generation: u64,
-    addresses: Vec<String>,
-    online: HashMap<String, device::PathKind>,
     running: HashMap<String, JoinHandle<()>>,
-    issue: String,
 }
 
 impl Drop for Hub {
@@ -40,74 +38,14 @@ impl Hub {
         for (_, handle) in self.running.drain() {
             handle.abort();
         }
-        self.online.clear();
-        self.addresses.clear();
+        self.node.reset();
     }
-    fn db(&self) -> Result<&Ledger> {
-        self.store.as_ref().ok_or_else(|| "设备互联未开启".into())
-    }
-    fn db_mut(&mut self) -> Result<&mut Ledger> {
-        self.store.as_mut().ok_or_else(|| "设备互联未开启".into())
-    }
-    fn remember_port(&self, proto: &str, port: u16) -> Result<()> {
-        if self.db()?.get(proto)? != port.to_string() {
-            self.db()?.set(proto, &port.to_string())?;
-        }
-        Ok(())
-    }
-    fn changed(&self) -> Result<()> {
-        let db = self.db()?;
-        let n = db.get("revision")?.parse::<u64>().unwrap_or_default();
-        db.set("revision", &n.saturating_add(1).to_string())
-    }
-    // The activity counter intentionally excludes local edits and link changes.
-    // Use a separate cache validator for UI polling, without loading item bodies.
-    fn version(&self) -> String {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let Some(db) = &self.store else {
-            return String::new();
-        };
-        let mut hash = DefaultHasher::new();
-        let mut online = self.online.iter().collect::<Vec<_>>();
-        online.sort_unstable();
-        (
-            db.key.public().to_peer_id(),
-            db.changes(),
-            self.generation,
-            self.task.as_ref().is_some_and(|t| !t.is_finished()),
-            &self.addresses,
-            &self.issue,
-            online,
-        )
-            .hash(&mut hash);
-        format!("{:x}", hash.finish())
-    }
-    fn snapshot(&self) -> Result<Devices> {
-        let Some(db) = &self.store else {
-            return Ok(Devices::default());
-        };
-        let mut peers = db.peers()?;
-        for peer in &mut peers {
-            peer.path = self.online.get(&peer.id).copied();
-            peer.online = peer.path.is_some();
-        }
-        Ok(Devices {
-            platform: std::env::consts::OS.to_owned(),
-            enabled: self.task.as_ref().is_some_and(|t| !t.is_finished()),
-            identity: db.key.public().to_peer_id().to_string(),
-            addresses: self.addresses.clone(),
-            relay: db.get("relay")?,
-            peers,
-            items: db.list()?,
-            issue: self.issue.clone(),
-            notifications: db.get("notify")? == "1",
-            version: self.version(),
-            revision: db.get("revision")?.parse().unwrap_or_default(),
-        })
+    fn active(&self) -> bool {
+        self.task.as_ref().is_some_and(|t| !t.is_finished())
     }
     fn interrupt(&mut self) -> Result<()> {
         self.stop();
-        let db = self.db()?;
+        let db = self.node.db()?;
         for mut row in db.list()? {
             if row.executes_here() && matches!(row.phase, Phase::Running | Phase::Approved) {
                 row.phase = Phase::Interrupted;
@@ -121,13 +59,46 @@ impl Hub {
 
 impl Workspace {
     fn launch_network(self: &Arc<Self>, hub: &mut Hub) -> Result<()> {
-        let network = Network::start(hub.db()?)?;
-        hub.db()?.set("enabled", "1")?;
-        hub.issue.clear();
+        let mut network = Network::start(hub.node.db()?)?;
+        hub.node.db()?.set("enabled", "1")?;
+        hub.node.issue.clear();
         hub.generation += 1;
-        hub.task = Some(tokio::spawn(
-            network.run(Arc::downgrade(self), hub.generation),
-        ));
+        let generation = hub.generation;
+        let host = Arc::downgrade(self);
+        hub.task = Some(tokio::spawn(async move {
+            loop {
+                let event = network.next_event().await;
+                let Some(ws) = host.upgrade() else { break };
+                let Ok(mut hub) = ws.devices.lock() else {
+                    break;
+                };
+                if hub.generation != generation {
+                    break;
+                }
+                let result = network.process(&mut hub.node, event).and_then(|update| {
+                    if let Update::Tick { wake } = update {
+                        if push::Notice::configured().is_some() {
+                            for target in wake {
+                                let notice = push::Notice::new(
+                                    hub.node.db()?,
+                                    json!({"type":"wake","target":target}),
+                                )?;
+                                tokio::spawn(async move {
+                                    if let Err(e) = notice.send().await {
+                                        eprintln!("设备推送未送达，{e}");
+                                    }
+                                });
+                            }
+                        }
+                        ws.run_approved(&mut hub)?;
+                    }
+                    Ok(())
+                });
+                if let Err(e) = result {
+                    hub.node.issue = e;
+                }
+            }
+        }));
         Ok(())
     }
     #[cfg(target_os = "android")]
@@ -150,14 +121,14 @@ impl Workspace {
             if h.task.is_none() {
                 return Ok(json!(null));
             }
-            let db = h.db()?;
+            let db = h.node.db()?;
             return Ok(if db.get("notify")? == "1" {
                 json!(db.get("revision")?)
             } else {
                 Value::Null
             });
         }
-        if h.store.is_none() {
+        if !h.node.is_open() {
             if !self.root.join("devices.sqlite").exists()
                 && matches!(action, Action::Changes { .. })
             {
@@ -172,19 +143,27 @@ impl Workspace {
                     Err("请先开启设备互联".into())
                 };
             }
-            h.store = Some(Ledger::open(&self.root)?);
-            if h.db()?.get("enabled")? == "1"
+            h.node = Node::open(&self.root)?;
+            if h.node.db()?.get("enabled")? == "1"
                 && !matches!(action, Action::Enable { .. })
                 && let Err(e) = self.launch_network(&mut h)
             {
-                h.issue = e;
+                h.node.issue = e;
             }
         }
+        // Only the foreground device page polls Changes. Startup and background
+        // jobs never trigger public IP lookups. Keep the offline UI harness local.
+        #[cfg(all(desktop, not(test)))]
+        if matches!(action, Action::Changes { .. }) && h.active() {
+            h.node.refresh_diagnostics(false);
+        }
         match action {
-            Action::Changes { version } if version == h.version() => return Ok(Value::Null),
+            Action::Changes { version } if version == h.node.version(h.generation, h.active()) => {
+                return Ok(Value::Null);
+            }
             Action::Changes { .. } | Action::List | Action::Pulse => {}
             Action::Enable { enabled: false } => {
-                h.db()?.set("enabled", "0")?;
+                h.node.db()?.set("enabled", "0")?;
                 h.interrupt()?;
             }
             Action::Enable { enabled: true } => {
@@ -193,41 +172,53 @@ impl Workspace {
                 }
             }
             Action::Notifications { enabled } => {
-                h.db()?.set("notify", if enabled { "1" } else { "0" })?;
+                h.node
+                    .db()?
+                    .set("notify", if enabled { "1" } else { "0" })?;
             }
             Action::Revoke { peer } => {
                 let ids: Vec<_> = h
+                    .node
                     .db()?
                     .list()?
                     .into_iter()
                     .filter(|r| r.peer == peer)
                     .map(|r| r.id)
                     .collect();
-                h.db_mut()?.revoke(&peer)?;
-                h.online.remove(&peer);
+                h.node.revoke(&peer)?;
                 for id in ids {
                     if let Some(run) = h.running.remove(&id) {
                         run.abort();
                     }
                 }
             }
-            Action::Dismiss { id } => h.db()?.dismiss(&id)?,
+            Action::Dismiss { id } => h.node.db()?.dismiss(&id)?,
             _ if h.task.is_none() => return Err("请先开启设备互联".into()),
+            #[cfg(desktop)]
+            Action::Diagnose { automatic } => match automatic {
+                Some(enabled) => h.node.set_discovery(enabled)?,
+                None => h.node.refresh_diagnostics(true),
+            },
+            #[cfg(mobile)]
+            Action::Diagnose { .. } => return Err("仅电脑端可以检测公网出口".into()),
             Action::Inspect { code } => {
-                let peer = network::inspect(&code, h.db()?.key.public().to_peer_id())?;
+                let peer = network::inspect(&code, h.node.db()?.peer_id())?;
                 return Ok(json!(peer));
             }
+            Action::Invite { address } => h.node.invite(address)?,
+            Action::CancelPairing => h.node.cancel_pairing(),
+            Action::Join { code } => h.node.join(&code)?,
+            Action::AnswerPairing { peer, accept } => h.node.answer(peer, accept)?,
+            Action::Hosting { .. } | Action::Relay { .. } if !h.running.is_empty() => {
+                return Err("请等待设备任务结束再切换中继".into());
+            }
+            Action::Hosting { config } => {
+                h.node.set_hosting(&config)?;
+                h.stop();
+                self.launch_network(&mut h)?;
+            }
             Action::Relay { address } => {
-                if !address.is_empty() {
-                    let (_, id) = endpoint(&address)?;
-                    if address.contains("p2p-circuit") || id == h.db()?.key.public().to_peer_id() {
-                        return Err("中继地址无效".into());
-                    }
-                }
-                if !h.running.is_empty() {
-                    return Err("请等待设备任务结束再切换中继".into());
-                }
-                h.db()?.set("relay", &address)?;
+                h.node.set_relay(&address)?;
                 h.stop();
                 self.launch_network(&mut h)?;
             }
@@ -237,28 +228,7 @@ impl Workspace {
                 address,
                 tasks,
             } => {
-                let (primary, id) = endpoint(address.trim())?;
-                let alternatives = network::alternatives(&primary, id, alternatives, false)?;
-                let peer = Peer {
-                    alternatives,
-                    name: name.trim().into(),
-                    id: id.to_string(),
-                    address: primary.to_string(),
-                    tasks,
-                    ..Peer::default()
-                };
-                if !tasks
-                    && h.db()?.list()?.iter().any(|i| {
-                        i.peer == peer.id
-                            && i.incoming
-                            && i.content.kind.task()
-                            && matches!(i.phase, Phase::Waiting | Phase::Running | Phase::Approved)
-                    })
-                {
-                    return Err("请先处理待批准的任务，或移除设备".into());
-                }
-                h.db()?.pair(&peer)?;
-                h.issue.clear();
+                h.node.pair(name, address, alternatives, tasks)?;
             }
             Action::Send {
                 peers,
@@ -279,7 +249,7 @@ impl Workspace {
                 if content.kind == Kind::Review {
                     self.check_model(&agent, &model)?;
                 }
-                let available = h.db()?.peers()?;
+                let available = h.node.db()?.peers()?;
                 let created = jobs::now();
                 let mut batch = vec![];
                 let group = if peers.len() > 1 {
@@ -319,7 +289,7 @@ impl Workspace {
                         answer: String::new(),
                     });
                 }
-                h.db_mut()?.insert(&batch)?;
+                h.node.db_mut()?.insert(&batch)?;
             }
             Action::Decide {
                 id,
@@ -327,7 +297,7 @@ impl Workspace {
                 agent,
                 model,
             } => {
-                let db = h.db()?;
+                let db = h.node.db()?;
                 let mut item = db.load(&id)?;
                 if !item.incoming
                     || item.phase != Phase::Waiting
@@ -352,6 +322,6 @@ impl Workspace {
                 }
             }
         }
-        Ok(json!(h.snapshot()?))
+        Ok(json!(h.node.snapshot(h.generation, h.active())?))
     }
 }

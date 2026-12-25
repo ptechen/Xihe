@@ -3,9 +3,90 @@ use super::{FormatKey, TextKey};
 pub(super) fn text(key: TextKey) -> &'static str {
     match key {
         TextKey::DeviceHub => "Devices",
+        TextKey::MeshEnabled => "Enabled",
+        TextKey::MeshCancel => "Cancel",
+        TextKey::MeshManual => "Pair manually",
+        TextKey::MeshScanInfo => "Scan the code shown in Xihe on your computer.",
+        TextKey::MeshNetwork => "Public network and relay",
+        TextKey::MeshApprovals => "Needs approval",
+        TextKey::MeshAdvanced => "Advanced · Loopback addresses",
+        TextKey::MeshConnectionDetails => "Connection details",
+        TextKey::MeshCurrentPath => "Active connections",
+        TextKey::MeshListening => "Listening",
+        TextKey::MeshNoAddress => "No address available for pairing",
+        TextKey::MeshPartial => "Partially verified",
+        TextKey::MeshSmartDial => "QUIC gets a head start. TCP is tried automatically if needed.",
+        TextKey::MeshLocalNet => "LAN",
+        TextKey::MeshLoopback => "This device only",
+        TextKey::MeshGlobalV4 => "Public IPv4",
+        TextKey::MeshGlobalV6 => "Public IPv6",
+        TextKey::MeshUnverified => "Unverified",
+        TextKey::MeshConfirmed => "Verified",
+        TextKey::MeshUnreachable => "Dial-back failed",
+        TextKey::MeshCallbackHint => {
+            "This port is unverified. Connect to an external AutoNAT server to check inbound reachability."
+        }
+        TextKey::MeshFailedHint => {
+            "Dial-back failed for this port. Check the firewall and port forwarding, or use a relay."
+        }
+        TextKey::MeshDiagnostics => "Public network",
+        TextKey::MeshAutomatic => "Auto-check",
+        TextKey::MeshDetect => "Check now",
+        TextKey::MeshChecking => "Checking…",
+        TextKey::MeshNotDetected => "Not detected",
+        TextKey::MeshUnchecked => "Not checked",
+        TextKey::MeshNatUnknown => "Inconclusive",
+        TextKey::MeshNatDirect => "No translation observed",
+        TextKey::MeshNatTranslated => "Translation observed",
+        TextKey::MeshNatStable => "Same mapping observed",
+        TextKey::MeshNatVaries => "Mapping varies by destination",
+        TextKey::MeshMapDisabled => "Off",
+        TextKey::MeshMapSearching => "Waiting for gateway",
+        TextKey::MeshMapPrivate => "Non-public gateway",
+        TextKey::MeshMapExpired => "Mapping expired",
+        TextKey::MeshMapActive => "Mapped",
+        TextKey::MeshIpHelp => "How the check works",
+        TextKey::MeshProbeInfo => {
+            "While this page is open, automatic checks use Cloudflare and Google STUN every 10 minutes and ipify as needed. Providers see the public IP, without device IDs or pairing codes. UDP mapping describes the sampled destinations only. Public addresses require a successful dial-back on at least one transport before pairing."
+        }
+        TextKey::MeshUseDetected => "Use detected IP",
+        TextKey::MeshMapHelp => {
+            "Forward both UDP (QUIC) and TCP on the same port number to this computer before saving the public IPv4 address."
+        }
         TextKey::MeshTitle => "Connect my devices",
-        TextKey::MeshInfo => {
-            "Enable on both devices, scan or exchange addresses, verify IDs and confirm on each device."
+        TextKey::MeshInfo => "Scan with Xihe on your phone, then confirm on this computer.",
+        TextKey::MeshCodeDesktop => {
+            "Scan with your phone and confirm here. This single-use code expires in two minutes."
+        }
+        TextKey::MeshIncoming => "Pairing request",
+        TextKey::MeshVerifyPhone => {
+            "Check the device ID shown on the phone. New devices can only share content until you enable tasks."
+        }
+        TextKey::MeshContacting => "Connecting to computer…",
+        TextKey::MeshAwaiting => "Confirm pairing on your computer",
+        TextKey::MeshPaired => "Devices paired",
+        TextKey::MeshPairDeclined => "Pairing declined or code invalid. Scan a new code.",
+        TextKey::MeshPairExpired => {
+            "Pairing timed out. Check the network and relay address, then show a new code."
+        }
+        TextKey::MeshCancelPair => "Cancel pairing",
+        TextKey::MeshRejectPair => "Decline pairing",
+        TextKey::MeshHosting => "Remote connections and relay hosting",
+        TextKey::MeshHostingHelp => {
+            "Pair across Wi-Fi networks or 5G using a public address, VPN or relay."
+        }
+        TextKey::MeshMapping => "Map this computer’s ports using UPnP",
+        TextKey::MeshMappingFailed => "No gateway found",
+        TextKey::MeshPublicIp => "Public IPv4 for manual forwarding (optional)",
+        TextKey::MeshHostRelay => "Host a relay on this computer",
+        TextKey::MeshHostNotice => {
+            "Only paired devices can reserve a circuit here. Hosting accepts incoming connections and uses bandwidth. Saving restarts the network."
+        }
+        TextKey::MeshRemoteHint => "For remote pairing, use port forwarding, a relay or a VPN.",
+        TextKey::MeshVerified => "Reachability verified by AutoNAT",
+        TextKey::MeshRelayReady => "Relay reservation active",
+        TextKey::MeshRelayPending => {
+            "Waiting for a relay. Check its address and reservation permissions."
         }
         TextKey::MeshEnable => "Enable",
         TextKey::MeshDisable => "Stop network",
@@ -96,7 +177,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MeshCodeHint => {
             "Scan with Xihe on the other phone. Confirm pairing on both devices."
         }
-        TextKey::MeshLocalOnly => "Loopback is local only. Choose a LAN or relay address.",
+        TextKey::MeshLocalOnly => {
+            "Loopback addresses work only on this device and cannot be used for QR pairing."
+        }
         TextKey::MeshScan => "Scan device code",
         TextKey::MeshScanHint => "Point at the pairing code on your other device",
         TextKey::MeshCancelScan => "Cancel scan",

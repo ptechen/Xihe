@@ -142,21 +142,21 @@ impl Workspace {
         if hub.running.len() >= 4 {
             return Ok(());
         }
-        let Some(mut item) = hub.db()?.ready()? else {
+        let Some(mut item) = hub.node.db()?.ready()? else {
             return Ok(());
         };
         if item.incoming || item.content.kind != Kind::Review {
             item.phase = Phase::Interrupted;
             item.pending = true;
-            return hub.db()?.save(&item);
+            return hub.node.db()?.save(&item);
         }
         match self.prepare(&item.content, &item.agent, &item.model) {
             Ok(work) => self.launch_work(hub, item, work),
             Err(e) => {
                 item.phase = Phase::Failed;
                 item.pending = true;
-                hub.issue = e;
-                hub.db()?.save(&item)
+                hub.node.issue = e;
+                hub.node.db()?.save(&item)
             }
         }
     }
@@ -172,7 +172,7 @@ impl Workspace {
         }
         item.phase = Phase::Running;
         item.pending = true;
-        hub.db()?.save(&item)?;
+        hub.node.db()?.save(&item)?;
         let host = Arc::downgrade(self);
         let id = item.id.clone();
         let handle = tokio::spawn(async move {
@@ -195,17 +195,18 @@ impl Workspace {
                 other => {
                     item.phase = Phase::Failed;
                     // Never return local diagnostics, credential names or file paths to a peer.
-                    hub.issue = other
+                    hub.node.issue = other
                         .err()
                         .unwrap_or_else(|| "设备任务结果超过 64 KiB".into());
                 }
             }
             if let Err(e) = hub
+                .node
                 .db()
                 .and_then(|db| db.save(&item))
-                .and_then(|_| hub.changed())
+                .and_then(|_| hub.node.changed())
             {
-                hub.issue = e
+                hub.node.issue = e
             }
         });
         hub.running.insert(id, handle);

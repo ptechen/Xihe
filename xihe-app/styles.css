@@ -2698,10 +2698,18 @@ html:lang(en) .trajectory li {
 .mesh p, .mesh small, .mesh .mesh-peer span {font-size:13px; line-height:1.6; color:var(--sub)}
 .mesh .mesh-error {color:var(--lit);overflow-wrap:anywhere}
 .mesh code {display:block; font-size:12px; line-height:1.55; color:var(--muted); user-select:all; overflow-wrap:anywhere}
-.mesh .device-id {padding:10px 0 22px}
-.mesh .mesh-peer {display:flex; align-items:center; gap:12px; justify-content:space-between; padding:12px 0; border-bottom:1px solid var(--border)}
-.mesh .mesh-peer span, .mesh .mesh-peer small {margin-left:12px}
-.mesh .mesh-peer div {min-width:0}
+.mesh .mesh-connection {margin-top:5px}
+.mesh .mesh-connection[open],.mesh .mesh-advanced[open] {padding-bottom:8px}
+.mesh .mesh-connection summary,.mesh .mesh-advanced summary {width:fit-content}
+.mesh .mesh-network[open] {padding-bottom:16px}
+.mesh :is(.mesh-connection,.mesh-advanced) h4 {font-size:13px;margin:12px 0 6px;overflow-wrap:anywhere}
+.mesh .mesh-transport,.mesh .mesh-active-path {display:flex;gap:12px;justify-content:space-between;align-items:center;min-width:0;padding:10px 0;color:var(--sub);font-size:13px}
+.mesh .mesh-transport>div,.mesh .mesh-active-path span {min-width:0;overflow-wrap:anywhere}
+.mesh .mesh-transport+.mesh-transport {border-top:1px solid var(--border)}
+.mesh .mesh-transport strong {margin-inline-end:12px;color:var(--ink);font-weight:500}
+.mesh .mesh-transport button {padding:7px 10px;font-size:12px}
+.mesh .mesh-transport code {margin-top:4px}
+.mesh .mesh-active-path {padding:5px 0}
 .mesh button {flex-shrink:0; background:var(--tile); color:var(--m); border:1px solid var(--b2); border-radius:9px; padding:9px 14px; font-size:13px}
 .mesh button:hover,.mesh button.on {color:var(--lit);border-color:rgba(var(--a),.35); background:rgba(var(--a),.08)}
 .mesh button:disabled {opacity:.5;cursor:default}
@@ -2716,9 +2724,35 @@ html:lang(en) .trajectory li {
 .mesh textarea {resize:vertical; min-height:80px}
 .mesh img {max-height:270px; max-width:100%; border-radius:10px; object-fit:contain}
 .mesh .mesh-address,.mesh .mesh-fields,.mesh .mesh-pair {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px}
-.mesh .mesh-pair {grid-template-columns:minmax(90px,1fr) minmax(0,2fr) auto}
-.mesh .mesh-pair .inline {grid-column:1 / -1; grid-row:2}
-.mesh .mesh-options {margin-top:20px}
+.mesh .mesh-local-address {position:relative}
+.mesh .mesh-local-address>button {height:42px}
+.mesh .mesh-copy i {display:none}
+.mesh .mesh-picker {position:relative;min-width:0;font-variant-numeric:tabular-nums}
+.mesh .mesh-picker label {margin-bottom:7px;cursor:pointer}
+.mesh .mesh-picker .menu-trigger {
+  width:100%;min-width:0;height:42px;padding:0 12px;justify-content:space-between;
+  background:var(--bar);color:var(--ink);text-align:left;transform:none;
+}
+.mesh .mesh-picker .menu-trigger span {overflow:hidden;text-overflow:ellipsis}
+.mesh .mesh-picker .menu-trigger i {color:var(--sub);flex:none}
+.mesh .mesh-picker .menu-trigger[aria-expanded=true],.mesh .mesh-picker .menu-trigger:focus-visible {border-color:var(--lit);outline-offset:-2px}
+.mesh .mesh-picker .menu-trigger[aria-expanded=true] i {transform:rotate(180deg)}
+.mesh .mesh-picker .popup {
+  position:absolute;inset:calc(100% + 5px) 0 auto;padding:5px;
+  border:1px solid var(--b2);border-radius:11px;background:var(--elev);box-shadow:var(--drop);
+  overscroll-behavior:contain;scroll-margin-block:8px;
+}
+.mesh .mesh-picker [role=option] {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;
+  padding:9px 10px;font-size:13px;line-height:1.55;color:var(--ink);overflow-wrap:anywhere;
+  border-radius:7px;cursor:pointer;
+}
+.mesh .mesh-picker [role=option] i {color:var(--lit);flex:none}
+.mesh .mesh-picker [role=option].highlighted {background:rgba(var(--a),.11);color:var(--lit)}
+.mesh .mesh-picker [role=option]:hover:not([aria-disabled=true]) {background:var(--hover)}
+.mesh .mesh-picker [role=option][aria-disabled=true] {color:var(--muted);cursor:not-allowed}
+.mesh .mesh-pair {grid-template-columns:minmax(90px,1fr) minmax(0,2fr)}
+.mesh .mesh-pair .inline {grid-column:1 / -1}
 .mesh summary {cursor:pointer;color:var(--sub);font-size:13px;padding-block:8px}
 .mesh .mesh-choices,.mesh .mesh-meta {display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center}
 .mesh .mesh-meta {justify-content:space-between; color:var(--lit)}
@@ -2728,10 +2762,17 @@ html:lang(en) .trajectory li {
 .mesh .mesh-item pre.mesh-result {padding:14px; background:var(--bar); border-radius:10px}
 .mesh .mesh-item .mesh-choices {margin-top:10px}
 @media (max-width:640px) {
+  .mesh .mesh-picker {display:contents}
+  .mesh .mesh-picker label {grid-column:1/-1;margin:0}
+  .mesh .mesh-local-address {gap:8px}
+  .mesh .mesh-local-address .mesh-copy {width:42px;height:auto;align-self:stretch}
+  .mesh .mesh-local-address .mesh-copy span {display:none}
+  .mesh .mesh-local-address .mesh-copy i {display:inline-flex}
+  .mesh .mesh-picker .menu-trigger {height:auto;min-height:42px;padding:9px;gap:5px;letter-spacing:normal}
+  .mesh .mesh-picker .menu-trigger span {white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+  .mesh .mesh-picker [role=option] {min-height:44px}
   .mesh .mesh-pair,.mesh .mesh-fields {grid-template-columns:minmax(0,1fr)}
-  .mesh .mesh-pair .inline {grid-row:auto}
   .mesh .desk-line {align-items:flex-start; flex-direction:column}
-  .mesh .mesh-peer {align-items:flex-start; flex-direction:column}
   .mesh :is(input:not([type=checkbox]),select,textarea) {font-size:16px}
 }
 @media (max-width: 420px) {
@@ -2746,12 +2787,64 @@ html:lang(en) .trajectory li {
 }
 .devices-page .content {max-width: 884px}
 .devices-page .desk-top {border-bottom: 1px solid var(--border); padding-bottom: 18px}
-.mesh .mesh-qr {margin-bottom:24px; display:grid; gap:12px; justify-items:start}
-.mesh .mesh-qr button,.mesh .mesh-scan {display:inline-flex; align-items:center;gap:7px;min-height:42px}
-.mesh .mesh-qr figure {margin:0;max-width:min(310px,100%);text-align:center}
-.mesh .mesh-qr img {width:260px; height:auto; background:#fff}
-.mesh .mesh-qr figcaption {font-size:13px; color:var(--sub); line-height:1.6; margin-top:6px}
-.mesh .mesh-scan,.mesh .mesh-preview {margin-top:14px}
+.devices-page .desk-top h2 {margin-right:auto}
+.devices-page .desk-top .refresh {width:36px;height:36px;padding:0}
+.mesh-enabled {display:inline-flex;align-items:center;gap:7px;color:var(--sub);font-size:13px}
+.mesh-enabled:before {content:"";width:7px;height:7px;border-radius:50%;background:var(--good)}
+.mesh .mesh-connect {padding:26px 0 18px}
+.mesh .mesh-actions {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:8px}
+.mesh .mesh-actions h3 {margin:0 auto 0 0}
+.mesh .mesh-actions button {min-height:40px}
+.mesh .mesh-actions .mesh-manual-toggle {border:0;background:none;padding-inline:8px}
+.mesh .mesh-actions .mesh-qr {display:contents}
+.mesh .mesh-actions .mesh-qr button,.mesh .mesh-actions .mesh-scan {
+  background:var(--grad);border:0;color:#15100b;font-weight:600;gap:7px;min-height:42px;padding-inline:18px;
+}
+html.paper .mesh .mesh-actions :is(.mesh-qr button[aria-expanded=false],.mesh-scan) {color:white}
+.mesh .mesh-actions .mesh-qr button[aria-expanded=true] {background:var(--tile);color:var(--m);border:1px solid var(--b2)}
+.mesh .mesh-qr figure {text-align:center;margin:18px auto 0;max-width:100%;width:100%;order:3}
+.mesh .mesh-qr img {width:min(100%,320px);max-height:none;height:auto;background:white}
+.mesh .mesh-qr figcaption {max-width:36ch;margin:10px auto;font-size:13px;color:var(--sub);line-height:1.6}
+.mesh .mesh-first {text-align:center;padding-block:36px}
+.mesh .mesh-first .device-intro {margin:clamp(0px,4dvh,46px) auto 24px;width:min(280px,83%)}
+.mesh .mesh-first h3 {font-size:20px;margin-bottom:9px}
+.mesh .mesh-first p {text-wrap:balance;max-width:42ch;margin:0 auto 23px;font-size:14px}
+.mesh .mesh-first .mesh-actions {justify-content:center}
+.mesh .mesh-first .mesh-actions button {font-size:14px}
+.mesh #mesh-manual {margin:18px 0 14px;text-align:left;padding:18px 0;border-top:1px solid var(--border)}
+.mesh #mesh-manual h3 {font-size:15px}
+.mesh #mesh-manual .mesh-qr {margin-top:14px}
+.mesh .mesh-panel {border-top:1px solid var(--border)}
+.mesh .mesh-panel[open] {padding-bottom:20px}
+.mesh .mesh-panel>summary,.mesh .mesh-peer>summary {
+  display:flex;align-items:center;gap:11px;list-style:none;font-size:14px;
+  color:var(--m);min-height:58px;line-height:1.5;
+}
+.mesh :is(.mesh-panel,.mesh-peer)>summary::-webkit-details-marker {display:none}
+.mesh :is(.mesh-panel,.mesh-peer)>summary:hover {color:var(--ink)}
+.mesh :is(.mesh-panel,.mesh-peer)>summary i {flex:none}
+.mesh .mesh-panel>summary i:last-child {margin-inline-start:auto}
+.mesh .mesh-panel[open]>summary i:last-child,.mesh .mesh-peer[open]>summary i:last-child {transform:rotate(180deg)}
+.mesh .mesh-panel>summary span {font-size:13px;color:var(--muted)}
+.mesh .mesh-notice {margin:14px 0 18px;border-top:1px solid var(--border);padding-top:14px}
+.mesh .mesh-notice small {display:block;margin-top:5px}
+.mesh .mesh-peer strong {color:var(--ink);margin:0 auto 0 0;overflow-wrap:anywhere;font-weight:550}
+.mesh .mesh-peer span {flex-shrink:0}
+.mesh .mesh-peer-info {display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:0 0 14px}
+.mesh .mesh-peer-info>div {min-width:min(100%,190px);flex-grow:1;flex-basis:0}
+.mesh .mesh-peer-info small+small {margin-left:12px}
+.mesh .mesh-approvals {border-top:1px solid var(--border);border-bottom:none}
+.mesh .mesh-approvals h3 {color:var(--lit);margin-bottom:4px}
+.mesh .mesh-item:last-child {border-bottom:0}
+.mesh .mesh-preview {margin-top:14px}
+@media(max-width:640px) {
+  .mesh .mesh-actions h3 {width:100%}
+  .mesh .mesh-peer-info>div {flex-basis:100%}
+  .mesh .mesh-actions {gap:8px}
+  .devices-page .desk-top {gap:8px}
+  .devices-page .desk-top h2 {font-size:24px}
+  .mesh .mesh-first {padding-block:28px}
+}
 .mesh .mesh-preview {padding:12px; border:1px solid var(--b2);border-radius:10px}
 .mesh .mesh-preview code {margin-top:6px}
 html:has(.mesh-scanner),html:has(.mesh-scanner) :is(body,.desktop,main,.center,.content) {
@@ -2776,7 +2869,35 @@ html:has(.mesh-scanner),html:has(.mesh-scanner) :is(body,.desktop,main,.center,.
 .mesh .mesh-start button.on {padding:0 30px;height:42px;background:var(--grad);color:#15100b;font-size:14px;font-weight:600}
 .devices-page .mesh .desk-line.mesh-start small {color:var(--muted); font-size:12px; background:none; margin-top:-9px}
 html.paper .mesh .mesh-start button.on {color:white}
-.mesh .mesh-peer>div {flex:1; max-width:100%}
 .mesh .mesh-peer .device-path {display:inline-block; color:var(--good); font-size:12px}
 .mesh .mesh-routes {grid-column:1 / -1;min-width:0}
 .mesh .mesh-routes textarea {margin:6px 0;overflow-wrap:anywhere; font-family:monospace}
+.mesh .mesh-hosting, .mesh .mesh-handshake {
+  display:grid; min-width:0; gap:10px; margin:14px 0; padding:16px;text-align:left;
+  border:1px solid var(--b2); border-radius:12px; overflow-wrap:anywhere;
+}
+.mesh .mesh-hosting button,.mesh .mesh-handshake button {justify-self:start}
+.mesh .mesh-handshake>div {display:flex; gap:10px; flex-wrap:wrap}
+.mesh .mesh-handshake code {margin:0}
+.mesh .mesh-reachability:empty {display:none}
+.mesh .mesh-reachability {display:block;margin-top:8px;overflow-wrap:anywhere}
+
+.mesh .mesh-diagnostics {
+  border-block:1px solid var(--border); padding:15px 0 10px; margin:16px 0 24px;
+  color:var(--ink); font-size:13px;
+}
+.mesh .mesh-diagnostics strong {margin-inline-end:auto; font-size:14px}
+.mesh .mesh-diagnostics button {padding:6px 12px}
+.mesh .mesh-diagnostics dl {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr)); gap:14px 20px; margin:15px 0 6px}
+.mesh .mesh-diagnostics dt {font-size:12px; color:var(--sub)}
+.mesh .mesh-diagnostics dd {margin:5px 0 0; line-height:1.5; overflow-wrap:anywhere; user-select:text; font-variant-numeric:tabular-nums}
+.mesh .mesh-diagnostics summary {font-size:12px}
+.mesh .mesh-diagnostics small {display:block; padding-bottom:5px}
+.mesh .mesh-reachability:not(:empty) {margin:9px 0 2px}
+.devices-page .mesh small {background:none}
+.mesh .mesh-response {color:var(--lit)}
+.mesh .mesh-public:has(.mesh-ports,small) {margin:12px 0 6px}
+.mesh .mesh-ports>span:first-child {color:var(--ink);overflow-wrap:anywhere;user-select:text}
+.mesh .mesh-ports {font-size:13px; color:var(--sub); margin:10px 0 2px; font-variant-numeric:tabular-nums}
+.mesh .mesh-ports button {margin-inline-start:auto; color:var(--lit); padding:4px 0; border:0; background:none}
+.mesh .mesh-ports button:hover {text-decoration:underline}

@@ -1,8 +1,7 @@
 //! DTOs shared by the WebAssembly UI and the desktop host.
-#[path = "device.rs"]
-pub mod device;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use xihe_p2p::device;
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

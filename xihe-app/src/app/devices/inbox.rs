@@ -1,5 +1,8 @@
 use super::*;
-impl Phase {
+trait PhaseLabel {
+    fn label(self) -> &'static str;
+}
+impl PhaseLabel for Phase {
     fn label(self) -> &'static str {
         tr(match self {
             Self::Waiting => MeshWaiting,
@@ -13,6 +16,16 @@ impl Phase {
         })
     }
 }
+trait NeedsApproval {
+    fn needs_approval(&self) -> bool;
+}
+
+impl NeedsApproval for Item {
+    fn needs_approval(&self) -> bool {
+        self.incoming && self.content.kind.task() && self.phase == Phase::Waiting
+    }
+}
+
 impl Link {
     fn compose_reply(self, text: String) {
         if !self.ui.draft.get_untracked().is_empty() {
@@ -38,7 +51,7 @@ impl Link {
             })
         };
         let one = decide.clone();
-        let approval = item.incoming && item.content.kind.task() && item.phase == Phase::Waiting;
+        let approval = item.needs_approval();
         let review = item.content.kind == Kind::Review;
         let shared = matches!(
             item.content.kind,
@@ -89,28 +102,61 @@ impl Link {
             </article>
         }
     }
-    pub(super) fn inbox(self) -> impl IntoView {
+    pub(super) fn approvals(self) -> impl IntoView {
         view! {
-            <section>
-            <h3>{tr(MeshInbox)}</h3>
-            {move||self.state.with(|s|{
-                if s.items.is_empty(){return view!{<small>{tr(MeshEmpty)}</small>}.into_any()}
-                let mut items=s.items.clone();
-                items.sort_by_key(|i|!(i.incoming && i.phase==Phase::Waiting));
-                items.into_iter().map(|item|{
-                    let name=s.peers.iter().find(|p|p.id==item.peer).map(|p|p.name.clone()).unwrap_or_default();
-                    let summary=if !item.batch.is_empty() && s.items.iter().find(|i|i.batch==item.batch).is_some_and(|i|i.id==item.id){
-                        let replies=s.items.iter().filter(|i|i.batch==item.batch&&i.phase==Phase::Completed)
-                            .map(|i|{
-                                let source=s.peers.iter().find(|p|p.id==i.peer).map(|p|p.name.as_str()).unwrap_or_default();
-                                format!("【{source}】\n{}",i.answer)
-                            }).collect::<Vec<_>>();
-                        (replies.len()>1).then(||format!("{}\n{}\n\n{}",tr(MeshCombine),item.content.text,replies.join("\n\n")))
-                    }else{Option::None};
-                    self.row(item,name,summary)
-                }).collect_view().into_any()
-            })}
-            </section>
+            <Show when=move||self.state.with(|s|s.items.iter().any(Item::needs_approval))>
+                <section class="mesh-approvals">
+                    <h3>{tr(MeshApprovals)}</h3>
+                    <small>{move||self.agent_label()}</small>
+                    {self.records(true)}
+                </section>
+            </Show>
+        }
+    }
+
+    pub(super) fn inbox(self) -> impl IntoView {
+        let count = move || {
+            self.state
+                .with(|s| s.items.iter().filter(|item| !item.needs_approval()).count())
+        };
+        view! {
+            <Show when=move||count()!=0>
+                <details class="mesh-panel mesh-history">
+                    <summary title=tr(MeshEmpty)>
+                        {icon("history")}{tr(MeshInbox)}<span>{count}</span>{icon("down")}
+                    </summary>
+                    {self.records(false)}
+                </details>
+            </Show>
+        }
+    }
+
+    fn records(self, approval: bool) -> impl IntoView {
+        let items = Memo::new(move |_| {
+            self.state.with(|s| {
+                s.items
+                    .iter()
+                    .filter(|item| item.needs_approval() == approval)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        });
+        view! {
+            {move||items.get().into_iter().map(|item|{
+                let name=self.state.with(|s|s.peers.iter().find(|p|p.id==item.peer).map(|p|p.name.clone()).unwrap_or_default());
+                let summary=items.with(|rows|{
+                    if item.batch.is_empty() || !rows.iter().find(|i|i.batch==item.batch).is_some_and(|i|i.id==item.id) {
+                        return Option::None;
+                    }
+                    let replies=rows.iter().filter(|i|i.batch==item.batch&&i.phase==Phase::Completed)
+                        .map(|i|{
+                            let source=self.state.with(|s|s.peers.iter().find(|p|p.id==i.peer).map(|p|p.name.clone()).unwrap_or_default());
+                            format!("【{source}】\n{}",i.answer)
+                        }).collect::<Vec<_>>();
+                    (replies.len()>1).then(||format!("{}\n{}\n\n{}",tr(MeshCombine),item.content.text,replies.join("\n\n")))
+                });
+                self.row(item,name,summary)
+            }).collect_view()}
         }
     }
 }
