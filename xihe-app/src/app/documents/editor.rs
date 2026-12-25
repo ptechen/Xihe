@@ -173,9 +173,9 @@ fn dates(desk: Desk, date: &str, today: String) -> impl IntoView + use<> {
     let select = move |day: NaiveDate| desk.select(&format!("memory/{day}.md"));
     view! {
         <div class="datebox">
-          <button aria-label=tr(TextKey::PreviousDay) title=tr(TextKey::PreviousDay) disabled=first.is_none()
+          <button aria-label=TextKey::PreviousDay.reactive() title=TextKey::PreviousDay.reactive() disabled=first.is_none()
             on:click=move|_|{if let Some(d)=first{select(d)}}>{icon("left")}</button>
-          <input type="date" id="day" aria-label=tr(TextKey::JournalDate) value=date.to_owned() max=max
+          <input type="date" id="day" aria-label=TextKey::JournalDate.reactive() value=date.to_owned() max=max
             on:change=move|e|{
                 let value=event_target_value(&e);
                 if value<=today && let Ok(d)=value.parse::<NaiveDate>() {
@@ -185,14 +185,14 @@ fn dates(desk: Desk, date: &str, today: String) -> impl IntoView + use<> {
                     input.set_value(&day.to_string());
                 }
             }/>
-          <button aria-label=tr(TextKey::NextDay) title=tr(TextKey::NextDay) disabled=end||last.is_none()
+          <button aria-label=TextKey::NextDay.reactive() title=TextKey::NextDay.reactive() disabled=end||last.is_none()
             on:click=move|_|{if let Some(d)=last{select(d)}}>{icon("right")}</button>
-          <button disabled=end on:click=move|_|desk.select("today")>{tr(TextKey::Today)}</button>
+          <button disabled=end on:click=move|_|desk.select("today")>{TextKey::Today.reactive()}</button>
           <Show when=move||other_days.with(|d|!d.is_empty())>
-            <select aria-label=tr(TextKey::OtherDraftDates) on:change=move|ev|{
+            <select aria-label=TextKey::OtherDraftDates.reactive() on:change=move|ev|{
                 if let Ok(date)=event_target_value(&ev).parse(){select(date)}
             }>
-              <option value="" selected disabled>{move||tr(FormatKey::OtherDrafts(other_days.with(Vec::len)))}</option>
+              <option value="" selected disabled>{localized(move||tr(FormatKey::OtherDrafts(other_days.with(Vec::len))))}</option>
               {move||other_days.get().into_iter().map(|d|view!{<option value=d.to_string()>{d.to_string()}</option>}).collect_view()}
             </select>
           </Show>
@@ -225,6 +225,7 @@ fn tools(desk: Desk, doc: &AgentDocument, page: &'static Page) -> impl IntoView 
     let help = move || ui.menu.get() == Menu::FileHelp;
     let focus = ui.files.focus;
     let focus_title = move || {
+        Language::track();
         if focus.get() {
             tr(TextKey::ExitFocusMode)
         } else {
@@ -235,25 +236,25 @@ fn tools(desk: Desk, doc: &AgentDocument, page: &'static Page) -> impl IntoView 
         <div class="doctop">
           <div class="docinfo">
             <div class="filename">{icon("docmd")}<strong>{doc.file.clone()}</strong>
-              <button id="copypath" aria-label=tr(TextKey::CopyFilePath) title=format!("{}/{}",doc.directory,doc.file)
+              <button id="copypath" aria-label=TextKey::CopyFilePath.reactive() title=format!("{}/{}",doc.directory,doc.file)
                   on:click=copy>{move||icon(if copied.get(){"check"}else{"copy"})}</button>
             </div>
-            <div class="note"><span>{tr(page.note)}</span>
-              <button id="help" class="menu-trigger" title=tr(TextKey::ViewScope) aria-label=tr(TextKey::ViewScope)
+            <div class="note"><span>{page.note.reactive()}</span>
+              <button id="help" class="menu-trigger" title=TextKey::ViewScope.reactive() aria-label=TextKey::ViewScope.reactive()
                 aria-expanded=move||help().to_string() on:click=move|_|ui.toggle(Menu::FileHelp)>{icon("info")}</button>
             </div>
             <Show when=help>
-              <div class="helpbox popup"><b>{tr(TextKey::Scope)}</b><p>{tr(page.scope)}</p>
-                <button class="helpclose" aria-label=tr(TextKey::HideDescription) on:click=move|_|ui.menu.set(Menu::Closed)>{icon("close")}</button>
+              <div class="helpbox popup"><b>{TextKey::Scope.reactive()}</b><p>{page.scope.reactive()}</p>
+                <button class="helpclose" aria-label=TextKey::HideDescription.reactive() on:click=move|_|ui.menu.set(Menu::Closed)>{icon("close")}</button>
               </div>
             </Show>
           </div>
           <div class="viewmodes">
             <div class="modes">
               <button aria-pressed=move||(!desk.preview.get()).to_string()
-                on:click=move|_|desk.preview.set(false)>{icon("pen")}{tr(TextKey::Edit)}</button>
+                on:click=move|_|desk.preview.set(false)>{icon("pen")}{TextKey::Edit.reactive()}</button>
               <button aria-pressed=move||desk.preview.get().to_string()
-                on:click=move|_|desk.preview.set(true)>{icon("eye")}{tr(TextKey::Preview)}</button>
+                on:click=move|_|desk.preview.set(true)>{icon("eye")}{TextKey::Preview.reactive()}</button>
             </div>
             <button id="focus" title=focus_title aria-label=focus_title on:click=move|_|focus.update(|v| *v = !*v)>
               {move||icon(if focus.get(){"shrink"}else{"focus"})}
@@ -316,15 +317,15 @@ pub(super) fn editor(desk: Desk, doc: AgentDocument) -> impl IntoView {
         }
     });
     view! {
-        <div class="deskfile" role="tabpanel" aria-label=tr(page.title) class:daily=day.is_some()>
+        <div class="deskfile" role="tabpanel" aria-label=page.title.reactive() class:daily=day.is_some()>
           {tools(desk,&doc,page)}
           {day.map(|d|dates(desk,d,doc.today))}
           <Show when=move||buffer.conflict.get()>
             <div class="file-conflict" role="alert">
-              <span>{tr(TextKey::FileChangedWarning)}</span>
-              <details><summary>{tr(TextKey::ViewDiskContent)}</summary><pre>{move||buffer.disk.get()}</pre></details>
-              <button on:click=move|_|buffer.resolve(false)>{tr(TextKey::LoadDiskVersion)}</button>
-              <button on:click=move|_|buffer.resolve(true)>{tr(TextKey::KeepEditingDraft)}</button>
+              <span>{TextKey::FileChangedWarning.reactive()}</span>
+              <details><summary>{TextKey::ViewDiskContent.reactive()}</summary><pre>{move||buffer.disk.get()}</pre></details>
+              <button on:click=move|_|buffer.resolve(false)>{TextKey::LoadDiskVersion.reactive()}</button>
+              <button on:click=move|_|buffer.resolve(true)>{TextKey::KeepEditingDraft.reactive()}</button>
             </div>
           </Show>
           <div class="pad">
@@ -332,16 +333,16 @@ pub(super) fn editor(desk: Desk, doc: AgentDocument) -> impl IntoView {
               <div id="mirror" node_ref=mirror aria-hidden="true">
                 <div id="lines" inner_html=move||buffer.text.with(|s|s.highlighted())></div>
               </div>
-              <textarea node_ref=area aria-label=tr(TextKey::FileContent) spellcheck="false" autocomplete="off"
-                prop:autocorrect="off" prop:autocapitalize="off" placeholder=tr(page.example)
+              <textarea node_ref=area aria-label=TextKey::FileContent.reactive() spellcheck="false" autocomplete="off"
+                prop:autocorrect="off" prop:autocapitalize="off" placeholder=page.example.reactive()
                 readonly=move||desk.ui.pending.get()||buffer.conflict.get()
                 prop:value=move||buffer.text.get() on:scroll=move|_|sync()
                 on:input=move|e|{buffer.change(event_target_value(&e));request_animation_frame(sync)}></textarea>
             </div>
             <Show when=move||desk.preview.get()>
-              <div id="reader" aria-label=tr(TextKey::MarkdownPreview) tabindex="0" inner_html=move||buffer.text.with(|s|s.preview())></div>
+              <div id="reader" aria-label=TextKey::MarkdownPreview.reactive() tabindex="0" inner_html=localized(move||buffer.text.with(|s|s.preview()))></div>
             </Show>
-            {footer(buffer)}
+            {localized(move||footer(buffer))}
           </div>
         </div>
     }

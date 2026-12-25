@@ -755,6 +755,7 @@ pub(in crate::app) enum TextKey {
     DisableEvolutionHint,
     ConfirmDisable,
     ClearEvolutionWarning,
+    ConfirmClearEvolution,
     RollbackModelHint,
     TrainModelHint,
     ConfirmTraining,
@@ -1057,6 +1058,11 @@ pub(in crate::app) enum TextKey {
     TrainingResultFailed,
     EmptyTrainingResult,
     LocalModelTimeout,
+    // Host · evolution/worker
+    MpsUnavailable,
+    FixedParameters,
+    TrainingInterrupted,
+    TrainingFailed,
     // Host · service
     PrivateIpcRequired,
     BackgroundNotReady,
@@ -1262,6 +1268,12 @@ pub(in crate::app) enum FormatKey<'a> {
     FilePath(&'a str),
     CopyPathFailed(&'a str),
     // evolution
+    AgentProgram {
+        target: &'a str,
+        rank: u8,
+        rates: &'a str,
+    },
+    ImportedPairs(usize),
     ReleaseRatings {
         reviewed: usize,
         accepted: usize,
@@ -1395,9 +1407,15 @@ pub(in crate::app) enum FormatKey<'a> {
         tools: usize,
     },
     // host
-    LogVersion(&'a str),
+    SkillScript(&'a str),
     LogScore(&'a str),
     LogStep(&'a str),
+    McpServerSkipped {
+        server: &'a str,
+        reason: &'a str,
+    },
+    McpSkipped(&'a str),
+    McpAuthorizationRange(&'a str),
     SkillNotEnabled(&'a str),
     MissingTool(&'a str),
 }

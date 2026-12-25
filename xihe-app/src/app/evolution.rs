@@ -156,7 +156,7 @@ fn dashboard(ui: Ui, id: String, status: EvolutionStatus) -> impl IntoView {
         </dl>
         <dl class="learn-info">
             <div><dt>{tr(TextKey::TrainingMethod)}</dt><dd>{tr(TextKey::CurrentModelLora)}</dd></div>
-            {(!status.program.is_empty()).then(||view!{<div><dt>{tr(TextKey::TrainingInstructions)}</dt><dd>{status.program}</dd></div>})}
+            {(!status.program.is_empty()).then(||view!{<div><dt>{tr(TextKey::TrainingInstructions)}</dt><dd>{status.display_program()}</dd></div>})}
             <div><dt>{tr(TextKey::CurrentService)}</dt><dd>{route}</dd></div>
             {version.map(|v|view!{<div><dt>{tr(TextKey::AdapterVersion)}</dt><dd>{v}</dd></div>})}
             {has_release.then(||view!{<div><dt>{tr(TextKey::RoundValidation)}</dt><dd>{tr(FormatKey::ReleaseRatings { reviewed: status.reviewed, accepted: status.accepted })}</dd></div>})}
@@ -208,7 +208,7 @@ pub(super) fn confirm(ui: Ui, model: String, action: EvolutionAction) -> impl In
         ),
         EvolutionAction::Reset => (
             tr(TextKey::ClearEvolutionWarning),
-            tr(TextKey::ConfirmClear),
+            tr(TextKey::ConfirmClearEvolution),
         ),
         EvolutionAction::Rollback => (tr(TextKey::RollbackModelHint), tr(TextKey::ConfirmRollback)),
         _ => (tr(TextKey::TrainModelHint), tr(TextKey::ConfirmTraining)),

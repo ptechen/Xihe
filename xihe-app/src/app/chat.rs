@@ -1,4 +1,5 @@
 use super::*;
+use i18n::LogText;
 
 impl Ui {
     fn submit(self) {
@@ -155,8 +156,8 @@ fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
             <div class="author"><img src="public/mark.svg" alt=""/>{name}</div>
             {release.map(|label|view!{<small class="trace">{icon("trend")}{label}</small>})}
             {(!tool_log.is_empty()).then(||view!{<small class="trace">{icon("plug")}{tool_log}</small>})}
-            {turn.skill_log.into_iter().map(|message|view!{<small class="trace">{icon("skill")}{i18n::message(&message)}</small>}).collect_view()}
-            {turn.mcp_log.into_iter().map(|message|view!{<small class="trace">{i18n::message(&message)}</small>}).collect_view()}
+            {turn.skill_log.into_iter().map(|line|view!{<small class="trace">{icon("skill")}{line.skill_log()}</small>}).collect_view()}
+            {turn.mcp_log.into_iter().map(|line|view!{<small class="trace">{line.mcp_log()}</small>}).collect_view()}
             {active.then_some(turn.approval).flatten().map(|a|approval(ui,a))}
             {(!turn.progress.is_empty()).then(||view!{<small role="status" class="trace">{turn.progress}</small>})}
             {turn.media.into_iter().filter_map(|m|{

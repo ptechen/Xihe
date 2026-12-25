@@ -829,7 +829,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         }
         TextKey::ModelWeightsDirectory => "当前模型权重目录",
         TextKey::WeightsPathPlaceholder => "输入本机 safetensors 目录的绝对路径",
-        TextKey::UseAppleGpu => "使用 Apple GPU（MPS），否则使用 CPU",
+        TextKey::UseAppleGpu => "使用 Apple GPU（MPS），取消勾选则使用 CPU",
         TextKey::EnableEvolutionHint => {
             "开启后需单独授权样本并手动启动训练。评测通过后将分批试用。工具建议需在「记忆与学习 → 效果评测」另行开启。"
         }
@@ -886,6 +886,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::ClearEvolutionWarning => {
             "永久删除此连接的训练集、评测集和适配器版本？原模型文件和对话会保留。"
         }
+        TextKey::ConfirmClearEvolution => "确认清除",
         TextKey::RollbackModelHint => "将此连接回滚到上一版本。若无上一版本，将使用原模型服务。",
         TextKey::TrainModelHint => {
             "将在本机加载当前模型，使用授权样本训练并评测 LoRA 适配器。评测通过后，5% 的适用会话将进入灰度试用，包含已开启的工具建议。"
@@ -1218,6 +1219,11 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::TrainingResultFailed => "读取训练结果失败",
         TextKey::EmptyTrainingResult => "训练进程未返回结果，请检查依赖和内存",
         TextKey::LocalModelTimeout => "本地模型操作超时",
+        // Host · evolution/worker
+        TextKey::MpsUnavailable => "当前 Python 环境无法使用 MPS，请改用 CPU",
+        TextKey::FixedParameters => "固定参数",
+        TextKey::TrainingInterrupted => "上次训练已中断，可手动重新启动。",
+        TextKey::TrainingFailed => "训练失败。请检查模型大小、注意力层、样本长度和可用内存后重试。",
         // Host · service
         TextKey::PrivateIpcRequired => "工作空间的 .ipc 目录必须为当前用户私有",
         TextKey::BackgroundNotReady => "后台未就绪，请检查工作空间、旧进程和套接字路径",
@@ -1407,6 +1413,14 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         FormatKey::FilePath(content) => format!("文件路径为 {content}"),
         FormatKey::CopyPathFailed(content) => format!("无法复制文件路径。{content}"),
         // evolution
+        FormatKey::AgentProgram {
+            target,
+            rank,
+            rates,
+        } => {
+            format!("Agent · {target} · 秩 {rank} · {rates}")
+        }
+        FormatKey::ImportedPairs(count) => format!("已导入 {count} 条独立问答"),
         FormatKey::ReleaseRatings { reviewed, accepted } => {
             format!("已评价 {reviewed}/20 · 认可 {accepted}")
         }
@@ -1511,9 +1525,12 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
             format!("{calls} 次主模型请求 · {tools} 次工具请求")
         }
         // host
-        FormatKey::LogVersion(version) => format!("第 {version} 版"),
+        FormatKey::SkillScript(path) => format!("技能脚本 {path}"),
         FormatKey::LogScore(score) => format!("{score} 分"),
         FormatKey::LogStep(step) => format!("第 {step} 步"),
+        FormatKey::McpServerSkipped { server, reason } => format!("{server} · 已跳过，{reason}"),
+        FormatKey::McpSkipped(reason) => format!("MCP 已跳过，{reason}"),
+        FormatKey::McpAuthorizationRange(server) => format!("请为 {server} 授权 1 至 20 个项目"),
         FormatKey::SkillNotEnabled(name) => {
             format!("当前智能体未启用 /{name}，请检查「智能体 → 技能与插件」")
         }

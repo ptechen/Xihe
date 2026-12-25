@@ -372,12 +372,38 @@ pub struct SkillInfo {
 
 pub const MAX_SKILL_STEPS: usize = 4;
 
+/// Only the package identifier determines which names belong to Xihe.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillOrigin {
+    Private,
+    ProposalReview,
+    MeetingMinutes,
+    WorldClock,
+    #[default]
+    #[serde(other)]
+    Package,
+}
+
+impl From<&Listing> for SkillOrigin {
+    fn from(listing: &Listing) -> Self {
+        match listing.source.as_str() {
+            "xihe:review" => Self::ProposalReview,
+            "xihe:minutes" => Self::MeetingMinutes,
+            "xihe:clock" => Self::WorldClock,
+            _ => Self::Package,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SkillCommand {
     #[serde(default)]
     pub dispatch: bool,
     pub name: String,
     pub source: String,
+    #[serde(default)]
+    pub origin: SkillOrigin,
     pub issue: String,
 }
 

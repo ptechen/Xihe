@@ -102,10 +102,19 @@ pub(crate) async fn read_request(conn: &mut tokio::net::TcpStream) -> Value {
 }
 
 pub(crate) async fn send_and_wait(host: &Arc<Workspace>, agent: &str, text: &str) -> String {
+    send_in_room_and_wait(host, agent, "", text).await
+}
+
+async fn send_in_room_and_wait(
+    host: &Arc<Workspace>,
+    agent: &str,
+    room: &str,
+    text: &str,
+) -> String {
     let id = host
         .dispatch(Request::Send {
             agent: agent.into(),
-            room: String::new(),
+            room: room.into(),
             text: text.into(),
         })
         .await
@@ -732,12 +741,12 @@ async fn desktop_model_evolution() {
         })
     };
     assert!(host.dispatch(capture()).await.is_err());
-    let verdict = |r: String| Request::Review {
-        room: r,
-        index: 0,
+    let verdict = |room, index| Request::Review {
+        room,
+        index,
         review: Review::Helpful,
     };
-    let snap = host.dispatch(verdict(room.clone())).await.unwrap();
+    let snap = host.dispatch(verdict(room.clone(), 0)).await.unwrap();
     assert_eq!(snap["evolution"][&id]["train"], 0);
     let snap = host.dispatch(capture()).await.unwrap();
     assert_eq!(snap["evolution"][&id]["train"], 1);
@@ -816,6 +825,23 @@ async fn desktop_model_evolution() {
     assert!(version.join("target.safetensors").is_file());
     assert!(!version.join("teacher.safetensors").exists());
     assert!(!version.join("student.safetensors").exists());
+    // Room 16 is in the stable 5% canary bucket. With the HTTP provider offline,
+    // exercise the workspace system prompt and then the restored conversation.
+    let check_reply = async |host: &Arc<Workspace>, question: &str, expected: &str| {
+        send_in_room_and_wait(host, "main", "16", question).await;
+        let snap: Snapshot =
+            serde_json::from_value(host.dispatch(Request::Load).await.unwrap()).unwrap();
+        let room = snap.data.rooms.iter().find(|room| room.id == "16").unwrap();
+        let turn = room.turns.last().unwrap();
+        assert_eq!(turn.question, question);
+        assert!(turn.error.is_empty(), "{}", turn.error);
+        assert_eq!(turn.answer, expected);
+        assert_eq!(
+            turn.evolution.as_ref().unwrap().release.as_deref(),
+            status["current"].as_str()
+        );
+    };
+    check_reply(&host, "sample 221 color blue", "B").await;
     drop(host);
     tokio::time::sleep(Duration::from_millis(200)).await;
     let host = open();
@@ -823,31 +849,9 @@ async fn desktop_model_evolution() {
         host.dispatch(req(Refresh)).await.unwrap()["evolution"][&id]["route"],
         "canary"
     );
-    // This room hashes into the stable 5% bucket. The HTTP provider is now offline.
-    host.dispatch(Request::Send {
-        room: "16".into(),
-        agent: "main".into(),
-        text: "sample 222 color red".into(),
-    })
-    .await
-    .unwrap();
-    for _ in 0..200 {
-        if host
-            .dispatch(Request::Status { room: "16".into() })
-            .await
-            .unwrap()
-            .is_null()
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    let snap = host.dispatch(Request::Load).await.unwrap();
-    let turn = &snap["data"]["rooms"][1]["turns"][0];
-    assert_eq!(turn["answer"], "R", "{turn}");
-    assert_eq!(turn["evolution"]["release"], status["current"]);
+    check_reply(&host, "sample 222 color red", "R").await;
     assert_eq!(
-        host.dispatch(verdict("16".into())).await.unwrap()["evolution"][&id]["reviewed"],
+        host.dispatch(verdict("16".into(), 1)).await.unwrap()["evolution"][&id]["reviewed"],
         1
     );
     let snap = host.dispatch(req(Rollback)).await.unwrap();

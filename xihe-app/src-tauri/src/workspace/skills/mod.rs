@@ -448,7 +448,7 @@ impl LibraryFile {
             }
             let mut items = Vec::new();
             let mut names = HashMap::<String, usize>::new();
-            let mut add = |name: &str, source: &str, issue: String, dispatch: bool| {
+            let mut add = |name: &str, package: Option<&Listing>, issue: String, dispatch: bool| {
                 if let Some(idx) = names.get(name) {
                     let item: &mut SkillCommand = &mut items[*idx];
                     item.issue = "技能重名，请先停用或重命名".into();
@@ -457,7 +457,8 @@ impl LibraryFile {
                     items.push(SkillCommand {
                         dispatch,
                         name: name.into(),
-                        source: source.into(),
+                        source: package.map_or("专属技能", |info| &info.name).into(),
+                        origin: package.map_or(SkillOrigin::Private, SkillOrigin::from),
                         issue,
                     })
                 }
@@ -495,7 +496,12 @@ impl LibraryFile {
                     } else {
                         String::new()
                     };
-                    add(&info.name, &addon.info.name, issue, info.dispatch.is_some())
+                    add(
+                        &info.name,
+                        Some(&addon.info),
+                        issue,
+                        info.dispatch.is_some(),
+                    )
                 }
             }
             if let Some(d) = desk
@@ -511,7 +517,7 @@ impl LibraryFile {
                         .find(|n| !tools.contains(*n))
                         .map(|n| format!("缺少工具 {n}"))
                         .unwrap_or_default();
-                    add(&e.title, "专属技能", issue, false)
+                    add(&e.title, None, issue, false)
                 }
             }
             menus.insert(agent.id.clone(), items);

@@ -163,7 +163,7 @@ impl Service {
                 <label class="inline"><input type="checkbox" prop:checked=move||cfg.with(|s|s.enabled)
                     disabled=move||ui.pending.get()||cfg.with(|s|s.tools.is_empty() || (host && !s.trusted))
                     on:change=move|e|cfg.update(|s|s.enabled=event_target_checked(&e))/>
-                    {move||cfg.with(|s|if s.enabled{tr(TextKey::Enabled)}else{tr(TextKey::Disable)})}
+                    {move||cfg.with(|s|if s.enabled{tr(TextKey::Enabled)}else{tr(TextKey::Disabled)})}
                 </label></div>
                 <small>{endpoint}</small>
                 {host.then(||view!{<label class="inline notice"><input type="checkbox" disabled=move||ui.pending.get()

@@ -19,9 +19,15 @@ impl CatalogItem for Listing {
     fn matches(&self, query: &str) -> bool {
         query.is_empty()
             || self.matches_builtin(query)
-            || [&self.name, &self.summary, &self.source, &self.publisher]
-                .iter()
-                .any(|s| s.to_lowercase().contains(query))
+            || [
+                self.name.as_str(),
+                &self.summary,
+                &self.source,
+                &self.publisher,
+                self.display_publisher(),
+            ]
+            .iter()
+            .any(|s| s.to_lowercase().contains(query))
     }
     fn badge(&self) -> (&'static str, usize) {
         match self.source.as_str() {

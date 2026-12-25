@@ -1,7 +1,7 @@
 //! Adapt the existing host protocol to UI keys. Wire strings stay stable even if
 //! the Chinese translation changes. Unknown diagnostics retain their original text.
 use super::{FormatKey, TextKey, tr};
-use crate::shared::{Agent, Listing, Schedule, SkillCommand};
+use crate::shared::{Agent, EvolutionStatus, Listing, Schedule, SkillCommand, SkillOrigin};
 
 impl Agent {
     pub(in crate::app) fn is_default_assistant(&self) -> bool {
@@ -14,13 +14,12 @@ impl SkillCommand {
         if !self.issue.is_empty() {
             return message(&self.issue);
         }
-        let key = match self.source.as_str() {
-            "专属技能" => TextKey::PrivateSkill,
-            "方案评审" => TextKey::ProposalReview,
-            "会议纪要" => TextKey::MeetingMinutes,
-            _ => return self.source.clone(),
-        };
-        tr(key).to_owned()
+        if self.origin == SkillOrigin::Private {
+            return tr(TextKey::PrivateSkill).to_owned();
+        }
+        self.origin
+            .builtin_text()
+            .map_or_else(|| self.source.clone(), |item| tr(item.name).to_owned())
     }
 }
 
@@ -41,36 +40,119 @@ impl Schedule {
     }
 }
 
-pub(in crate::app) fn message(source: &str) -> String {
-    if source.contains(" · ") {
-        return source
-            .split(" · ")
-            .map(part)
-            .collect::<Vec<_>>()
-            .join(" · ");
+impl EvolutionStatus {
+    pub(in crate::app) fn display_program(&self) -> String {
+        if self.program == "固定参数" {
+            return tr(TextKey::FixedParameters).to_owned();
+        }
+        // Keep the worker's target and learning rate notation intact.
+        if let Some((target, parameters)) = self
+            .program
+            .strip_prefix("Agent · ")
+            .and_then(|s| s.split_once(" · 秩 "))
+            && let Some((rank, rates)) = parameters.split_once(" · ")
+            && let Ok(rank) = rank.parse::<u8>()
+        {
+            return tr(FormatKey::AgentProgram {
+                target,
+                rank,
+                rates,
+            });
+        }
+        self.program.clone()
     }
-    part(source)
 }
 
-fn part(source: &str) -> String {
-    if let Some(version) = source
-        .strip_prefix("第 ")
-        .and_then(|s| s.strip_suffix(" 版"))
-    {
-        return tr(FormatKey::LogVersion(version));
+// Stored logs mix host labels and arbitrary package, server and tool names.
+// Translate only fields whose role is known from the producer's format.
+pub(in crate::app) trait LogText {
+    fn skill_log(&self) -> String;
+    fn mcp_log(&self) -> String;
+}
+
+impl LogText for str {
+    fn skill_log(&self) -> String {
+        if let Some((path, status @ ("已批准一次" | "未批准"))) = self
+            .strip_prefix("技能脚本 ")
+            .and_then(|s| s.rsplit_once(" · "))
+        {
+            return format!("{} · {}", tr(FormatKey::SkillScript(path)), message(status));
+        }
+        let Some((head, rest)) = self.split_once(" · ") else {
+            return self.to_owned();
+        };
+        if let Some(step) = head.strip_prefix("第 ").and_then(|s| s.strip_suffix(" 步"))
+            && rest.starts_with('/')
+        {
+            return format!("{} · {rest}", tr(FormatKey::LogStep(step)));
+        }
+        if !head.starts_with('/') {
+            return self.to_owned();
+        }
+        let (mode, source) = if let Some(source) = rest.strip_prefix("显式调用 · ") {
+            (tr(TextKey::ExplicitCall).to_owned(), source)
+        } else if let Some((score, source)) = rest
+            .strip_prefix("自动匹配 · ")
+            .and_then(|s| s.split_once(" 分 · "))
+            .filter(|(score, _)| score.parse::<u8>().is_ok())
+        {
+            let score = tr(FormatKey::LogScore(score));
+            (format!("{} · {score}", tr(TextKey::AutomaticMatch)), source)
+        } else {
+            return self.to_owned();
+        };
+        if let Some(version) = source
+            .strip_prefix("专属技能 · 第 ")
+            .and_then(|s| s.strip_suffix(" 版"))
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            let source = tr(FormatKey::PrivateSkillVersion(version));
+            return format!("{head} · {mode} · {source}");
+        }
+        format!("{head} · {mode} · {source}")
     }
-    if let Some(score) = source
-        .strip_suffix(" 分")
-        .filter(|s| s.parse::<u32>().is_ok())
-    {
-        return tr(FormatKey::LogScore(score));
+
+    fn mcp_log(&self) -> String {
+        // A server name can start with the global skip prefix. Only the
+        // authorization diagnostic embeds a server name (and its separators).
+        if let Some(reason) = self.strip_prefix("MCP 已跳过，")
+            && (!reason.contains(" · ") || mcp_authorization_server(reason).is_some())
+        {
+            return tr(FormatKey::McpSkipped(&diagnostic(reason)));
+        }
+        if let Some((route, status)) = self.rsplit_once(" · ") {
+            if let Some(reason) = status.strip_prefix("已跳过，") {
+                return tr(FormatKey::McpServerSkipped {
+                    server: route,
+                    reason: &diagnostic(reason),
+                });
+            }
+            // Only tool calls include both a server and a tool in the route.
+            if route.contains(" · ") {
+                return format!("{route} · {}", message(status));
+            }
+        }
+        self.to_owned()
     }
-    if let Some(step) = source
-        .strip_prefix("第 ")
-        .and_then(|s| s.strip_suffix(" 步"))
-    {
-        return tr(FormatKey::LogStep(step));
+}
+
+fn mcp_authorization_server(source: &str) -> Option<&str> {
+    source
+        .strip_prefix("请为 ")?
+        .strip_suffix(" 授权 1 至 20 个项目")
+}
+
+pub(in crate::app) fn message(source: &str) -> String {
+    if let Some(reason) = source.strip_prefix("已暂停 · ") {
+        return format!("{} · {}", tr(TextKey::Paused), diagnostic(reason));
     }
+    if let Some(missing) = source.strip_prefix("暂不可用 · ") {
+        return format!("{} · {missing}", tr(TextKey::Unavailable));
+    }
+    diagnostic(source)
+}
+
+fn diagnostic(source: &str) -> String {
     if let Some(name) = source
         .strip_prefix("当前智能体未启用 /")
         .and_then(|s| s.strip_suffix("，请检查「智能体 → 技能与插件」"))
@@ -79,6 +161,16 @@ fn part(source: &str) -> String {
     }
     if let Some(tool) = source.strip_prefix("缺少工具 ") {
         return tr(FormatKey::MissingTool(tool));
+    }
+    if let Some(server) = mcp_authorization_server(source) {
+        return tr(FormatKey::McpAuthorizationRange(server));
+    }
+    if let Some(count) = source
+        .strip_prefix("已导入 ")
+        .and_then(|s| s.strip_suffix(" 条独立问答"))
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        return tr(FormatKey::ImportedPairs(count));
     }
     match key(source) {
         Some(key) => tr(key).to_owned(),
@@ -436,6 +528,12 @@ fn key(source: &str) -> Option<TextKey> {
         "读取训练结果失败" => TextKey::TrainingResultFailed,
         "训练进程未返回结果，请检查依赖和内存" => TextKey::EmptyTrainingResult,
         "本地模型操作超时" => TextKey::LocalModelTimeout,
+        // evolution/worker
+        "当前 Python 环境无法使用 MPS，请改用 CPU" => TextKey::MpsUnavailable,
+        "上次训练已中断，可手动重新启动。" => TextKey::TrainingInterrupted,
+        "训练失败。请检查模型大小、注意力层、样本长度和可用内存后重试。" => {
+            TextKey::TrainingFailed
+        }
         // service
         "工作空间的 .ipc 目录必须为当前用户私有" => TextKey::PrivateIpcRequired,
         "后台未就绪，请检查工作空间、旧进程和套接字路径" => {

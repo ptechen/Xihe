@@ -6,10 +6,10 @@ mod host;
 mod key;
 mod zh;
 
-pub(super) use host::message;
+pub(super) use host::{LogText, message};
 pub(super) use key::{FormatKey, TextKey};
 
-use crate::shared::{Agent, Listing};
+use crate::shared::{Agent, Listing, SkillOrigin};
 use leptos::prelude::*;
 
 const LANGUAGE_STORAGE_KEY: &str = "xihe.language";
@@ -119,6 +119,20 @@ pub(super) fn tr<K: Translate>(key: K) -> K::Output {
     key.translate(Language::current())
 }
 
+/// Subscribe just this part of a view to changes in the WebView language.
+pub(super) fn localized<T>(render: impl Fn() -> T) -> impl Fn() -> T {
+    move || {
+        Language::track();
+        render()
+    }
+}
+
+impl TextKey {
+    pub fn reactive(self) -> impl Fn() -> &'static str {
+        localized(move || tr(self))
+    }
+}
+
 pub(super) trait DisplayName {
     fn display_name(&self) -> String;
 }
@@ -139,27 +153,33 @@ struct BuiltinText {
     description: TextKey,
 }
 
-impl Listing {
-    // The catalog and the installed package have different descriptions.
-    fn builtin_text(&self) -> Option<BuiltinText> {
-        match self.source.as_str() {
-            "xihe:review" => Some(BuiltinText {
+impl SkillOrigin {
+    fn builtin_text(self) -> Option<BuiltinText> {
+        match self {
+            Self::ProposalReview => Some(BuiltinText {
                 name: TextKey::ProposalReview,
                 summary: TextKey::ProposalReviewSummary,
                 description: TextKey::ProposalReviewDescription,
             }),
-            "xihe:minutes" => Some(BuiltinText {
+            Self::MeetingMinutes => Some(BuiltinText {
                 name: TextKey::MeetingMinutes,
                 summary: TextKey::MeetingMinutesSummary,
                 description: TextKey::MeetingMinutesDescription,
             }),
-            "xihe:clock" => Some(BuiltinText {
+            Self::WorldClock => Some(BuiltinText {
                 name: TextKey::WorldClock,
                 summary: TextKey::WorldClockSummary,
                 description: TextKey::WorldClockDescription,
             }),
-            _ => None,
+            Self::Private | Self::Package => None,
         }
+    }
+}
+
+impl Listing {
+    // The catalog and the installed package have different descriptions.
+    fn builtin_text(&self) -> Option<BuiltinText> {
+        SkillOrigin::from(self).builtin_text()
     }
 
     pub(super) fn matches_builtin(&self, query: &str) -> bool {
@@ -263,5 +283,155 @@ mod tests {
         LANGUAGE.with(|lang| lang.set(Language::Chinese));
         assert_eq!(tr(TextKey::NewChat), "新对话");
         assert_eq!(message("已暂停 · 模型响应超时"), "已暂停 · 模型响应超时");
+    }
+
+    #[test]
+    fn skill_help_never_infers_origin_from_the_display_name() {
+        use crate::shared::SkillCommand;
+
+        LANGUAGE.with(|lang| lang.set(Language::English));
+        let mut command: SkillCommand = serde_json::from_value(serde_json::json!({
+            "name": "local", "source": "会议纪要", "issue": ""
+        }))
+        .unwrap();
+        assert_eq!(command.help(), "会议纪要");
+        command.origin = SkillOrigin::MeetingMinutes;
+        assert_eq!(command.help(), "Meeting Minutes");
+        command.source = "专属技能".into();
+        command.origin = SkillOrigin::Package;
+        assert_eq!(command.help(), "专属技能");
+        command.origin = SkillOrigin::Private;
+        assert_eq!(command.help(), "Private skills");
+        command.issue = "缺少工具 已完成".into();
+        assert_eq!(command.help(), tr(FormatKey::MissingTool("已完成")));
+        LANGUAGE.with(|lang| lang.set(Language::Chinese));
+    }
+
+    #[test]
+    fn execution_logs_translate_labels_but_preserve_names_and_unknown_fields() {
+        let package = "/已完成 · 显式调用 · 已完成 · 90 分 · abcdef0123";
+        let private = "/review · 自动匹配 · 90 分 · 专属技能 · 第 2 版";
+        let mcp = "已完成 · 任务超时 · 未批准";
+        LANGUAGE.with(|lang| lang.set(Language::English));
+        assert_eq!(
+            package.skill_log(),
+            "/已完成 · Explicit call · 已完成 · 90 分 · abcdef0123"
+        );
+        assert_eq!(
+            private.skill_log(),
+            "/review · Automatic match · Score 90 · Private skill · v2"
+        );
+        assert_eq!("第 1 / 2 步 · /已完成".skill_log(), "Step 1 / 2 · /已完成");
+        assert_eq!(
+            "技能脚本 已完成 · 任务超时 · 已批准一次".skill_log(),
+            "Skill script 已完成 · 任务超时 · Approved once"
+        );
+        assert_eq!(mcp.mcp_log(), "已完成 · 任务超时 · Denied");
+        assert_eq!(
+            message("暂不可用 · 已完成"),
+            format!("{} · 已完成", tr(TextKey::Unavailable))
+        );
+        let unknown = "custom · 已完成";
+        assert_eq!(message(unknown), unknown);
+        assert_eq!(unknown.skill_log(), unknown);
+        assert_eq!(unknown.mcp_log(), unknown);
+        LANGUAGE.with(|lang| lang.set(Language::Chinese));
+        assert_eq!(package.skill_log(), package);
+        assert_eq!(private.skill_log(), private);
+        assert_eq!(mcp.mcp_log(), mcp);
+    }
+
+    #[test]
+    fn mcp_skip_logs_preserve_server_names_and_unknown_reasons() {
+        let cases = [
+            (
+                "MCP 已跳过，docs · echo · 未批准",
+                "MCP 已跳过，docs · echo · Denied",
+            ),
+            (
+                "MCP 已跳过，docs · 已跳过，MCP 握手超时",
+                "MCP 已跳过，docs · Skipped · MCP handshake timed out",
+            ),
+            (
+                "MCP 已跳过，docs · echo · MCP HTTP 503",
+                "MCP 已跳过，docs · echo · MCP HTTP 503",
+            ),
+            (
+                "已完成 · docs · 已跳过，MCP 握手超时",
+                "已完成 · docs · Skipped · MCP handshake timed out",
+            ),
+            (
+                "docs · 已跳过，定义已变化，请重新发现并授权",
+                "docs · Skipped · Definitions changed. Discover and authorize again.",
+            ),
+            (
+                "docs · 已跳过，MCP HTTP 503",
+                "docs · Skipped · MCP HTTP 503",
+            ),
+            (
+                "MCP 已跳过，服务名称不能重复",
+                "MCP skipped · Server names must be unique",
+            ),
+            (
+                "MCP 已跳过，请为 docs · 已完成 · 本机 授权 1 至 20 个项目",
+                "MCP skipped · Authorize 1 to 20 items for docs · 已完成 · 本机",
+            ),
+        ];
+        LANGUAGE.with(|lang| lang.set(Language::English));
+        for (source, english) in cases {
+            assert_eq!(source.mcp_log(), english);
+        }
+        LANGUAGE.with(|lang| lang.set(Language::Chinese));
+        for (source, _) in cases {
+            assert_eq!(source.mcp_log(), source);
+        }
+    }
+
+    #[test]
+    fn training_programs_preserve_targets_rates_and_unknown_formats() {
+        use crate::shared::EvolutionStatus;
+
+        for (source, english) in [
+            ("固定参数", "Fixed parameters"),
+            (
+                "Agent · QKVO · 秩 8 · 0.0003 → 1e-05",
+                "Agent · QKVO · Rank 8 · 0.0003 → 1e-05",
+            ),
+            ("Agent · QV · 秩未知", "Agent · QV · 秩未知"),
+        ] {
+            let status = EvolutionStatus {
+                program: source.into(),
+                ..Default::default()
+            };
+            LANGUAGE.with(|lang| lang.set(Language::English));
+            assert_eq!(status.display_program(), english);
+            LANGUAGE.with(|lang| lang.set(Language::Chinese));
+            assert_eq!(status.display_program(), source);
+        }
+    }
+
+    #[test]
+    fn worker_notices_and_mps_errors_follow_the_ui_language() {
+        let interrupted = "上次训练已中断，可手动重新启动。";
+        let failed = "训练失败。请检查模型大小、注意力层、样本长度和可用内存后重试。";
+        let mps = "当前 Python 环境无法使用 MPS，请改用 CPU";
+        LANGUAGE.with(|lang| lang.set(Language::English));
+        assert_eq!(
+            message("已导入 1 条独立问答"),
+            "Imported 1 independent Q&A pair"
+        );
+        assert_eq!(
+            message("已导入 42 条独立问答"),
+            "Imported 42 independent Q&A pairs"
+        );
+        assert_eq!(message("已导入 N 条独立问答"), "已导入 N 条独立问答");
+        assert!(message(interrupted).contains("interrupted"));
+        assert!(message(failed).starts_with("Training failed"));
+        assert!(message(mps).contains("Uncheck"));
+        assert!(tr(TextKey::UseAppleGpu).contains("Uncheck"));
+        LANGUAGE.with(|lang| lang.set(Language::Chinese));
+        for source in [interrupted, failed, mps, "已导入 42 条独立问答"] {
+            assert_eq!(message(source), source);
+        }
     }
 }

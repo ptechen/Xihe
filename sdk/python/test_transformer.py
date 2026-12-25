@@ -10,7 +10,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 from xihe_pipeline import EvolutionPipeline
 from xihe_samples import read_data
-from xihe_transformer import Canary, StaleReviewTicket, generate, train
+from xihe_transformer import Canary, StaleReviewTicket, generate, logits, sample, train
 
 
 def fixture_tokenizer(distinct_ids=False):
@@ -22,19 +22,29 @@ def fixture_tokenizer(distinct_ids=False):
     return PreTrainedTokenizerFast(tokenizer_object=tk, unk_token="<unk>", eos_token="<eos>")
 
 
-def fixture(path, width, *, warmup=40, distinct_ids=False):
+def fixture(path, width, *, warmup=40, distinct_ids=False, warmup_system=None):
     tok = fixture_tokenizer(distinct_ids)
     tok.save_pretrained(path)
     model = LlamaForCausalLM(LlamaConfig(vocab_size=len(tok), hidden_size=width,
         intermediate_size=2*width, num_hidden_layers=1, num_attention_heads=2,
         num_key_value_heads=2, max_position_embeddings=64, eos_token_id=1, bos_token_id=None))
-    # Give both frozen fixtures a known response format without opening any held-out data.
+    # Teach the response format without reading the held-out data. The desktop
+    # also sends a system message, which changes the no-template prompt format.
+    examples = []
+    for color, answer in (("red", "R"), ("blue", "B")):
+        question = f"sample id color {color}"
+        examples.append((question, answer))
+        if warmup_system:
+            messages = [dict(role="system", content=warmup_system),
+                        dict(role="user", content=question)]
+            examples.append((messages, answer))
+    rows = [sample(tok, pair, "cpu", model.config.max_position_embeddings) for pair in examples]
+    labels = torch.cat([y for _, _, y in rows])
     opt = torch.optim.AdamW(model.parameters(), lr=0.01)
-    x = torch.tensor([[2, 0, 3, 4, 6, 1], [2, 0, 3, 5, 7, 1]])
     for _ in range(warmup):
         opt.zero_grad()
-        scores = model(input_ids=x[:, :-1]).logits[:, -2:]
-        torch.nn.functional.cross_entropy(scores.flatten(0, 1), x[:, -2:].flatten()).backward()
+        scores = torch.cat([logits(model, x, start) for x, start, _ in rows])
+        torch.nn.functional.cross_entropy(scores, labels).backward()
         opt.step()
     model.save_pretrained(path, safe_serialization=True)
 

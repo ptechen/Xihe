@@ -455,13 +455,14 @@ async function run() {
     await dialog();
     const original = fs.readFileSync(file, "utf8");
     assert.match(original, /name: review/);
-    fs.writeFileSync(file, original.replace("name: review", "name: ui-test"));
+    // A local package can have exactly the same display name as a built-in.
+    fs.writeFileSync(file, original.replace("name: review", "name: 方案评审"));
     await click("本地导入");
     await p.getByLabel("扩展目录").fill(exported);
     await click("下一步");
     await click("信任并安装");
     await dialog();
-    const installed = p.locator(".installed").filter({hasText:"/ui-test"});
+    const installed = p.locator(".installed").filter({hasText:"/方案评审"});
     await installed.waitFor();
     await installed.getByText("添加绑定").click();
     await p.getByLabel("仅手动调用").check();
@@ -483,6 +484,19 @@ async function run() {
     await click("关闭");
     await installed.getByText("启用", {exact:true}).click();
     await installed.getByText("已启用").waitFor();
+    await click("切换语言");
+    await click("Chat");
+    await click("Skills");
+    assert.equal(await p.getByRole("button", {name:"/方案评审"}).locator("small").innerText(), "方案评审");
+    await click("Marketplace");
+    await p.locator(".tabs button").filter({hasText:"Installed"}).click();
+    const builtInReview = p.locator(".installed").getByRole("heading", {name:"Proposal Review", exact:true});
+    await builtInReview.waitFor();
+    await p.getByLabel("Search extensions").fill("Local");
+    await installed.locator(".meta").filter({hasText:"Local"}).waitFor();
+    assert.equal(await builtInReview.count(), 0);
+    await click("Switch language");
+    await p.locator(".tabs button").filter({hasText:"已安装"}).click();
     fs.appendFileSync(file, "\n新增说明\n");
     await installed.getByText("技能与版本").click();
     await click("检查更新");
@@ -638,7 +652,9 @@ async function run() {
     await p.mouse.move(1,1);
     await shot("agent-files");
     await click("预览");
+    await click("切换语言");
     assert.equal(await p.locator("#reader h2").count(),3);
+    await click("Switch language");
     await click("切换配色");
     await shot("agent-files-preview");
     await click("切换配色");
@@ -671,8 +687,11 @@ async function run() {
     await switchAgent("分析师");
     assert.notEqual(await editor.inputValue(),soul);
     await editor.fill("分析师独立草稿");
+    await editor.evaluate(el => el.setSelectionRange(1, 3));
     await click("切换语言");
-    assert.equal(await p.getByLabel("File contents").inputValue(), "分析师独立草稿");
+    const englishEditor = p.getByLabel("File contents");
+    assert.equal(await englishEditor.inputValue(), "分析师独立草稿");
+    assert.deepEqual(await englishEditor.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
     assert.equal(await p.getByLabel("Current agent", { exact: true }).innerText(), "分析师");
     await click("Switch language");
     assert.equal(await editor.inputValue(), "分析师独立草稿");
@@ -700,7 +719,9 @@ async function run() {
     assert.equal(await editor.inputValue(),"未保存规则");
     await click("载入磁盘版本");
     assert.equal(await editor.inputValue(),"外部变更");
-    await click("恢复修改");
+    await click("切换语言");
+    await click("Restore edits");
+    await click("Switch language");
     assert.equal(await editor.inputValue(),"未保存规则");
     await editor.fill(rule.Ok.body);
     await click("保存文件");
@@ -762,6 +783,10 @@ async function run() {
     await shot("model-menu");
     await p.locator(".popover").getByText("demo", { exact: true }).click();
     await p.locator(".route").filter({ hasText: "demo" }).waitFor();
+    await click("切换语言");
+    await click("Skills");
+    assert.equal(await p.getByRole("button", {name:"/review"}).locator("small").innerText(), "Proposal Review");
+    await click("Switch language");
     await p.getByLabel("消息").fill("/");
     await click("/review");
     assert.equal(await p.getByLabel("消息").inputValue(), "/review ");
@@ -822,13 +847,22 @@ async function run() {
       await p.getByText("已回退到原服务").waitFor();
       await click("关闭进化");
       await click("确认关闭");
+      await p.getByRole("button", {name:"清除进化数据"}).waitFor();
+      await click("关闭");
+      await p.setViewportSize({width:1240,height:824});
+      await click("切换语言");
+      await click("Local model evolution");
+      await click("Clear evolution data");
+      assert.equal(await p.locator(".modal .save").innerText(), "Delete evolution data");
+      await click("Close");
+      await click("Switch language");
+      await evolve.click();
       await click("清除进化数据");
       await click("确认清除");
       await directory.waitFor();
       assert.equal(await directory.inputValue(), "");
       assert.equal(await p.getByLabel("教师模型目录").count(), 0);
       await click("关闭");
-      await p.setViewportSize({width:1240,height:824});
       await click("对话");
     } else {
       assert.equal(await p.getByText("加入训练集").count(), 0);
@@ -937,7 +971,25 @@ async function run() {
     await click("长期记忆");
     await editor.fill("原来保留的草稿");
     await click("记忆与学习");
+    // Hold the actual read response until the workspace has switched language.
+    await p.evaluate(() => {
+      const core = window.__TAURI__.core;
+      const invoke = core.invoke;
+      core.invoke = async (cmd, args) => {
+        if (args.request?.op !== "read_agent_file") return invoke(cmd, args);
+        core.invoke = invoke;
+        const result = await invoke(cmd, args);
+        await new Promise(resolve => { window.resumeRead = resolve; });
+        return result;
+      };
+    });
     await click("复制到共享记忆");
+    await p.waitForFunction(() => typeof window.resumeRead === "function");
+    await click("切换语言");
+    await p.getByText("Reading file…", {exact:true}).waitFor();
+    await p.evaluate(() => window.resumeRead());
+    await p.getByLabel("File contents").waitFor();
+    await click("Switch language");
     await editor.waitFor();
     assert.match(await editor.inputValue(), /原来保留的草稿\n\n## 发布环境/);
     await saveFile();
@@ -1094,10 +1146,15 @@ async function run() {
     }}));
     await click("导入配置");
     await p.getByText("offline",{exact:true}).waitFor();
+    const docsService = p.locator(".mcp-service").filter({hasText: "docs"});
+    assert(!await docsService.getByLabel("已停用", {exact:true}).isChecked());
     assert(await p.locator(".mcp-service").last().getByRole("button",{name:"发现工具"}).isDisabled());
     await click("发现工具");
     await p.getByText(/测试通过.*2025-06-18/).waitFor();
     await p.getByLabel(/工具.*echo/).check();
+    await docsService.getByLabel("已启用", {exact:true}).uncheck();
+    await docsService.getByLabel("已停用", {exact:true}).check();
+    assert(await docsService.getByLabel("已启用", {exact:true}).isChecked());
     assert(!await p.getByLabel("自动调用",{exact:true}).isChecked());
     await click("重新连接");
     await p.getByText(/测试通过.*2025-06-18/).waitFor();
@@ -1172,6 +1229,18 @@ async function run() {
       await p.locator("summary").click();
       assert(await p.locator(".modal").evaluate(el=>el.scrollWidth<=el.clientWidth));
     }
+    await click("关闭");
+    await p.setViewportSize({width:1240,height:824});
+    await click("切换语言");
+    await click("Extensions");
+    await click("New skill");
+    const skillName = p.getByLabel("Skill name", {exact:true});
+    const example = (await skillName.getAttribute("placeholder")).replace(/^e\.g\. /, "");
+    await skillName.fill(example);
+    await p.getByLabel("When to use it and steps to follow").fill("Check the report.");
+    await click("Save and enable");
+    await dialog();
+    await p.getByText("/" + example, {exact:true}).waitFor();
     assert.deepEqual(errors, []);
     console.log(
       "PASS Xihe sidebar, agent details, avatar, task overview, execution records, agent workspace, document drafts, conflict resolution, Markdown preview, learning, feedback, validation, rollback, pause, clear, themes, shortcuts, agent/model switching, skill menu, per-agent binding, pinned versions, unbinding, publication, export, reimport, update, rollback, search, marketplace, plugin invocation, mobile layout, uninstall, memory, reviewed drafts, collaboration, scheduling, desktop permissions, MCP discovery, single-call approval and channel configuration",
