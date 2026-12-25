@@ -522,7 +522,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         // center/forms
         TextKey::SkillName => "Skill name",
         TextKey::MemoryTitle => "Memory title",
-        TextKey::SkillNameExample => "e.g. Review report",
+        TextKey::SkillNameExample => "e.g. review-report",
         TextKey::MemoryTitleExample => "e.g. Project conventions",
         TextKey::SkillInstructions => "When to use it and steps to follow",
         TextKey::MemoryContent => "Memory content",
@@ -986,6 +986,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::ClearEvolutionWarning => {
             "Permanently delete training data, evaluation data and adapter versions for this connection? Original model files and chats will remain."
         }
+        TextKey::ConfirmClearEvolution => "Delete evolution data",
         TextKey::RollbackModelHint => {
             "Roll back this connection to its previous version. If none exists, use the original model service."
         }
@@ -1743,7 +1744,7 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
             format!("Model requests {calls} · Tool calls {tools}")
         }
         // host
-        FormatKey::LogVersion(version) => format!("v{version}"),
+        FormatKey::SkillScript(path) => format!("Skill script {path}"),
         FormatKey::LogScore(score) => format!("Score {score}"),
         FormatKey::LogStep(step) => format!("Step {step}"),
         FormatKey::SkillNotEnabled(name) => {

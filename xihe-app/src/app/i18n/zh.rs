@@ -886,6 +886,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::ClearEvolutionWarning => {
             "永久删除此连接的训练集、评测集和适配器版本？原模型文件和对话会保留。"
         }
+        TextKey::ConfirmClearEvolution => "确认清除",
         TextKey::RollbackModelHint => "将此连接回滚到上一版本。若无上一版本，将使用原模型服务。",
         TextKey::TrainModelHint => {
             "将在本机加载当前模型，使用授权样本训练并评测 LoRA 适配器。评测通过后，5% 的适用会话将进入灰度试用，包含已开启的工具建议。"
@@ -1511,7 +1512,7 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
             format!("{calls} 次主模型请求 · {tools} 次工具请求")
         }
         // host
-        FormatKey::LogVersion(version) => format!("第 {version} 版"),
+        FormatKey::SkillScript(path) => format!("技能脚本 {path}"),
         FormatKey::LogScore(score) => format!("{score} 分"),
         FormatKey::LogStep(step) => format!("第 {step} 步"),
         FormatKey::SkillNotEnabled(name) => {

@@ -1,7 +1,7 @@
 //! Adapt the existing host protocol to UI keys. Wire strings stay stable even if
 //! the Chinese translation changes. Unknown diagnostics retain their original text.
 use super::{FormatKey, TextKey, tr};
-use crate::shared::{Agent, Listing, Schedule, SkillCommand};
+use crate::shared::{Agent, Listing, Schedule, SkillCommand, SkillOrigin};
 
 impl Agent {
     pub(in crate::app) fn is_default_assistant(&self) -> bool {
@@ -14,13 +14,12 @@ impl SkillCommand {
         if !self.issue.is_empty() {
             return message(&self.issue);
         }
-        let key = match self.source.as_str() {
-            "专属技能" => TextKey::PrivateSkill,
-            "方案评审" => TextKey::ProposalReview,
-            "会议纪要" => TextKey::MeetingMinutes,
-            _ => return self.source.clone(),
-        };
-        tr(key).to_owned()
+        if self.origin == SkillOrigin::Private {
+            return tr(TextKey::PrivateSkill).to_owned();
+        }
+        self.origin
+            .builtin_text()
+            .map_or_else(|| self.source.clone(), |item| tr(item.name).to_owned())
     }
 }
 
@@ -41,36 +40,77 @@ impl Schedule {
     }
 }
 
-pub(in crate::app) fn message(source: &str) -> String {
-    if source.contains(" · ") {
-        return source
-            .split(" · ")
-            .map(part)
-            .collect::<Vec<_>>()
-            .join(" · ");
-    }
-    part(source)
+// Stored logs mix host labels and arbitrary package, server and tool names.
+// Translate only fields whose role is known from the producer's format.
+pub(in crate::app) trait LogText {
+    fn skill_log(&self) -> String;
+    fn mcp_log(&self) -> String;
 }
 
-fn part(source: &str) -> String {
-    if let Some(version) = source
-        .strip_prefix("第 ")
-        .and_then(|s| s.strip_suffix(" 版"))
-    {
-        return tr(FormatKey::LogVersion(version));
+impl LogText for str {
+    fn skill_log(&self) -> String {
+        if let Some((path, status @ ("已批准一次" | "未批准"))) = self
+            .strip_prefix("技能脚本 ")
+            .and_then(|s| s.rsplit_once(" · "))
+        {
+            return format!("{} · {}", tr(FormatKey::SkillScript(path)), message(status));
+        }
+        let Some((head, rest)) = self.split_once(" · ") else {
+            return self.to_owned();
+        };
+        if let Some(step) = head.strip_prefix("第 ").and_then(|s| s.strip_suffix(" 步"))
+            && rest.starts_with('/')
+        {
+            return format!("{} · {rest}", tr(FormatKey::LogStep(step)));
+        }
+        if !head.starts_with('/') {
+            return self.to_owned();
+        }
+        let (mode, source) = if let Some(source) = rest.strip_prefix("显式调用 · ") {
+            (tr(TextKey::ExplicitCall).to_owned(), source)
+        } else if let Some((score, source)) = rest
+            .strip_prefix("自动匹配 · ")
+            .and_then(|s| s.split_once(" 分 · "))
+            .filter(|(score, _)| score.parse::<u8>().is_ok())
+        {
+            let score = tr(FormatKey::LogScore(score));
+            (format!("{} · {score}", tr(TextKey::AutomaticMatch)), source)
+        } else {
+            return self.to_owned();
+        };
+        if let Some(version) = source
+            .strip_prefix("专属技能 · 第 ")
+            .and_then(|s| s.strip_suffix(" 版"))
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            let source = tr(FormatKey::PrivateSkillVersion(version));
+            return format!("{head} · {mode} · {source}");
+        }
+        format!("{head} · {mode} · {source}")
     }
-    if let Some(score) = source
-        .strip_suffix(" 分")
-        .filter(|s| s.parse::<u32>().is_ok())
-    {
-        return tr(FormatKey::LogScore(score));
+
+    fn mcp_log(&self) -> String {
+        // The route label itself contains a separator between server and tool.
+        match self.rsplit_once(" · ") {
+            Some((route, status)) if route.contains(" · ") => {
+                format!("{route} · {}", message(status))
+            }
+            _ => self.to_owned(),
+        }
     }
-    if let Some(step) = source
-        .strip_prefix("第 ")
-        .and_then(|s| s.strip_suffix(" 步"))
-    {
-        return tr(FormatKey::LogStep(step));
+}
+
+pub(in crate::app) fn message(source: &str) -> String {
+    if let Some(reason) = source.strip_prefix("已暂停 · ") {
+        return format!("{} · {}", tr(TextKey::Paused), diagnostic(reason));
     }
+    if let Some(missing) = source.strip_prefix("暂不可用 · ") {
+        return format!("{} · {missing}", tr(TextKey::Unavailable));
+    }
+    diagnostic(source)
+}
+
+fn diagnostic(source: &str) -> String {
     if let Some(name) = source
         .strip_prefix("当前智能体未启用 /")
         .and_then(|s| s.strip_suffix("，请检查「智能体 → 技能与插件」"))

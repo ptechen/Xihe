@@ -15,7 +15,9 @@ use crate::shared::*;
 use chat::Chat;
 use forms::{Editor, Manage};
 use gloo_timers::future::TimeoutFuture;
-use i18n::{DisplayName, FormatKey, Language, LanguagePreference, TextKey, Translate, tr};
+use i18n::{
+    DisplayName, FormatKey, Language, LanguagePreference, TextKey, Translate, localized, tr,
+};
 use icons::icon;
 use leptos::{prelude::*, task::spawn_local};
 use market::Market;
@@ -330,26 +332,29 @@ pub fn App() -> impl IntoView {
             ui.menu.set(Menu::Closed)
         }
     });
-    // Rebuild translated views without restarting the host or losing drafts.
-    move || {
-        Language::track();
-        view! {
-            <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get() class:immersive=move||ui.files.focus.get()>
-              <div class="backdrop" on:click=move|_|ui.mobile.set(false)></div>
-              <Sidebar ui/>
-              <main>
-                <Header ui/>
-                {move||match ui.page.get(){
+    view! {
+        <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get() class:immersive=move||ui.files.focus.get()>
+          <div class="backdrop" on:click=move|_|ui.mobile.set(false)></div>
+          {localized(move||view!{<Sidebar ui/>})}
+          <main>
+            {localized(move||view!{<Header ui/>})}
+            {move||{
+                let page = ui.page.get();
+                // Workspace owns in-flight reads and undo state. Its labels update in place.
+                if page.is_editor() {
+                    return view!{<documents::Workspace ui/>}.into_any();
+                }
+                Language::track();
+                match page {
                     Route::Chat=>view!{<Chat ui/>}.into_any(),
                     Route::Market=>view!{<Market ui/>}.into_any(),
                     Route::Agents|Route::Models=>view!{<Manage ui/>}.into_any(),
-                    page if page.is_editor()=>view!{<documents::Workspace ui/>}.into_any(),
                     page=>view!{<center::Center ui page/>}.into_any(),
-                }}
-              </main>
-              {move||{let edit=ui.dialog.get();(edit!=Edit::Closed).then(||view!{<Editor ui edit/>})}}
-              <Show when=move||!ui.error.get().is_empty()><button class="toast" role="alert" on:click=move|_|ui.error.set(String::new())>{move||ui.error.with(|error| i18n::message(error))}{icon("close")}</button></Show>
-            </div>
-        }
+                }
+            }}
+          </main>
+          {move||{let edit=ui.dialog.get();(edit!=Edit::Closed).then(||view!{<Editor ui edit/>})}}
+          <Show when=move||!ui.error.get().is_empty()><button class="toast" role="alert" on:click=move|_|ui.error.set(String::new())>{localized(move||ui.error.with(|error| i18n::message(error)))}{icon("close")}</button></Show>
+        </div>
     }
 }

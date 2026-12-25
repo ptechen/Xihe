@@ -208,7 +208,7 @@ pub(super) fn confirm(ui: Ui, model: String, action: EvolutionAction) -> impl In
         ),
         EvolutionAction::Reset => (
             tr(TextKey::ClearEvolutionWarning),
-            tr(TextKey::ConfirmClear),
+            tr(TextKey::ConfirmClearEvolution),
         ),
         EvolutionAction::Rollback => (tr(TextKey::RollbackModelHint), tr(TextKey::ConfirmRollback)),
         _ => (tr(TextKey::TrainModelHint), tr(TextKey::ConfirmTraining)),

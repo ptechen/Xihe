@@ -229,20 +229,38 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
     on_cleanup(move || resize.remove());
     let page = ui.page.get_untracked();
     let workspace = page == Route::Workspace;
+    let (title, heading, note) = if workspace {
+        (
+            TextKey::AgentWorkspace,
+            TextKey::Workspace,
+            TextKey::IdentityAndRules,
+        )
+    } else {
+        (
+            TextKey::MemoryAndLearning,
+            TextKey::MemoryAndLearning,
+            TextKey::SharedAcrossModels,
+        )
+    };
+    let back = match page {
+        Route::Workspace => TextKey::AllAgents,
+        Route::SharedMemory => TextKey::BackToMemory,
+        _ => TextKey::Workspace,
+    };
     let expanded = move || ui.menu.get() == Menu::Files;
     let active = move |page: &Page| ui.files.selected.with(|name| page.matches(name));
     view! {
-        <section id="space" aria-label=if workspace {tr(TextKey::AgentWorkspace)} else {tr(TextKey::MemoryAndLearning)}>
+        <section id="space" aria-label=title.reactive()>
           <div class="content">
             <div class="hero">
               <div>
                 <button class="crumb" on:click=move|_|ui.goto(match page {
                     Route::Workspace=>Route::Agents,Route::SharedMemory=>Route::Memory,_=>Route::Workspace
                 })>
-                    {icon("left")}{match page {Route::Workspace=>tr(TextKey::AllAgents),Route::SharedMemory=>tr(TextKey::BackToMemory),_=>tr(TextKey::Workspace)}}
+                    {icon("left")}{back.reactive()}
                 </button>
-                <h2>{if workspace {tr(TextKey::Workspace)} else {tr(TextKey::MemoryAndLearning)}}</h2>
-                <p>{move||format!("{} · {}",ui.current().display_name(),if workspace{tr(TextKey::IdentityAndRules)}else{tr(TextKey::SharedAcrossModels)})}</p>
+                <h2>{heading.reactive()}</h2>
+                <p>{localized(move||format!("{} · {}",ui.current().display_name(),tr(note)))}</p>
               </div>
               {if workspace {
                   view!{<div class="stack" aria-hidden="true" inner_html=include_str!("folder.svg")></div>}.into_any()
@@ -250,9 +268,9 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
                   page.illustration().into_any()
               }}
             </div>
-            {page.navigation(ui)}
+            {localized(move||{Desk::reveal_tab(); page.navigation(ui)})}
             {workspace.then(||view!{<div class="tabarea">
-              <div class="tabs" role="tablist" aria-label=tr(TextKey::WorkspaceFiles)>
+              <div class="tabs" role="tablist" aria-label=TextKey::WorkspaceFiles.reactive()>
                 {PAGES.iter().enumerate().map(|(i,page)|view! {
                     <button role="tab" title=if page.file=="today"{"memory/"}else{page.file} class:current=move||active(page)
                       class:draft=move||desk.changed(page)
@@ -273,17 +291,17 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
                                   let _=el.focus();
                               }
                           });
-                      }>{icon(page.icon)}{tr(page.title)}</button>
+                      }>{icon(page.icon)}{page.title.reactive()}</button>
                 }).collect_view()}
               </div>
-              <button id="listbtn" class="menu-trigger" title=tr(TextKey::AllFiles) aria-label=tr(TextKey::AllFiles)
+              <button id="listbtn" class="menu-trigger" title=TextKey::AllFiles.reactive() aria-label=TextKey::AllFiles.reactive()
                 aria-expanded=move||expanded().to_string() on:click=move|_|ui.toggle(Menu::Files)>{icon("down")}</button>
               <Show when=expanded>
                 <div class="filelist popup">
                   {PAGES.iter().map(|page|view!{
                     <button class:current=move||active(page) class:draft=move||desk.changed(page)
                       on:click=move|_|desk.select(page.file)>
-                      {icon(page.icon)}{tr(page.title)}<small>{if page.file=="today"{"memory/"}else{page.file}}</small>
+                      {icon(page.icon)}{page.title.reactive()}<small>{if page.file=="today"{"memory/"}else{page.file}}</small>
                     </button>
                   }).collect_view()}
                 </div>
@@ -291,13 +309,13 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
             </div>})}
             {move||match desk.loaded.get(){
                 Some(Ok(doc))=>editor::editor(desk,doc).into_any(),
-                Some(Err(e))=>view!{<div class="blank"><p>{i18n::message(&e)}</p>
-                    <button class="import" on:click=move|_|desk.select(&ui.files.selected.get_untracked())>{tr(TextKey::Reload)}</button>
+                Some(Err(e))=>view!{<div class="blank"><p>{localized(move||i18n::message(&e))}</p>
+                    <button class="import" on:click=move|_|desk.select(&ui.files.selected.get_untracked())>{TextKey::Reload.reactive()}</button>
                 </div>}.into_any(),
                 None if agent.get().is_empty()=>view!{<div class="blank">
-                    <h3>{tr(TextKey::NoAgents)}</h3><button class="import" on:click=move|_|ui.goto(Route::Agents)>{tr(TextKey::ManageAgents)}</button>
+                    <h3>{TextKey::NoAgents.reactive()}</h3><button class="import" on:click=move|_|ui.goto(Route::Agents)>{TextKey::ManageAgents.reactive()}</button>
                 </div>}.into_any(),
-                None=>view!{<p class="file-loading" role="status">{tr(TextKey::ReadingFile)}</p>}.into_any()
+                None=>view!{<p class="file-loading" role="status">{TextKey::ReadingFile.reactive()}</p>}.into_any()
             }}
           </div>
         </section>

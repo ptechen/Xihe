@@ -755,6 +755,7 @@ pub(in crate::app) enum TextKey {
     DisableEvolutionHint,
     ConfirmDisable,
     ClearEvolutionWarning,
+    ConfirmClearEvolution,
     RollbackModelHint,
     TrainModelHint,
     ConfirmTraining,
@@ -1395,7 +1396,7 @@ pub(in crate::app) enum FormatKey<'a> {
         tools: usize,
     },
     // host
-    LogVersion(&'a str),
+    SkillScript(&'a str),
     LogScore(&'a str),
     LogStep(&'a str),
     SkillNotEnabled(&'a str),
