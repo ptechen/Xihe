@@ -21,14 +21,14 @@ impl Service {
         Self {
             items: RwSignal::new(config.tools.clone()),
             config: RwSignal::new(config),
-            status: RwSignal::new("尚未测试".into()),
+            status: RwSignal::new(tr(TextKey::NotTested).into()),
             ready: RwSignal::new(false),
         }
     }
 
     fn inspect(self, ui: Ui) {
         let server = self.config.get_untracked();
-        self.status.set("正在连接…".into());
+        self.status.set(tr(TextKey::Connecting).into());
         self.ready.set(false);
         ui.pending.set(true);
         spawn_local(async move {
@@ -44,16 +44,15 @@ impl Service {
                             s.enabled = false;
                         }
                     });
-                    self.status.set(format!(
-                        "测试通过 · {} · {} 项{}",
-                        report.version,
-                        report.items.len(),
-                        if changed {
-                            "，定义已变化，请重新勾选"
+                    self.status.set(tr(FormatKey::ServiceTestPassed {
+                        version: &report.version,
+                        count: report.items.len(),
+                        changes: if changed {
+                            tr(TextKey::DefinitionsChangedSuffix)
                         } else {
                             ""
-                        }
-                    ));
+                        },
+                    }));
                     self.items.set(report.items);
                     self.ready.set(true);
                 }
@@ -65,14 +64,13 @@ impl Service {
     fn authorize(self, ui: Ui) {
         let server = self.config.get_untracked();
         self.ready.set(false);
-        self.status
-            .set("请在系统浏览器完成授权，等待时间最多 3 分钟".into());
+        self.status.set(tr(TextKey::BrowserApprovalPending).into());
         ui.pending.set(true);
         spawn_local(async move {
             match call::<McpServer>(Request::AuthorizeMcp { server }).await {
                 Ok(updated) => {
                     self.config.set(updated);
-                    self.status.set("授权成功，请测试连接".into());
+                    self.status.set(tr(TextKey::AuthorizationSucceeded).into());
                 }
                 Err(e) => self.status.set(e),
             }
@@ -90,7 +88,8 @@ impl Service {
                         s.trusted = false;
                     });
                     self.ready.set(false);
-                    self.status.set("临时凭据已清除，请重新导入或授权".into());
+                    self.status
+                        .set(tr(TextKey::TemporaryCredentialsCleared).into());
                 }
                 Err(e) => self.status.set(e),
             }
@@ -100,9 +99,9 @@ impl Service {
 
     fn row(self, ui: Ui, item: RemoteTool) -> impl IntoView {
         let kind = match item.kind.as_str() {
-            "resource" => "资源",
-            "prompt" => "模板",
-            _ => "工具",
+            "resource" => tr(TextKey::Resources),
+            "prompt" => tr(TextKey::Templates),
+            _ => tr(TextKey::Tools),
         };
         let name = item.name.clone();
         let description = item.description.clone();
@@ -136,7 +135,7 @@ impl Service {
                         prop:checked=move||selected()==Some(true)
                         on:change=move|e|config.update(|s|if let Some(t)=s.tools.iter_mut().find(|t|key.with_value(|i|same(i,t))){
                             t.automatic=event_target_checked(&e)
-                        })/>"自动调用"</label>
+                        })/>{tr(TextKey::AutomaticCall)}</label>
                 </Show>
                 <details><summary>{description}</summary><pre>{schema}</pre></details>
             </div>
@@ -149,11 +148,14 @@ impl Service {
         let host = !s.command.is_empty();
         let login = !s.client_id.is_empty();
         let endpoint = if host {
-            format!("宿主命令　{} {}", s.command, serde_json::json!(s.args))
+            tr(FormatKey::HostCommand {
+                command: &s.command,
+                args: &serde_json::json!(s.args).to_string(),
+            })
         } else if !s.url.is_empty() {
             format!("HTTP　{}", s.url)
         } else {
-            format!("只读沙箱　{}", s.entry)
+            tr(FormatKey::ReadOnlySandbox(&s.entry))
         };
         view! {
             <section class="mcp-service">
@@ -161,24 +163,24 @@ impl Service {
                 <label class="inline"><input type="checkbox" prop:checked=move||cfg.with(|s|s.enabled)
                     disabled=move||ui.pending.get()||cfg.with(|s|s.tools.is_empty() || (host && !s.trusted))
                     on:change=move|e|cfg.update(|s|s.enabled=event_target_checked(&e))/>
-                    {move||cfg.with(|s|if s.enabled{"已启用"}else{"停用"})}
+                    {move||cfg.with(|s|if s.enabled{tr(TextKey::Enabled)}else{tr(TextKey::Disable)})}
                 </label></div>
                 <small>{endpoint}</small>
                 {host.then(||view!{<label class="inline notice"><input type="checkbox" disabled=move||ui.pending.get()
                     prop:checked=move||cfg.with(|s|s.trusted) on:change=move|e|cfg.update(|s|{
                         s.trusted=event_target_checked(&e); if !s.trusted{s.enabled=false}
-                    })/>"信任此命令。发现时就会以本机用户权限运行，可联网、读写文件和启动进程。"</label>})}
+                    })/>{tr(TextKey::TrustCommandWarning)}</label>})}
                 {login.then(||view!{<small>{format!("OAuth　{}　{}",s.client_id,s.scope)}</small>})}
                 <div class="mcp-actions">
-                    {login.then(||view!{<button type="button" disabled=move||ui.pending.get() on:click=move|_|self.authorize(ui)>"浏览器授权"</button>})}
+                    {login.then(||view!{<button type="button" disabled=move||ui.pending.get() on:click=move|_|self.authorize(ui)>{tr(TextKey::BrowserAuthorization)}</button>})}
                     <button type="button" disabled=move||ui.pending.get()||cfg.with(|s|host&&!s.trusted)
-                        on:click=move|_|self.inspect(ui)>{move||if self.items.with(Vec::is_empty){"发现工具"}else{"重新连接"}}</button>
+                        on:click=move|_|self.inspect(ui)>{move||if self.items.with(Vec::is_empty){tr(TextKey::DiscoverTools)}else{tr(TextKey::Reconnect)}}</button>
                     <Show when=move||cfg.with(|s|!s.credential.is_empty())>
-                        <button type="button" disabled=move||ui.pending.get() on:click=move|_|self.forget(ui)>"清除临时凭据"</button>
+                        <button type="button" disabled=move||ui.pending.get() on:click=move|_|self.forget(ui)>{tr(TextKey::ClearTemporaryCredentials)}</button>
                     </Show>
-                    <button type="button" disabled=move||ui.pending.get() on:click=move|_|list.0.update(|v|v.retain(|t|t.config!=cfg))>"移除"</button>
+                    <button type="button" disabled=move||ui.pending.get() on:click=move|_|list.0.update(|v|v.retain(|t|t.config!=cfg))>{tr(TextKey::Remove)}</button>
                 </div>
-                <small role="status" class:passed=move||self.ready.get()>{move||self.status.get()}</small>
+                <small role="status" class:passed=move||self.ready.get()>{move||i18n::message(&self.status.get())}</small>
                 {move||self.items.get().into_iter().map(|t|self.row(ui,t)).collect_view()}
             </section>
         }
@@ -199,7 +201,7 @@ impl Servers {
     }
     fn add(self, ui: Ui, servers: Vec<McpServer>) -> bool {
         if self.0.with_untracked(Vec::len) + servers.len() > 8 {
-            ui.error.set("每组最多 8 个服务".into());
+            ui.error.set(tr(TextKey::ServiceLimit).into());
             return false;
         }
         if self.0.with_untracked(|v| {
@@ -208,7 +210,7 @@ impl Servers {
                     .with_untracked(|c| servers.iter().any(|n| n.name == c.name))
             })
         }) {
-            ui.error.set("名称重复，请先移除同名服务再添加".into());
+            ui.error.set(tr(TextKey::DuplicateService).into());
             return false;
         }
         self.0
@@ -260,27 +262,27 @@ impl Servers {
         };
         view! {
             <div class="mcp-editor">
-                <div class="mcp-head"><strong>"MCP 服务"</strong><small>{move||format!("{} / 8",self.0.with(Vec::len))}</small></div>
-                <small>"每个服务最多选择 20 项。默认每次询问，勾选自动调用后，计划任务和获授权的协作者也能使用。保存后对新请求生效。"</small>
+                <div class="mcp-head"><strong>{tr(TextKey::McpServices)}</strong><small>{move||format!("{} / 8",self.0.with(Vec::len))}</small></div>
+                <small>{tr(TextKey::ServiceSelectionHint)}</small>
                 {move||self.0.get().into_iter().map(|service|service.panel(ui,self)).collect_view()}
-                <label>"添加服务"<select disabled=move||ui.pending.get() on:change=move|e|{mode.set(event_target_value(&e));entry.set(String::new())}>
-                    <option value="entry">"本机 Node.js · 只读沙箱"</option><option value="http">"远程 Streamable HTTP"</option><option value="json">"导入 mcpServers JSON"</option>
+                <label>{tr(TextKey::AddService)}<select disabled=move||ui.pending.get() on:change=move|e|{mode.set(event_target_value(&e));entry.set(String::new())}>
+                    <option value="entry">{tr(TextKey::NodeSandbox)}</option><option value="http">{tr(TextKey::RemoteStreamableHttp)}</option><option value="json">{tr(TextKey::ImportMcpServers)}</option>
                 </select></label>
                 <Show when=move||mode.get()!="json">
-                    <label>"服务名称"<input maxlength="48" placeholder="例如 docs" disabled=move||ui.pending.get() prop:value=move||name.get() on:input=move|e|name.set(event_target_value(&e))/></label>
-                    <label>{move||if mode.get()=="entry"{"MCP 服务入口"}else{"服务地址"}}
-                        <input disabled=move||ui.pending.get() placeholder=move||if mode.get()=="entry"{"/独立目录/server.mjs"}else{"https://example.com/mcp"}
+                    <label>{tr(TextKey::ServiceName)}<input maxlength="48" placeholder=tr(TextKey::ServiceNameExample) disabled=move||ui.pending.get() prop:value=move||name.get() on:input=move|e|name.set(event_target_value(&e))/></label>
+                    <label>{move||if mode.get()=="entry"{tr(TextKey::McpEntry)}else{tr(TextKey::ServiceUrl)}}
+                        <input disabled=move||ui.pending.get() placeholder=move||if mode.get()=="entry"{tr(TextKey::ServerPathExample)}else{"https://example.com/mcp"}
                             prop:value=move||entry.get() on:input=move|e|entry.set(event_target_value(&e))/></label>
-                    <small>{move||if mode.get()=="entry"{"服务可读取入口所在目录，请使用独立目录。"}else{"本机允许回环 HTTP。需要凭据或 OAuth 时请导入 JSON。"}}</small>
+                    <small>{move||if mode.get()=="entry"{tr(TextKey::ServerDirectoryHint)}else{tr(TextKey::LocalHttpHint)}}</small>
                 </Show>
                 <Show when=move||mode.get()=="json">
-                    <label>"服务配置"<textarea rows=4 spellcheck="false" autocomplete="off" disabled=move||ui.pending.get()
+                    <label>{tr(TextKey::ServiceConfiguration)}<textarea rows=4 spellcheck="false" autocomplete="off" disabled=move||ui.pending.get()
                         placeholder=r#"{"mcpServers":{"docs":{"url":"https://example.com/mcp","clientId":"xihe"}}}"#
                         prop:value=move||config.get() on:input=move|e|config.set(event_target_value(&e))/></label>
-                    <small>"支持 command、args、env、url、headers。OAuth 使用 clientId、scope 和 port。仅 env 和 headers 保存在内存，请勿把密钥写进命令或参数。"</small>
+                    <small>{tr(TextKey::McpConfigurationHint)}</small>
                 </Show>
                 <button type="button" class="probe" disabled=move||ui.pending.get()||if mode.get()=="json"{config.get().trim().is_empty()}else{name.get().trim().is_empty()||entry.get().trim().is_empty()}
-                    on:click=submit>{icon("plus")}{move||if mode.get()=="json"{"导入配置"}else{"添加服务"}}</button>
+                    on:click=submit>{icon("plus")}{move||if mode.get()=="json"{tr(TextKey::ImportConfiguration)}else{tr(TextKey::AddService)}}</button>
             </div>
         }
     }

@@ -60,19 +60,19 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
         <div class="brand">
           <div class="sign"><img src="public/mark.svg" alt="Xihe"/></div>
           <div class="word" aria-hidden="true" inner_html=include_str!("word.svg")></div>
-          <button class="fold" aria-label="收起侧栏" title="收起侧栏" on:click=move|_|{ui.compact.set(true);ui.mobile.set(false)}>{icon("panel")}</button>
+          <button class="fold" aria-label=tr(TextKey::CollapseSidebar) title=tr(TextKey::CollapseSidebar) on:click=move|_|{ui.compact.set(true);ui.mobile.set(false)}>{icon("panel")}</button>
         </div>
-        <button class="create" aria-label="新对话" on:click=move|_|ui.open(String::new(),ui.agent.get_untracked())>{icon("plus")}"新对话"<kbd>"⌘ N"</kbd></button>
-        <nav aria-label="主导航">{Route::SIDEBAR.into_iter().map(|(page,label,glyph)|view!{
+        <button class="create" aria-label=tr(TextKey::NewChat) on:click=move|_|ui.open(String::new(),ui.agent.get_untracked())>{icon("plus")}{tr(TextKey::NewChat)}<kbd>"⌘ N"</kbd></button>
+        <nav aria-label=tr(TextKey::MainNavigation)>{Route::SIDEBAR.into_iter().map(|(page,label,glyph)|view!{
             <button class:picked=move||ui.page.get().section()==page
                 aria-current=move||(ui.page.get().section()==page).then_some("page")
-                on:click=move|_|ui.goto(page)>{icon(glyph)}{label}</button>
+                on:click=move|_|ui.goto(page)>{icon(glyph)}{tr(label)}</button>
         }).collect_view()}</nav>
         <div class="records">
-          <Show when=move||ui.searching.get() fallback=||"最近会话">
-            <input class="filter" type="search" aria-label="搜索会话" placeholder="搜索会话" node_ref=field on:input=move|e|filter.set(event_target_value(&e))/>
+          <Show when=move||ui.searching.get() fallback=||tr(TextKey::RecentChats)>
+            <input class="filter" type="search" aria-label=tr(TextKey::SearchChats) placeholder=tr(TextKey::SearchChats) node_ref=field on:input=move|e|filter.set(event_target_value(&e))/>
           </Show>
-          <button aria-label=move||if ui.searching.get(){"关闭搜索"}else{"搜索会话"} on:click=search>
+          <button aria-label=move||if ui.searching.get(){tr(TextKey::CloseSearch)}else{tr(TextKey::SearchChats)} on:click=search>
             {move||icon(if ui.searching.get(){"close"}else{"search"})}
           </button>
         </div>
@@ -82,16 +82,16 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
             let rooms=ui.state.with(|s|s.data.rooms.iter()
                 .filter(|r|r.title.to_lowercase().contains(&keyword))
                 .map(|r|(r.id.clone(),r.agent.clone(),r.title.clone(),s.busy.contains(&r.id))).collect::<Vec<_>>());
-            if rooms.is_empty(){return view!{<p>{if keyword.is_empty(){"暂无会话"}else{"未找到会话"}}</p>}.into_any()}
+            if rooms.is_empty(){return view!{<p>{if keyword.is_empty(){tr(TextKey::NoChats)}else{tr(TextKey::NoChatsFound)}}</p>}.into_any()}
             rooms.into_iter().map(|(id,agent,title,busy)|{
                 let key=id.clone();let del=id.clone();let name=title.clone();
                 view!{<div class="room" class:active=move||ui.room.get()==key&&ui.page.get()==Route::Chat>
                     <button title=title.clone() on:click=move|_|ui.open(id.clone(),agent.clone())>{icon(if busy{"clock"}else{"chat"})}<span class="cut">{title.clone()}</span></button>
-                    <button class="remove" aria-label="删除会话" on:click=move|_|ui.edit(Edit::Delete("room".into(),del.clone(),name.clone()))>{icon("delete")}</button>
+                    <button class="remove" aria-label=tr(TextKey::DeleteChat) on:click=move|_|ui.edit(Edit::Delete("room".into(),del.clone(),name.clone()))>{icon("delete")}</button>
                 </div>}
             }).collect_view().into_any()
         }}</div>
-        <div class="workspace"><div class="terminal">{icon("computer")}</div><span>"本机环境"</span><button title="模型服务" aria-label="配置模型服务" on:click=move|_|ui.goto(Route::Models)>{icon("tune")}</button></div>
+        <div class="workspace"><div class="terminal">{icon("computer")}</div><span>{tr(TextKey::LocalWorkspace)}</span><button title=tr(TextKey::Models) aria-label=tr(TextKey::ConfigureModels) on:click=move|_|ui.goto(Route::Models)>{icon("tune")}</button></div>
       </aside>
     }
 }
@@ -101,11 +101,11 @@ pub(super) fn Header(ui: Ui) -> impl IntoView {
     let opened = move || ui.menu.get() == Menu::Agents;
     view! {
       <header>
-        <button aria-label="打开导航" class="unfold" on:click=move|_|{ui.compact.set(false);ui.mobile.set(true)}>{icon("panel")}</button>
+        <button aria-label=tr(TextKey::OpenNavigation) class="unfold" on:click=move|_|{ui.compact.set(false);ui.mobile.set(true)}>{icon("panel")}</button>
         <div class="agent-picker">
-          <button class="who menu-trigger" aria-label="当前智能体" aria-expanded=move||opened().to_string() on:click=move|_|ui.toggle(Menu::Agents)>
+          <button class="who menu-trigger" aria-label=tr(TextKey::CurrentAgent) aria-expanded=move||opened().to_string() on:click=move|_|ui.toggle(Menu::Agents)>
             <div class="cube">{icon("model")}</div>
-            <span class="cut">{move||ui.current().name}</span>{icon("down")}
+            <span class="cut">{move||ui.current().display_name()}</span>{icon("down")}
           </button>
           <Show when=opened>
             <div class="agentsMenu popup">
@@ -113,19 +113,26 @@ pub(super) fn Header(ui: Ui) -> impl IntoView {
                   let id=a.id.clone();
                   let draft_id=id.clone();
                   let current=id==ui.agent.get();
-                  let model=s.data.models.iter().find(|m|m.id==a.model).map(|m|m.name.clone()).unwrap_or("未连接模型".into());
-                  view!{<button class:draft=move||ui.files.has_draft(&draft_id) on:click=move|_|ui.choose(id.clone())>{icon("model")}<div><span class="cut">{a.name.clone()}</span><small class="cut">{model}</small></div>{current.then(||icon("check"))}</button>}
+                  let model=s.data.models.iter().find(|m|m.id==a.model).map(|m|m.name.clone()).unwrap_or(tr(TextKey::NoModelConnected).into());
+                  view!{<button class:draft=move||ui.files.has_draft(&draft_id) on:click=move|_|ui.choose(id.clone())>{icon("model")}<div><span class="cut">{a.display_name()}</span><small class="cut">{model}</small></div>{current.then(||icon("check"))}</button>}
               }).collect_view())}
-              <button class="more" on:click=move|_|ui.goto(Route::Agents)>{icon("tune")}"管理智能体"</button>
+              <button class="more" on:click=move|_|ui.goto(Route::Agents)>{icon("tune")}{tr(TextKey::ManageAgents)}</button>
             </div>
           </Show>
         </div>
         <div class="state" class:waiting=move||ui.state.with(|s|s.data.agents.is_empty())>
-          <b></b>{move||ui.state.with(|s|if s.data.agents.is_empty(){"尚未就绪"}else if s.busy.is_empty(){"引擎就绪"}else{"运行中"})}
+          <b></b>{move||ui.state.with(|s|if s.data.agents.is_empty(){tr(TextKey::NotReady)}else if s.busy.is_empty(){tr(TextKey::EngineReady)}else{tr(TextKey::Running)})}
         </div>
         <span class="sep"></span>
-        <button class="ext" title="管理当前智能体的技能与插件" on:click=move|_|ui.goto(Route::Skills)>{icon("pack")}"扩展"<small>{move||ui.current().addons.len()}</small></button>
-        <button class="lamp" title="切换配色" aria-label="切换配色" on:click=move|_|window().toggle_theme()>{icon("sun")}{icon("moon")}</button>
+        <button class="ext" aria-label=tr(TextKey::Extensions) title=tr(TextKey::ManageCurrentAgentExtensions) on:click=move|_|ui.goto(Route::Skills)>{icon("pack")}<span>{tr(TextKey::Extensions)}</span><small>{move||ui.current().addons.len()}</small></button>
+        <button class="language" disabled=move||ui.dialog.get()!=Edit::Closed title=tr(TextKey::SwitchLanguage) aria-label=tr(TextKey::SwitchLanguage)
+          on:click=move|_|{ui.menu.set(Menu::Closed);window().toggle_language()}>
+          {{
+              let next = Language::current().next();
+              view!{<span lang=next.tag()>{TextKey::LanguageName.translate(next)}</span>}
+          }}
+        </button>
+        <button class="lamp" title=tr(TextKey::SwitchTheme) aria-label=tr(TextKey::SwitchTheme) on:click=move|_|window().toggle_theme()>{icon("sun")}{icon("moon")}</button>
       </header>
     }
 }

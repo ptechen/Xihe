@@ -2,25 +2,25 @@ use super::*;
 
 pub(super) fn schedules(ui: Ui, d: Desk) -> impl IntoView {
     view! {
-        <div class="desk-line"><div><h3>{icon("clock")}"任务计划"</h3>
-            <p>"仅显示当前智能体和模型的计划。可在任务看板开启后台运行，错过的任务只补一次。"</p></div>
+        <div class="desk-line"><div><h3>{icon("clock")}{tr(TextKey::TaskSchedules)}</h3>
+            <p>{tr(TextKey::ScheduleScopeHint)}</p></div>
             </div>
-        {d.schedules.is_empty().then(||view!{<div class="desk-empty">{icon("bolt")}<h3>"暂无计划"</h3>
-            <p>"选择协作者后，当前智能体会分配子任务并汇总各自的意见。"</p></div>})}
+        {d.schedules.is_empty().then(||view!{<div class="desk-empty">{icon("bolt")}<h3>{tr(TextKey::NoSchedules)}</h3>
+            <p>{tr(TextKey::CollaboratorHint)}</p></div>})}
         {d.schedules.into_iter().map(|t|{
             let id=t.id.clone();
-            let del=t.id;
             let room=t.last_room.clone();
-            let next=if t.enabled {format!(" · 下次执行 {}",time(t.next))}else if t.minutes>0 && !t.status.starts_with("已暂停") {" · 已停止调度".into()}else{String::new()};
-            let repeat=if t.minutes>0{format!("每 {} 分钟",t.minutes)}else{"单次".into()};
-            view!{<section class="desk-entry"><small>{format!("{} · {}{}",repeat,t.status,next)}</small>
+            let next=if t.enabled {tr(FormatKey::NextRunSuffix(&time(t.next)))}else if t.minutes>0 && !t.is_paused() {tr(TextKey::SchedulingStoppedSuffix).into()}else{String::new()};
+            let del=t.id;
+            let repeat=if t.minutes>0{tr(FormatKey::EveryMinutes(t.minutes))}else{tr(TextKey::Once).into()};
+            view!{<section class="desk-entry"><small>{format!("{} · {}{}",repeat,i18n::message(&t.status),next)}</small>
                 <p>{t.plan.text}</p>
-                <small>{format!("{} 位协作者{}",t.plan.peers.len(),if t.plan.deliver{" · 推送结果"}else{""})}</small>
+                <small>{tr(FormatKey::Collaborators { count: t.plan.peers.len(), delivery: if t.plan.deliver{tr(TextKey::DeliverResultsSuffix)}else{""} })}</small>
                 <div class="desk-buttons">
-                    {(!room.is_empty()).then(||view!{<button on:click=move|_|ui.open(room.clone(),ui.agent.get_untracked())>"查看会话"</button>})}
+                    {(!room.is_empty()).then(||view!{<button on:click=move|_|ui.open(room.clone(),ui.agent.get_untracked())>{tr(TextKey::ViewChat)}</button>})}
                     <button on:click=move|_|ui.desk(DeskAction::Manage{id:id.clone(),delete:false})>
-                        {if t.enabled{"暂停计划"}else if t.plan.deliver{"恢复并推送至当前渠道"}else{"恢复计划"}}</button>
-                    <button on:click=move|_|ui.panel(Panel::Remove(del.clone()))>"删除计划"</button></div></section>}
+                        {if t.enabled{tr(TextKey::PauseSchedule)}else if t.plan.deliver{tr(TextKey::ResumeWithDelivery)}else{tr(TextKey::ResumeSchedule)}}</button>
+                    <button on:click=move|_|ui.panel(Panel::Remove(del.clone()))>{tr(TextKey::DeleteSchedule)}</button></div></section>}
         }).collect_view()}
     }
 }
@@ -31,8 +31,37 @@ pub(super) struct Run {
     pub title: String,
     scheduled: bool,
     started: Option<u64>,
-    pub status: &'static str,
+    status: RunStatus,
     peers: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunStatus {
+    Retrying,
+    Retryable,
+    Failed,
+    Completed,
+    Running,
+    Interrupted,
+}
+
+impl Run {
+    pub(super) fn running(&self) -> bool {
+        self.status == RunStatus::Running
+    }
+}
+
+impl RunStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Retrying => tr(TextKey::Retrying),
+            Self::Retryable => tr(TextKey::CollaborationRetryPending),
+            Self::Failed => tr(TextKey::RunFailed),
+            Self::Completed => tr(TextKey::Completed),
+            Self::Running => tr(TextKey::InProgress),
+            Self::Interrupted => tr(TextKey::Interrupted),
+        }
+    }
 }
 
 pub(super) trait TaskHistory {
@@ -68,12 +97,12 @@ impl TaskHistory for Snapshot {
                     attempt.is_some_and(|(i, t)| t.retry_team && room.turns.len() == i + 1);
                 let attempt = attempt.map(|(_, turn)| turn);
                 let status = match attempt {
-                    Some(_) if retryable && self.busy.contains(&room.id) => "重试中",
-                    Some(_) if retryable => "协作待重试",
-                    Some(t) if !t.error.is_empty() => "执行失败",
-                    Some(_) => "已完成",
-                    None if self.busy.contains(&room.id) => "执行中",
-                    None => "已中断",
+                    Some(_) if retryable && self.busy.contains(&room.id) => RunStatus::Retrying,
+                    Some(_) if retryable => RunStatus::Retryable,
+                    Some(t) if !t.error.is_empty() => RunStatus::Failed,
+                    Some(_) => RunStatus::Completed,
+                    None if self.busy.contains(&room.id) => RunStatus::Running,
+                    None => RunStatus::Interrupted,
                 };
                 Some(Run {
                     room: room.id.clone(),
@@ -91,15 +120,15 @@ impl TaskHistory for Snapshot {
 pub(super) fn time(seconds: u64) -> String {
     String::from(
         js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.))
-            .to_locale_string("zh-CN", &JsValue::UNDEFINED),
+            .to_locale_string(Language::current().tag(), &JsValue::UNDEFINED),
     )
 }
 
 pub(super) fn session(ui: Ui, run: Run) -> impl IntoView {
     let origin = if run.scheduled {
-        "计划任务"
+        tr(TextKey::ScheduledTask)
     } else {
-        "手动任务"
+        tr(TextKey::ManualTask)
     };
     let date = run
         .started
@@ -108,12 +137,12 @@ pub(super) fn session(ui: Ui, run: Run) -> impl IntoView {
     let peers = if run.peers == 0 {
         String::new()
     } else {
-        format!(" · {} 位协作者", run.peers)
+        tr(FormatKey::CollaboratorCountSuffix(run.peers))
     };
     view! {
         <button class="run-line" on:click=move|_|ui.open(run.room.clone(),ui.agent.get_untracked())>
             <span><b class="cut">{run.title}</b><small>{format!("{origin}{peers}{date}")}</small></span>
-            <span>{run.status}{icon("right")}</span>
+            <span>{run.status.label()}{icon("right")}</span>
         </button>
     }
 }
@@ -189,7 +218,7 @@ mod tests {
         snapshot.busy.push("task".into());
         let runs = snapshot.runs(&a);
         assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].status, "执行中");
+        assert_eq!(runs[0].status, RunStatus::Running);
         assert!(
             snapshot
                 .runs(&Agent {
@@ -205,6 +234,6 @@ mod tests {
                 ..Default::default()
             },
         ];
-        assert_eq!(snapshot.runs(&a)[0].status, "已完成");
+        assert_eq!(snapshot.runs(&a)[0].status, RunStatus::Completed);
     }
 }

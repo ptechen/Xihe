@@ -173,9 +173,9 @@ fn dates(desk: Desk, date: &str, today: String) -> impl IntoView + use<> {
     let select = move |day: NaiveDate| desk.select(&format!("memory/{day}.md"));
     view! {
         <div class="datebox">
-          <button aria-label="前一天" title="前一天" disabled=first.is_none()
+          <button aria-label=tr(TextKey::PreviousDay) title=tr(TextKey::PreviousDay) disabled=first.is_none()
             on:click=move|_|{if let Some(d)=first{select(d)}}>{icon("left")}</button>
-          <input type="date" id="day" aria-label="日志日期" value=date.to_owned() max=max
+          <input type="date" id="day" aria-label=tr(TextKey::JournalDate) value=date.to_owned() max=max
             on:change=move|e|{
                 let value=event_target_value(&e);
                 if value<=today && let Ok(d)=value.parse::<NaiveDate>() {
@@ -185,14 +185,14 @@ fn dates(desk: Desk, date: &str, today: String) -> impl IntoView + use<> {
                     input.set_value(&day.to_string());
                 }
             }/>
-          <button aria-label="后一天" title="后一天" disabled=end||last.is_none()
+          <button aria-label=tr(TextKey::NextDay) title=tr(TextKey::NextDay) disabled=end||last.is_none()
             on:click=move|_|{if let Some(d)=last{select(d)}}>{icon("right")}</button>
-          <button disabled=end on:click=move|_|desk.select("today")>"今天"</button>
+          <button disabled=end on:click=move|_|desk.select("today")>{tr(TextKey::Today)}</button>
           <Show when=move||other_days.with(|d|!d.is_empty())>
-            <select aria-label="其他日期的草稿" on:change=move|ev|{
+            <select aria-label=tr(TextKey::OtherDraftDates) on:change=move|ev|{
                 if let Ok(date)=event_target_value(&ev).parse(){select(date)}
             }>
-              <option value="" selected disabled>{move||format!("其他草稿 ({})",other_days.with(Vec::len))}</option>
+              <option value="" selected disabled>{move||tr(FormatKey::OtherDrafts(other_days.with(Vec::len)))}</option>
               {move||other_days.get().into_iter().map(|d|view!{<option value=d.to_string()>{d.to_string()}</option>}).collect_view()}
             </select>
           </Show>
@@ -208,7 +208,7 @@ fn tools(desk: Desk, doc: &AgentDocument, page: &'static Page) -> impl IntoView 
         let content = path.clone();
         let clipboard = window().navigator().clipboard();
         if clipboard.is_undefined() || clipboard.is_null() {
-            ui.error.set(format!("文件路径为 {content}"));
+            ui.error.set(tr(FormatKey::FilePath(&content)));
             return;
         }
         let result = clipboard.write_text(&content);
@@ -218,7 +218,7 @@ fn tools(desk: Desk, doc: &AgentDocument, page: &'static Page) -> impl IntoView 
                 TimeoutFuture::new(1700).await;
                 copied.try_set(false);
             } else {
-                ui.error.set(format!("无法复制文件路径。{content}"));
+                ui.error.set(tr(FormatKey::CopyPathFailed(&content)));
             }
         });
     };
@@ -226,34 +226,34 @@ fn tools(desk: Desk, doc: &AgentDocument, page: &'static Page) -> impl IntoView 
     let focus = ui.files.focus;
     let focus_title = move || {
         if focus.get() {
-            "退出专注模式 (Esc)"
+            tr(TextKey::ExitFocusMode)
         } else {
-            "专注模式"
+            tr(TextKey::FocusMode)
         }
     };
     view! {
         <div class="doctop">
           <div class="docinfo">
             <div class="filename">{icon("docmd")}<strong>{doc.file.clone()}</strong>
-              <button id="copypath" aria-label="复制文件路径" title=format!("{}/{}",doc.directory,doc.file)
+              <button id="copypath" aria-label=tr(TextKey::CopyFilePath) title=format!("{}/{}",doc.directory,doc.file)
                   on:click=copy>{move||icon(if copied.get(){"check"}else{"copy"})}</button>
             </div>
-            <div class="note"><span>{page.note}</span>
-              <button id="help" class="menu-trigger" title="查看生效范围" aria-label="查看生效范围"
+            <div class="note"><span>{tr(page.note)}</span>
+              <button id="help" class="menu-trigger" title=tr(TextKey::ViewScope) aria-label=tr(TextKey::ViewScope)
                 aria-expanded=move||help().to_string() on:click=move|_|ui.toggle(Menu::FileHelp)>{icon("info")}</button>
             </div>
             <Show when=help>
-              <div class="helpbox popup"><b>"生效范围"</b><p>{page.scope}</p>
-                <button class="helpclose" aria-label="收起说明" on:click=move|_|ui.menu.set(Menu::Closed)>{icon("close")}</button>
+              <div class="helpbox popup"><b>{tr(TextKey::Scope)}</b><p>{tr(page.scope)}</p>
+                <button class="helpclose" aria-label=tr(TextKey::HideDescription) on:click=move|_|ui.menu.set(Menu::Closed)>{icon("close")}</button>
               </div>
             </Show>
           </div>
           <div class="viewmodes">
             <div class="modes">
               <button aria-pressed=move||(!desk.preview.get()).to_string()
-                on:click=move|_|desk.preview.set(false)>{icon("pen")}"编辑"</button>
+                on:click=move|_|desk.preview.set(false)>{icon("pen")}{tr(TextKey::Edit)}</button>
               <button aria-pressed=move||desk.preview.get().to_string()
-                on:click=move|_|desk.preview.set(true)>{icon("eye")}"预览"</button>
+                on:click=move|_|desk.preview.set(true)>{icon("eye")}{tr(TextKey::Preview)}</button>
             </div>
             <button id="focus" title=focus_title aria-label=focus_title on:click=move|_|focus.update(|v| *v = !*v)>
               {move||icon(if focus.get(){"shrink"}else{"focus"})}
@@ -271,11 +271,11 @@ fn footer(buffer: Buffer) -> impl IntoView {
           <div class="meter">
             <span id="status" role="status" class:changed=move||buffer.changed()>
               {move||if buffer.changed(){
-                (if count()>buffer.limit{"超出限制"}else{"未保存"}).into_any()
+                (if count()>buffer.limit{tr(TextKey::OverLimit)}else{tr(TextKey::Unsaved)}).into_any()
               }else if count()==0 {
-                "空白文件".into_any()
+                tr(TextKey::EmptyFile).into_any()
               }else{
-                view!{{icon("check")}"已保存"}.into_any()
+                view!{{icon("check")}{tr(TextKey::Saved)}}.into_any()
               }}
             </span>
             <span class="divider"></span>
@@ -285,10 +285,10 @@ fn footer(buffer: Buffer) -> impl IntoView {
           </div>
           <button id="undo" disabled=move||buffer.desk.ui.pending.get() || buffer.conflict.get() || !(buffer.changed()||can_restore())
             on:click=move|_|buffer.reset()>
-            {move||if can_restore(){(icon("history"),"恢复修改")}else{(icon("reset"),"撤销修改")}}
+            {move||if can_restore(){(icon("history"),tr(TextKey::RedoChanges))}else{(icon("reset"),tr(TextKey::UndoChanges))}}
           </button>
-          <button id="save" class="primary" aria-label="保存文件" title="保存当前文件 ⌘ S"
-            disabled=move||buffer.blocked() on:click=move|_|buffer.save()>"保存"<kbd>"⌘ S"</kbd></button>
+          <button id="save" class="primary" aria-label=tr(TextKey::SaveFile) title=tr(TextKey::SaveFileShortcut)
+            disabled=move||buffer.blocked() on:click=move|_|buffer.save()>{tr(TextKey::Save)}<kbd>"⌘ S"</kbd></button>
         </div>
     }
 }
@@ -316,15 +316,15 @@ pub(super) fn editor(desk: Desk, doc: AgentDocument) -> impl IntoView {
         }
     });
     view! {
-        <div class="deskfile" role="tabpanel" aria-label=page.title class:daily=day.is_some()>
+        <div class="deskfile" role="tabpanel" aria-label=tr(page.title) class:daily=day.is_some()>
           {tools(desk,&doc,page)}
           {day.map(|d|dates(desk,d,doc.today))}
           <Show when=move||buffer.conflict.get()>
             <div class="file-conflict" role="alert">
-              <span>"磁盘文件已更改，当前显示你的草稿。"</span>
-              <details><summary>"查看磁盘内容"</summary><pre>{move||buffer.disk.get()}</pre></details>
-              <button on:click=move|_|buffer.resolve(false)>"载入磁盘版本"</button>
-              <button on:click=move|_|buffer.resolve(true)>"继续编辑草稿"</button>
+              <span>{tr(TextKey::FileChangedWarning)}</span>
+              <details><summary>{tr(TextKey::ViewDiskContent)}</summary><pre>{move||buffer.disk.get()}</pre></details>
+              <button on:click=move|_|buffer.resolve(false)>{tr(TextKey::LoadDiskVersion)}</button>
+              <button on:click=move|_|buffer.resolve(true)>{tr(TextKey::KeepEditingDraft)}</button>
             </div>
           </Show>
           <div class="pad">
@@ -332,14 +332,14 @@ pub(super) fn editor(desk: Desk, doc: AgentDocument) -> impl IntoView {
               <div id="mirror" node_ref=mirror aria-hidden="true">
                 <div id="lines" inner_html=move||buffer.text.with(|s|s.highlighted())></div>
               </div>
-              <textarea node_ref=area aria-label="文件内容" spellcheck="false" autocomplete="off"
-                prop:autocorrect="off" prop:autocapitalize="off" placeholder=page.example
+              <textarea node_ref=area aria-label=tr(TextKey::FileContent) spellcheck="false" autocomplete="off"
+                prop:autocorrect="off" prop:autocapitalize="off" placeholder=tr(page.example)
                 readonly=move||desk.ui.pending.get()||buffer.conflict.get()
                 prop:value=move||buffer.text.get() on:scroll=move|_|sync()
                 on:input=move|e|{buffer.change(event_target_value(&e));request_animation_frame(sync)}></textarea>
             </div>
             <Show when=move||desk.preview.get()>
-              <div id="reader" aria-label="Markdown 预览" tabindex="0" inner_html=move||buffer.text.with(|s|s.preview())></div>
+              <div id="reader" aria-label=tr(TextKey::MarkdownPreview) tabindex="0" inner_html=move||buffer.text.with(|s|s.preview())></div>
             </Show>
             {footer(buffer)}
           </div>

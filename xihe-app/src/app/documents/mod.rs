@@ -232,17 +232,17 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
     let expanded = move || ui.menu.get() == Menu::Files;
     let active = move |page: &Page| ui.files.selected.with(|name| page.matches(name));
     view! {
-        <section id="space" aria-label=if workspace {"智能体工作空间"} else {"记忆与学习"}>
+        <section id="space" aria-label=if workspace {tr(TextKey::AgentWorkspace)} else {tr(TextKey::MemoryAndLearning)}>
           <div class="content">
             <div class="hero">
               <div>
                 <button class="crumb" on:click=move|_|ui.goto(match page {
                     Route::Workspace=>Route::Agents,Route::SharedMemory=>Route::Memory,_=>Route::Workspace
                 })>
-                    {icon("left")}{match page {Route::Workspace=>"智能体列表",Route::SharedMemory=>"返回记忆",_=>"工作空间"}}
+                    {icon("left")}{match page {Route::Workspace=>tr(TextKey::AllAgents),Route::SharedMemory=>tr(TextKey::BackToMemory),_=>tr(TextKey::Workspace)}}
                 </button>
-                <h2>{if workspace {"工作空间"} else {"记忆与学习"}}</h2>
-                <p>{move||format!("{} · {}",ui.current().name,if workspace{"身份与工作规则"}else{"跨模型共享"})}</p>
+                <h2>{if workspace {tr(TextKey::Workspace)} else {tr(TextKey::MemoryAndLearning)}}</h2>
+                <p>{move||format!("{} · {}",ui.current().display_name(),if workspace{tr(TextKey::IdentityAndRules)}else{tr(TextKey::SharedAcrossModels)})}</p>
               </div>
               {if workspace {
                   view!{<div class="stack" aria-hidden="true" inner_html=include_str!("folder.svg")></div>}.into_any()
@@ -252,7 +252,7 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
             </div>
             {page.navigation(ui)}
             {workspace.then(||view!{<div class="tabarea">
-              <div class="tabs" role="tablist" aria-label="工作空间文件">
+              <div class="tabs" role="tablist" aria-label=tr(TextKey::WorkspaceFiles)>
                 {PAGES.iter().enumerate().map(|(i,page)|view! {
                     <button role="tab" title=if page.file=="today"{"memory/"}else{page.file} class:current=move||active(page)
                       class:draft=move||desk.changed(page)
@@ -273,17 +273,17 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
                                   let _=el.focus();
                               }
                           });
-                      }>{icon(page.icon)}{page.title}</button>
+                      }>{icon(page.icon)}{tr(page.title)}</button>
                 }).collect_view()}
               </div>
-              <button id="listbtn" class="menu-trigger" title="全部文件" aria-label="全部文件"
+              <button id="listbtn" class="menu-trigger" title=tr(TextKey::AllFiles) aria-label=tr(TextKey::AllFiles)
                 aria-expanded=move||expanded().to_string() on:click=move|_|ui.toggle(Menu::Files)>{icon("down")}</button>
               <Show when=expanded>
                 <div class="filelist popup">
                   {PAGES.iter().map(|page|view!{
                     <button class:current=move||active(page) class:draft=move||desk.changed(page)
                       on:click=move|_|desk.select(page.file)>
-                      {icon(page.icon)}{page.title}<small>{if page.file=="today"{"memory/"}else{page.file}}</small>
+                      {icon(page.icon)}{tr(page.title)}<small>{if page.file=="today"{"memory/"}else{page.file}}</small>
                     </button>
                   }).collect_view()}
                 </div>
@@ -291,13 +291,13 @@ pub(super) fn Workspace(ui: Ui) -> impl IntoView {
             </div>})}
             {move||match desk.loaded.get(){
                 Some(Ok(doc))=>editor::editor(desk,doc).into_any(),
-                Some(Err(e))=>view!{<div class="blank"><p>{e}</p>
-                    <button class="import" on:click=move|_|desk.select(&ui.files.selected.get_untracked())>"重新读取"</button>
+                Some(Err(e))=>view!{<div class="blank"><p>{i18n::message(&e)}</p>
+                    <button class="import" on:click=move|_|desk.select(&ui.files.selected.get_untracked())>{tr(TextKey::Reload)}</button>
                 </div>}.into_any(),
                 None if agent.get().is_empty()=>view!{<div class="blank">
-                    <h3>"还没有智能体"</h3><button class="import" on:click=move|_|ui.goto(Route::Agents)>"管理智能体"</button>
+                    <h3>{tr(TextKey::NoAgents)}</h3><button class="import" on:click=move|_|ui.goto(Route::Agents)>{tr(TextKey::ManageAgents)}</button>
                 </div>}.into_any(),
-                None=>view!{<p class="file-loading" role="status">"正在读取文件…"</p>}.into_any()
+                None=>view!{<p class="file-loading" role="status">{tr(TextKey::ReadingFile)}</p>}.into_any()
             }}
           </div>
         </section>
