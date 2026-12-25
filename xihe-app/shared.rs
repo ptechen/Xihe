@@ -3,6 +3,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use xihe_p2p::device;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AppUpdate {
+    pub version: String,
+    pub notes: String,
+    pub installable: bool,
+}
+
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Agent {
