@@ -3,7 +3,7 @@ mod evolution;
 mod extensions;
 mod learning;
 mod runtime;
-#[cfg(unix)]
+#[cfg(all(unix, desktop))]
 mod service;
 #[path = "../../shared.rs"]
 mod shared;
@@ -13,6 +13,7 @@ use shared::Request;
 #[cfg(any(test, not(all(unix, desktop))))]
 use std::sync::Arc;
 use tauri::Manager;
+use tauri_plugin_notification::NotificationExt;
 #[cfg(any(test, not(all(unix, desktop))))]
 use workspace::Workspace;
 type Result<T> = std::result::Result<T, String>;
@@ -20,7 +21,7 @@ type Result<T> = std::result::Result<T, String>;
 enum Backend {
     #[cfg(not(all(unix, desktop)))]
     Local(Arc<Workspace>),
-    #[cfg(unix)]
+    #[cfg(all(unix, desktop))]
     Service(service::Client),
 }
 impl Backend {
@@ -28,7 +29,7 @@ impl Backend {
         match self {
             #[cfg(not(all(unix, desktop)))]
             Self::Local(host) => host.dispatch(request).await,
-            #[cfg(unix)]
+            #[cfg(all(unix, desktop))]
             Self::Service(client) => client.dispatch(request).await,
         }
     }
@@ -46,7 +47,52 @@ async fn dispatch(
 ) -> Result<serde_json::Value> {
     let host = desktop.workspace.as_ref().map_err(Clone::clone)?;
     let initial_load = desktop.smoke.is_some() && matches!(request, Request::Load);
+    #[cfg(target_os = "android")]
+    if matches!(
+        request,
+        Request::Devices {
+            action: shared::device::Action::Enable { enabled: true }
+        }
+    ) {
+        let window = app.get_webview_window("main").ok_or("窗口不可用")?;
+        window
+            .with_webview(|view| {
+                view.jni_handle().exec(|env, activity, _| {
+                    let _ = env.call_method(activity, "requestXiheNetwork", "()V", &[]);
+                })
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    if matches!(
+        request,
+        Request::Devices {
+            action: shared::device::Action::Notifications { enabled: true }
+        }
+    ) {
+        let grant = app.clone();
+        let permission =
+            tauri::async_runtime::spawn_blocking(move || grant.notification().request_permission())
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+        if permission != tauri::plugin::PermissionState::Granted {
+            return Err("请在系统设置中允许通知".into());
+        }
+    }
+    #[cfg(target_os = "android")]
+    let sync_discovery = matches!(
+        request,
+        Request::Load
+            | Request::Devices {
+                action: shared::device::Action::Enable { .. }
+            }
+    );
     let result = host.dispatch(request).await?;
+    #[cfg(target_os = "android")]
+    if sync_discovery {
+        let Backend::Local(workspace) = host;
+        set_discovery(&app, workspace.discovery_enabled());
+    }
     if initial_load {
         println!("XIHE_SMOKE_OK");
         app.exit(0);
@@ -54,9 +100,20 @@ async fn dispatch(
     Ok(result)
 }
 
+#[cfg(target_os = "android")]
+fn set_discovery(app: &tauri::AppHandle, enabled: bool) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.with_webview(move |view| {
+            view.jni_handle().exec(move |env, activity, _| {
+                let _ = env.call_method(activity, "setXiheDiscovery", "(Z)V", &[enabled.into()]);
+            });
+        });
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(unix)]
+    #[cfg(all(unix, desktop))]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == "--xihe-runtime")
@@ -82,11 +139,16 @@ pub fn run() {
             window.visible = false;
         }
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    #[cfg(all(mobile, feature = "mobile-push"))]
+    let builder = builder.plugin(tauri_plugin_push_notifications::init());
+    builder
         .setup(move |app| {
-            #[cfg(unix)]
+            #[cfg(all(unix, desktop))]
             let temp = smoke.then(|| tempfile::tempdir_in("/tmp")).transpose()?;
-            #[cfg(not(unix))]
+            #[cfg(not(all(unix, desktop)))]
             let temp = smoke.then(tempfile::tempdir).transpose()?;
             let root = match &temp {
                 Some(dir) => dir.path().join("studio"),
@@ -107,6 +169,9 @@ pub fn run() {
             let workspace = service::Client::attach(root).map(Backend::Service);
             #[cfg(not(all(unix, desktop)))]
             let workspace = local(root);
+            if !smoke {
+                monitor_activity(app.handle().clone());
+            }
             app.manage(Desktop {
                 workspace,
                 smoke: temp,
@@ -120,3 +185,51 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests;
+
+// Keep notification content independent of prompts, answers and identities.
+fn monitor_activity(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut previous: Option<String> = None;
+        #[cfg(all(mobile, feature = "mobile-push"))]
+        let mut registered = None;
+        #[cfg(all(mobile, feature = "mobile-push"))]
+        let mut retry = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            let Some(desktop) = app.try_state::<Desktop>() else {
+                continue;
+            };
+            let Ok(host) = &desktop.workspace else { return };
+            let Ok(value) = host
+                .dispatch(Request::Devices {
+                    action: shared::device::Action::Pulse,
+                })
+                .await
+            else {
+                continue;
+            };
+            let current = value.as_str().map(str::to_owned);
+            #[cfg(all(mobile, feature = "mobile-push"))]
+            if std::time::Instant::now() >= retry {
+                let Backend::Local(workspace) = host;
+                if let Err(error) = workspace.sync_push(&app, &mut registered).await {
+                    workspace.report_push_error(error);
+                    retry = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                }
+            }
+            if previous.is_some() && current.is_some() && previous != current {
+                let notify = app.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    notify
+                        .notification()
+                        .builder()
+                        .title("Xihe")
+                        .body("设备有新动态 · Device activity")
+                        .show()
+                })
+                .await;
+            }
+            previous = current;
+        }
+    });
+}

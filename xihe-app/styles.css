@@ -2495,8 +2495,8 @@ article {
 }
 
 /* Sidebar sections and detail navigation */
-nav button:nth-child(3),nav button:nth-child(5) {margin-top:14px}
-nav button:nth-child(3)::after,nav button:nth-child(5)::after {
+nav button:nth-child(4),nav button:nth-child(6) {margin-top:14px}
+nav button:nth-child(4)::after,nav button:nth-child(6)::after {
   content:"";position:absolute;inset:-10px 12px auto;height:1px;background:var(--border);pointer-events:none
 }
 .section-tabs {
@@ -2605,8 +2605,8 @@ nav button:nth-child(3)::after,nav button:nth-child(5)::after {
   .desk-nav .section-tabs button small {min-width:16px;padding-inline:3px;line-height:16px;font-size:10px}
 }
 @media(max-height:680px){
-  nav button:nth-child(3),nav button:nth-child(5) {margin-top:6px}
-  nav button:nth-child(3)::after,nav button:nth-child(5)::after {top:-4px}
+  nav button:nth-child(4),nav button:nth-child(6) {margin-top:6px}
+  nav button:nth-child(4)::after,nav button:nth-child(6)::after {top:-4px}
   aside {overflow-y:auto}
   #space .hero {height:88px}
   #space .hero h2 {font-size:21px}
@@ -2689,3 +2689,94 @@ html:lang(en) .trajectory li {
     -webkit-box-orient: vertical;
   }
 }
+
+/* Device connections and pairing */
+.mesh {max-width: 884px; min-width:0; padding-bottom: 66px}
+.mesh section {padding: 22px 0; border-bottom: 1px solid var(--border)}
+.mesh h3 {font-size: 15px; margin: 0 0 12px}
+.mesh .desk-line h3 {margin:0}
+.mesh p, .mesh small, .mesh .mesh-peer span {font-size:13px; line-height:1.6; color:var(--sub)}
+.mesh .mesh-error {color:var(--lit);overflow-wrap:anywhere}
+.mesh code {display:block; font-size:12px; line-height:1.55; color:var(--muted); user-select:all; overflow-wrap:anywhere}
+.mesh .device-id {padding:10px 0 22px}
+.mesh .mesh-peer {display:flex; align-items:center; gap:12px; justify-content:space-between; padding:12px 0; border-bottom:1px solid var(--border)}
+.mesh .mesh-peer span, .mesh .mesh-peer small {margin-left:12px}
+.mesh .mesh-peer div {min-width:0}
+.mesh button {flex-shrink:0; background:var(--tile); color:var(--m); border:1px solid var(--b2); border-radius:9px; padding:9px 14px; font-size:13px}
+.mesh button:hover,.mesh button.on {color:var(--lit);border-color:rgba(var(--a),.35); background:rgba(var(--a),.08)}
+.mesh button:disabled {opacity:.5;cursor:default}
+.mesh .mesh-peer .connected,.mesh .connected {color:var(--good)}
+.mesh form {display:grid; grid-template-columns:minmax(0,1fr); align-items:end; gap:14px; margin-top:16px}
+.mesh form button {justify-self:start}
+.mesh label {font-size:13px; color:var(--m); display:grid; gap:7px; min-width:0; line-height:1.55}
+.mesh label.inline {display:flex; gap:8px; align-items:center}
+.mesh :is(input:not([type=checkbox]),select,textarea) {font:inherit; padding:10px; width:100%; border-radius:9px; background:var(--bar); border:1px solid var(--b2); color:var(--ink); min-width:0; outline:none}
+.mesh :is(input:not([type=checkbox]),select,textarea):focus {border-color:var(--lit)}
+.mesh input[type=checkbox] {width:16px;height:16px;accent-color:var(--lit);flex-shrink:0}
+.mesh textarea {resize:vertical; min-height:80px}
+.mesh img {max-height:270px; max-width:100%; border-radius:10px; object-fit:contain}
+.mesh .mesh-address,.mesh .mesh-fields,.mesh .mesh-pair {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px}
+.mesh .mesh-pair {grid-template-columns:minmax(90px,1fr) minmax(0,2fr) auto}
+.mesh .mesh-pair .inline {grid-column:1 / -1; grid-row:2}
+.mesh .mesh-options {margin-top:20px}
+.mesh summary {cursor:pointer;color:var(--sub);font-size:13px;padding-block:8px}
+.mesh .mesh-choices,.mesh .mesh-meta {display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center}
+.mesh .mesh-meta {justify-content:space-between; color:var(--lit)}
+.mesh .mesh-meta strong {color:var(--ink)}
+.mesh .mesh-item {padding:18px 0; overflow-wrap:anywhere; border-bottom:1px solid var(--border)}
+.mesh .mesh-item pre {white-space:pre-wrap; max-height:270px; overflow:auto; font:inherit; user-select:text; line-height:1.65}
+.mesh .mesh-item pre.mesh-result {padding:14px; background:var(--bar); border-radius:10px}
+.mesh .mesh-item .mesh-choices {margin-top:10px}
+@media (max-width:640px) {
+  .mesh .mesh-pair,.mesh .mesh-fields {grid-template-columns:minmax(0,1fr)}
+  .mesh .mesh-pair .inline {grid-row:auto}
+  .mesh .desk-line {align-items:flex-start; flex-direction:column}
+  .mesh .mesh-peer {align-items:flex-start; flex-direction:column}
+  .mesh :is(input:not([type=checkbox]),select,textarea) {font-size:16px}
+}
+@media (max-width: 420px) {
+  .desk-nav:has(.section-tabs button:nth-child(5)) {height:80px}
+  .desk-nav .section-tabs:has(button:nth-child(5)) {
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:2px 6px;
+    justify-items:start;
+  }
+  .desk-nav .section-tabs:has(button:nth-child(5)) button {max-width:100%; white-space:normal; line-height:1.25}
+}
+.devices-page .content {max-width: 884px}
+.devices-page .desk-top {border-bottom: 1px solid var(--border); padding-bottom: 18px}
+.mesh .mesh-qr {margin-bottom:24px; display:grid; gap:12px; justify-items:start}
+.mesh .mesh-qr button,.mesh .mesh-scan {display:inline-flex; align-items:center;gap:7px;min-height:42px}
+.mesh .mesh-qr figure {margin:0;max-width:min(310px,100%);text-align:center}
+.mesh .mesh-qr img {width:260px; height:auto; background:#fff}
+.mesh .mesh-qr figcaption {font-size:13px; color:var(--sub); line-height:1.6; margin-top:6px}
+.mesh .mesh-scan,.mesh .mesh-preview {margin-top:14px}
+.mesh .mesh-preview {padding:12px; border:1px solid var(--b2);border-radius:10px}
+.mesh .mesh-preview code {margin-top:6px}
+html:has(.mesh-scanner),html:has(.mesh-scanner) :is(body,.desktop,main,.center,.content) {
+  background:transparent!important; visibility:hidden;
+}
+.mesh .mesh-scanner {
+  visibility:visible; position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:24px;isolation:isolate;overflow:hidden;
+  text-align:center; padding:24px; color:white;
+}
+.mesh-scanner .finder {width:min(73vw,55dvh,360px);aspect-ratio:1;border:3px solid #fff;
+  border-radius:22px;box-shadow:0 0 0 100vmax #050506a6;z-index:-1}
+.mesh .mesh-scanner button {min-width:130px;min-height:46px;background:white;color:#141414}
+.mesh .mesh-start {
+  flex-direction:column; align-items:center; text-align:center; justify-content:center; gap:22px;
+  border:0; padding:clamp(40px,10dvh,100px) 0 24px;
+}
+.mesh .device-intro {width:min(314px,88%);height:auto;color:var(--m);
+  background:radial-gradient(ellipse,rgba(var(--a),.08),transparent 69%)}
+.mesh .mesh-start h3 {font-size:21px; justify-content:center}
+.mesh .mesh-start p {max-width:37ch; font-size:14px; margin:12px auto 0}
+.mesh .mesh-start button.on {padding:0 30px;height:42px;background:var(--grad);color:#15100b;font-size:14px;font-weight:600}
+.devices-page .mesh .desk-line.mesh-start small {color:var(--muted); font-size:12px; background:none; margin-top:-9px}
+html.paper .mesh .mesh-start button.on {color:white}
+.mesh .mesh-peer>div {flex:1; max-width:100%}
+.mesh .mesh-peer .device-path {display:inline-block; color:var(--good); font-size:12px}
+.mesh .mesh-routes {grid-column:1 / -1;min-width:0}
+.mesh .mesh-routes textarea {margin:6px 0;overflow-wrap:anywhere; font-family:monospace}

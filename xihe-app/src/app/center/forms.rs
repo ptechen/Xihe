@@ -32,6 +32,8 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
     let peers = RwSignal::new(Vec::<String>::new());
     let execute = RwSignal::new(false);
     let timed = RwSignal::new(false);
+    let frequency = RwSignal::new(String::from("interval"));
+    let clock = RwSignal::new(String::from("09:00"));
     let delay = RwSignal::new(10);
     let minutes = RwSignal::new(0);
     let deliver = RwSignal::new(false);
@@ -55,7 +57,19 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
         <form on:submit=move|ev|{
             ev.prevent_default();
             let plan=Plan{execute_peers:execute.get_untracked()&&!timed.get_untracked(),text:text.get_untracked(),peers:peers.get_untracked(),deliver:deliver.get_untracked()};
-            if timed.get_untracked(){ui.desk(DeskAction::Schedule{plan,delay:delay.get_untracked(),minutes:minutes.get_untracked()})}
+            if timed.get_untracked(){
+                let (calendar, delay, minutes) = match frequency.get_untracked().as_str() {
+                    "interval" => (None,delay.get_untracked(),minutes.get_untracked()),
+                    mode => {
+                        let value=clock.get_untracked();
+                        let Some((hour,minute))=value.split_once(':').and_then(|(h,m)| Some((h.parse().ok()?,m.parse().ok()?))) else {
+                            ui.error.set(tr(TextKey::InvalidRunTime).into()); return;
+                        };
+                        (Some(Calendar{hour,minute,weekdays:mode=="weekdays"}),1,0)
+                    }
+                };
+                ui.desk(DeskAction::Schedule{plan,calendar,delay,minutes})
+            }
             else{ui.run_plan(plan)}
         }>
             <label>{tr(TextKey::TaskContent)}<textarea rows=4 required placeholder=tr(TextKey::TaskPlaceholder) on:input=move|e|text.set(event_target_value(&e))></textarea></label>
@@ -72,8 +86,19 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
             })}
             <label class="inline"><input type="checkbox" on:change=move|ev|timed.set(event_target_checked(&ev))/>{tr(TextKey::ScheduleTask)}</label>
             <Show when=move||timed.get()>
+                <label>{tr(TextKey::CalendarMode)}
+                    <select prop:value=move||frequency.get() on:change=move|e|frequency.set(event_target_value(&e))>
+                      <option value="interval">{tr(TextKey::CalendarInterval)}</option>
+                      <option value="daily">{tr(TextKey::CalendarDaily)}</option>
+                      <option value="weekdays">{tr(TextKey::CalendarWeekdays)}</option>
+                    </select>
+                </label>
+                <Show when=move||frequency.get()=="interval" fallback=move||view!{
+                    <label>{tr(TextKey::CalendarTime)}<input type="time" required prop:value=move||clock.get() on:input=move|e|clock.set(event_target_value(&e))/></label>
+                }>
                 <label>{tr(TextKey::InitialDelay)}<input type="number" min="1" max="525600" required prop:value=delay.get_untracked().to_string() on:input=move|e|delay.set(event_target_value(&e).parse().unwrap_or_default())/></label>
                 <label>{tr(TextKey::RepeatInterval)}<input type="number" min="0" max="525600" required prop:value=minutes.get_untracked().to_string() on:input=move|e|minutes.set(event_target_value(&e).parse().unwrap_or_default())/></label>
+                </Show>
                 <small>{tr(TextKey::SchedulePermissionsHint)}</small>
             </Show>
             {ui.connection().map(|c|view!{<label class="inline"><input type="checkbox" on:change=move|e|deliver.set(event_target_checked(&e))/>{tr(FormatKey::DeliverToChannel(&c.service))}</label>})}
@@ -127,7 +152,7 @@ pub(super) fn channel(ui: Ui) -> impl IntoView {
             let a=ui.current();ui.apply(Request::Channel{agent:a.id,model:a.model,service:service.get_untracked(),secret:secret.get_untracked(),chat:chat.get_untracked()})
         }>
             <label>{tr(TextKey::Service)}<select on:change=move|e|{service.set(event_target_value(&e));secret.set(String::new());chat.set(String::new())}>
-                <option value="telegram">"Telegram"</option><option value="weixin">{tr(TextKey::WechatIlink)}</option><option value="feishu_app">{tr(TextKey::FeishuApp)}</option><option value="feishu">{tr(TextKey::FeishuGroupBot)}</option>
+                <option value="telegram">"Telegram"</option><option value="weixin">{tr(TextKey::WechatIlink)}</option><option value="feishu_app">{tr(TextKey::FeishuApp)}</option><option value="feishu">{tr(TextKey::FeishuGroupBot)}</option><option value="webhook">{tr(TextKey::Enterprise)}</option>
             </select></label>
             <label>{service_label}<input type="password" required autocomplete="off" prop:value=move||secret.get() on:input=move|e|secret.set(event_target_value(&e))/></label>
             <Show when=move||matches!(service.get().as_str(),"weixin"|"feishu_app")>
@@ -135,6 +160,7 @@ pub(super) fn channel(ui: Ui) -> impl IntoView {
                 <input required prop:value=move||chat.get() on:input=move|e|chat.set(event_target_value(&e))/></label>
                 <small>{tr(TextKey::ChannelBotHint)}</small>
             </Show>
+            <Show when=move||service.get()=="webhook"><small>{tr(TextKey::EnterpriseHint)}</small></Show>
             <Show when=tg>
                 <label>{tr(TextKey::PrivateChatUserId)}<input required inputmode="numeric" on:input=move|e|chat.set(event_target_value(&e))/></label>
                 <small>{tr(TextKey::PrivateChatHint)}</small>

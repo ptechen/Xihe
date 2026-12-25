@@ -161,6 +161,7 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
     host.dispatch(desk(DeskAction::Schedule {
         plan,
         delay: 1,
+        calendar: None,
         minutes: 0,
     }))
     .await
@@ -234,6 +235,7 @@ async fn channel_secrets_are_ephemeral_and_new_recipient_requires_approval() {
             ..Default::default()
         },
         delay: 1,
+        calendar: None,
         minutes: 0,
     }))
     .await

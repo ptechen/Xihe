@@ -2,6 +2,111 @@ use super::{FormatKey, TextKey};
 
 pub(super) fn text(key: TextKey) -> &'static str {
     match key {
+        TextKey::DeviceHub => "设备互联",
+        TextKey::MeshTitle => "连接我的设备",
+        TextKey::MeshInfo => "两端开启互联后，扫码或互换地址，核对设备 ID 并在两端确认。",
+        TextKey::MeshEnable => "开启互联",
+        TextKey::MeshDisable => "停止互联",
+        TextKey::MeshAddress => "本机连接地址",
+        TextKey::MeshCopy => "复制地址",
+        TextKey::MeshCopied => "已复制",
+        TextKey::MeshName => "设备备注",
+        TextKey::MeshOther => "另一台设备的地址",
+        TextKey::MeshTrust => "接受此设备发来的任务，每次执行前由我批准",
+        TextKey::MeshAdd => "确认配对",
+        TextKey::MeshRemove => "移除设备",
+        TextKey::MeshConfirm => {
+            "同时删除本机与此设备的互联记录，停止后续同步。已执行的操作无法撤销。"
+        }
+        TextKey::MeshPeers => "已添加设备",
+        TextKey::MeshOnline => "在线",
+        TextKey::MeshOffline => "等待对端连接",
+        TextKey::MeshShare => "仅接收分享",
+        TextKey::MeshTasks => "接受任务",
+        TextKey::MeshRelay => "可选中继地址",
+        TextKey::MeshMore => "连接设置",
+        TextKey::MeshNotice => "任务与收件通知",
+        TextKey::MeshSend => "发送到设备",
+        TextKey::MeshAsk => "调用对方模型",
+        TextKey::MeshReview => "请对方审批本机推理",
+        TextKey::MeshWeb => "运行对方预设网页步骤",
+        TextKey::MeshDraft => "在对方 Mac 新建草稿",
+        TextKey::MeshChat => "分享对话摘录",
+        TextKey::MeshMemory => "分享记忆",
+        TextKey::MeshSkill => "分享文本技能",
+        TextKey::MeshExperience => "分享已验证流程",
+        TextKey::MeshHint => {
+            "模型问答最多选择 4 台设备。接收方可预览并拒绝。记忆和技能不携带工具授权。"
+        }
+        TextKey::MeshImage => "附加图片（PNG 或 JPEG，最大 384 KiB）",
+        TextKey::MeshImageError => "请选择 384 KiB 以内的 PNG 或 JPEG 图片",
+        TextKey::MeshPick => "从本机选择内容",
+        TextKey::MeshInbox => "互联记录",
+        TextKey::MeshEmpty => "发送的任务、收到的内容和审批结果将显示在这里。",
+        TextKey::MeshSent => "发往",
+        TextKey::MeshFrom => "来自",
+        TextKey::MeshWaiting => "待审批",
+        TextKey::MeshPending => "待同步",
+        TextKey::MeshSaved => "已同步",
+        TextKey::MeshApproved => "已批准",
+        TextKey::MeshDenied => "已拒绝",
+        TextKey::MeshReviewImport => "审核并导入",
+        TextKey::MeshContinue => "加入对话草稿",
+        TextKey::MeshDelete => "清理记录",
+        TextKey::MeshDrop => "清除图片",
+        TextKey::MeshSelect => "选择接收设备",
+        TextKey::MeshAccept => "批准并回传结果",
+        TextKey::MeshRemote => "对方批准后将使用你当前选择的模型执行，结果会返回审批设备。",
+        TextKey::MeshApproveHint => {
+            "确认完整内容和当前智能体后再批准。模型可能在云端。执行结果将发送给该设备。"
+        }
+        TextKey::MeshOwner => "交由发起设备的模型执行。",
+        TextKey::MeshMerge => "汇总多端回答",
+        TextKey::MeshCombine => "请比较下列不同设备返回的回答，核实分歧并汇总。",
+        TextKey::MeshPhoto => "图片预览",
+        TextKey::MeshLabel => "标题（可选）",
+        TextKey::MeshNotifyHint => {
+            "提醒不含正文。配置推送服务后，手机会向该服务登记系统令牌和已配对设备 ID。打开应用后同步内容。"
+        }
+        TextKey::MeshStopHint => "将中断执行中的设备任务，未发送的记录将保留至下次开启。",
+        TextKey::MeshReset => "撤销计划",
+        TextKey::MeshRelayHint => {
+            "填入可信中继节点的完整地址，或留空仅使用直连。保存时会重新连接。"
+        }
+        TextKey::MeshWork => "任务类型",
+        TextKey::MeshDelay => "延迟发送（分钟）",
+        TextKey::Enterprise => "企业 Webhook",
+        TextKey::EnterpriseHint => {
+            "仅发送勾选推送的任务结果。支持企业微信群机器人、Slack 和自定义 HTTPS 接口。"
+        }
+        TextKey::CalendarMode => "执行频率",
+        TextKey::CalendarInterval => "按间隔或仅一次",
+        TextKey::CalendarDaily => "每天",
+        TextKey::CalendarWeekdays => "周一至周五",
+        TextKey::CalendarTime => "本地执行时间",
+        TextKey::InvalidRunTime => "计划时间无效",
+        TextKey::MeshShowCode => "显示配对码",
+        TextKey::MeshHideCode => "收起配对码",
+        TextKey::MeshCodeHint => "用另一台手机的羲和扫码。请在两端分别确认配对。",
+        TextKey::MeshLocalOnly => "回环地址仅限本机，请选择局域网或中继地址。",
+        TextKey::MeshScan => "扫码添加设备",
+        TextKey::MeshScanHint => "将另一台设备的配对码对准取景框",
+        TextKey::MeshCancelScan => "取消扫码",
+        TextKey::MeshPermission => "相机不可用。请检查相机权限，或手动粘贴设备地址。",
+        TextKey::MeshInvalidCode => "配对码无效，请扫描其他羲和设备的配对码。",
+        TextKey::MeshVerify => "请与另一台设备核对以下设备 ID，再确认配对。",
+        TextKey::MeshIntro => "在手机和电脑之间分享对话、调用模型、审批任务。",
+        TextKey::MeshPrivate => "仅与已配对的设备互联。你可以随时移除设备。",
+        TextKey::MeshPairTitle => "添加设备",
+        TextKey::MeshLan => "局域网 · mDNS",
+        TextKey::MeshCircuit => "中继",
+        TextKey::MeshPaths => "备用连接地址（可选）",
+        TextKey::MeshPathsHelp => {
+            "同一设备的完整地址，每行一个，最多 5 个。优先使用 mDNS 发现的局域网连接，离开局域网后优先尝试远端 QUIC，再尝试 TCP 和中继。跨网需要可达的地址。"
+        }
+        TextKey::MeshEditPeer => "编辑连接",
+        TextKey::MeshMismatch => "备用地址必须属于同一设备",
+        TextKey::MeshAddressLimit => "最多添加 5 个备用地址",
         // shell
         TextKey::CollapseSidebar => "收起侧栏",
         TextKey::NewChat => "新对话",

@@ -12,6 +12,14 @@ pub(super) use key::{FormatKey, TextKey};
 use crate::shared::{Agent, Listing, SkillOrigin};
 use leptos::prelude::*;
 
+pub(super) fn local_time(seconds: u64) -> String {
+    use wasm_bindgen::JsValue;
+    String::from(
+        js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.))
+            .to_locale_string(Language::current().tag(), &JsValue::UNDEFINED),
+    )
+}
+
 const LANGUAGE_STORAGE_KEY: &str = "xihe.language";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

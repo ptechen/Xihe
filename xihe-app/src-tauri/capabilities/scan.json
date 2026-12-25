@@ -1,0 +1,11 @@
+{
+  "identifier": "device-qr-scan",
+  "description": "Scan a Xihe device address in the main window on mobile.",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": [
+    "barcode-scanner:allow-request-permissions",
+    "barcode-scanner:allow-scan",
+    "barcode-scanner:allow-cancel"
+  ]
+}

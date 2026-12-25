@@ -183,7 +183,7 @@ fn activity(board: Board, page: Route) -> AnyView {
             <section class="board-group"><h4>{tr(TextKey::Upcoming)}</h4>
             {plans.into_iter().take(4).map(|p|view!{
                 <button class="run-line" on:click=move|_|ui.goto(Route::Plans)>
-                    <span><b class="cut">{p.plan.text}</b><small>{tasks::time(p.next)}</small></span>
+                    <span><b class="cut">{p.plan.text}</b><small>{i18n::local_time(p.next)}</small></span>
                     <span>{if p.minutes>0{tr(TextKey::Repeating)}else{tr(TextKey::Once)}}{icon("right")}</span>
                 </button>
             }).collect_view()}</section>

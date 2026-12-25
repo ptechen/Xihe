@@ -10,9 +10,9 @@ pub(super) fn schedules(ui: Ui, d: Desk) -> impl IntoView {
         {d.schedules.into_iter().map(|t|{
             let id=t.id.clone();
             let room=t.last_room.clone();
-            let next=if t.enabled {tr(FormatKey::NextRunSuffix(&time(t.next)))}else if t.minutes>0 && !t.is_paused() {tr(TextKey::SchedulingStoppedSuffix).into()}else{String::new()};
+            let next=if t.enabled {tr(FormatKey::NextRunSuffix(&i18n::local_time(t.next)))}else if (t.calendar.is_some()||t.minutes>0) && !t.is_paused() {tr(TextKey::SchedulingStoppedSuffix).into()}else{String::new()};
             let del=t.id;
-            let repeat=if t.minutes>0{tr(FormatKey::EveryMinutes(t.minutes))}else{tr(TextKey::Once).into()};
+            let repeat=if let Some(rule)=t.calendar{format!("{} {:02}:{:02}",tr(if rule.weekdays{TextKey::CalendarWeekdays}else{TextKey::CalendarDaily}),rule.hour,rule.minute)}else if t.minutes>0{tr(FormatKey::EveryMinutes(t.minutes))}else{tr(TextKey::Once).into()};
             view!{<section class="desk-entry"><small>{format!("{} · {}{}",repeat,i18n::message(&t.status),next)}</small>
                 <p>{t.plan.text}</p>
                 <small>{tr(FormatKey::Collaborators { count: t.plan.peers.len(), delivery: if t.plan.deliver{tr(TextKey::DeliverResultsSuffix)}else{""} })}</small>
@@ -117,13 +117,6 @@ impl TaskHistory for Snapshot {
     }
 }
 
-pub(super) fn time(seconds: u64) -> String {
-    String::from(
-        js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.))
-            .to_locale_string(Language::current().tag(), &JsValue::UNDEFINED),
-    )
-}
-
 pub(super) fn session(ui: Ui, run: Run) -> impl IntoView {
     let origin = if run.scheduled {
         tr(TextKey::ScheduledTask)
@@ -132,7 +125,7 @@ pub(super) fn session(ui: Ui, run: Run) -> impl IntoView {
     };
     let date = run
         .started
-        .map(|s| format!(" · {}", time(s)))
+        .map(|s| format!(" · {}", i18n::local_time(s)))
         .unwrap_or_default();
     let peers = if run.peers == 0 {
         String::new()
@@ -167,6 +160,7 @@ mod tests {
             id: "schedule".into(),
             plan: Plan::default(),
             destination: String::new(),
+            calendar: None,
             minutes: 0,
             next: 0,
             enabled: false,

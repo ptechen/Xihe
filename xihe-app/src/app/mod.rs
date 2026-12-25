@@ -1,5 +1,6 @@
 mod center;
 mod chat;
+mod devices;
 mod documents;
 mod evolution;
 mod forms;
@@ -347,6 +348,7 @@ pub fn App() -> impl IntoView {
                 Language::track();
                 match page {
                     Route::Chat=>view!{<Chat ui/>}.into_any(),
+                    Route::Devices=>view!{<devices::DevicesPage ui/>}.into_any(),
                     Route::Market=>view!{<Market ui/>}.into_any(),
                     Route::Agents|Route::Models=>view!{<Manage ui/>}.into_any(),
                     page=>view!{<center::Center ui page/>}.into_any(),

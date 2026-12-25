@@ -276,6 +276,12 @@ async function run() {
     await p.getByText("羲和助手", { exact: true }).first().waitFor();
     await p.locator("xihe-orbit[rendered]").waitFor();
     assert.equal(await p.locator("html").getAttribute("lang"), "zh-CN");
+    if (process.env.XIHE_DEVICES_ONLY) {
+      await require("./device-ui.cjs")(binary, p, click, shot);
+      assert.deepEqual(errors, []);
+      console.log("PASS two device UIs without a local model");
+      return;
+    }
     const draft = "保留我的草稿 / Keep this draft";
     await p.getByLabel("消息", { exact: true }).fill(draft);
     await click("切换语言");
@@ -283,7 +289,7 @@ async function run() {
     assert.equal(await p.locator("html").getAttribute("lang"), "en");
     assert.equal(await p.getByLabel("Message", { exact: true }).inputValue(), draft);
     assert.deepEqual(await p.locator("nav button").allTextContents(),
-      ["Chat", "Tasks", "Agents", "Memory & learning", "Marketplace", "Models"]);
+      ["Chat", "Tasks", "Devices", "Agents", "Memory & learning", "Marketplace", "Models"]);
     await click("Tasks");
     await click("Add model");
     await p.getByLabel("Model ID").fill("test");
@@ -307,7 +313,7 @@ async function run() {
     assert.equal(await p.evaluate(() => localStorage.getItem("xihe.language")), "zh-CN");
     await shot("home");
     assert.deepEqual(await p.locator("nav button").allTextContents(),
-      ["对话","任务中心","智能体","记忆与学习","扩展市场","模型服务"]);
+      ["对话","任务中心","设备互联","智能体","记忆与学习","扩展市场","模型服务"]);
     await click("记忆与学习");
     await click("长期记忆");
     await p.getByLabel("文件内容").waitFor();
@@ -1119,6 +1125,17 @@ async function run() {
     await click("确认删除");
     await dialog();
     await click("新建任务");
+    await p.getByLabel("任务内容").fill("工作日核对");
+    await p.getByLabel("定时执行").check();
+    await p.getByLabel("执行频率").selectOption("weekdays");
+    await p.getByLabel("本地执行时间").fill("09:17");
+    await click("保存计划");
+    await dialog();
+    await p.getByText(/周一至周五 09:17/).waitFor();
+    await click("删除计划");
+    await click("确认删除");
+    await dialog();
+    await click("新建任务");
     await p.getByLabel("任务内容").fill("审查上线风险");
     await p.getByLabel("分析师 · demo").check();
     await click("立即执行");
@@ -1246,8 +1263,8 @@ async function run() {
       "PASS Xihe sidebar, agent details, avatar, task overview, execution records, agent workspace, document drafts, conflict resolution, Markdown preview, learning, feedback, validation, rollback, pause, clear, themes, shortcuts, agent/model switching, skill menu, per-agent binding, pinned versions, unbinding, publication, export, reimport, update, rollback, search, marketplace, plugin invocation, mobile layout, uninstall, memory, reviewed drafts, collaboration, scheduling, desktop permissions, MCP discovery, single-call approval and channel configuration",
     );
   } catch (e) {
-    if (p) {
-      await p.screenshot({ path: "target/failed.png" });
+    if (p && !p.isClosed()) {
+      await p.screenshot({ path: "target/failed.png" }).catch(()=>{});
       console.log((await p.locator("body").innerText()).slice(0, 410));
     }
     throw e;

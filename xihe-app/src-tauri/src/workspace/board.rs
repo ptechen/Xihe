@@ -63,6 +63,7 @@ impl State {
     }
 }
 impl Workspace {
+    #[cfg(all(unix, desktop))]
     pub(crate) fn keep_alive(&self) -> bool {
         self.lock().is_ok_and(|s| s.saved.data.background)
     }

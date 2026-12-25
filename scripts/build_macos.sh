@@ -16,7 +16,7 @@ if [[ -L "$output" || -L "$archive" || -d "$archive" ]]; then
 fi
 if [[ -e "$output" ]]; then
     case "$(bundle_identifier "$output")" in
-        com.app.xihe-app|co.app.xihe-app|local.xihe.desk) ;;
+        com.app.xihe-app|local.xihe.desk) ;;
         *) echo "Unrelated destination $output" >&2; exit 1 ;;
     esac
 fi

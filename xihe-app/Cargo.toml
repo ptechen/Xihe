@@ -5,6 +5,8 @@ edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [dependencies]
+base64 = "0.22"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 chrono = { version = "0.4", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 pulldown-cmark-escape = "0.11"
@@ -20,7 +22,7 @@ console_error_panic_hook = "0.1.7"
 
 serde_json = "1"
 gloo-timers = { version="0.3", features=["futures"] }
-web-sys = { version="0.3", features=["Window","Document","Storage","Navigator","Clipboard","Url","HtmlElement","HtmlInputElement","HtmlTextAreaElement","KeyboardEvent","HtmlSelectElement"] }
+web-sys = { version="0.3", features=["Window","Document","Storage","Navigator","Clipboard","Url","File","FileList","Blob","HtmlElement","HtmlInputElement","HtmlTextAreaElement","KeyboardEvent","HtmlSelectElement"] }
 
 [profile.release]
 strip = "debuginfo"

@@ -40,7 +40,7 @@ pub(super) fn messages(ui: Ui) -> impl IntoView {
         {if let Some(c)=linked{
             view!{<button on:click=move|_|ui.apply(Request::Channel{agent:c.agent.clone(),model:c.model.clone(),service:"off".into(),secret:String::new(),chat:String::new()})>{tr(TextKey::DisconnectChannel)}</button>}.into_any()
         }else{view!{<button class="on" on:click=move|_|ui.panel(Panel::Channel)>{tr(TextKey::ConnectChannel)}</button>}.into_any()}}</div>
-        { [("telegram","Telegram",tr(TextKey::PrivateChatBotHint)),("weixin",tr(TextKey::WechatIlink),tr(TextKey::WechatHint)),("feishu_app",tr(TextKey::FeishuApp),tr(TextKey::FeishuChatHint)),("feishu",tr(TextKey::FeishuGroupBot),tr(TextKey::DeliveryOnlyHint))].into_iter().map(|(key,title,note)|{
+        { [("telegram","Telegram",tr(TextKey::PrivateChatBotHint)),("weixin",tr(TextKey::WechatIlink),tr(TextKey::WechatHint)),("feishu_app",tr(TextKey::FeishuApp),tr(TextKey::FeishuChatHint)),("feishu",tr(TextKey::FeishuGroupBot),tr(TextKey::DeliveryOnlyHint)),("webhook",tr(TextKey::Enterprise),tr(TextKey::EnterpriseHint))].into_iter().map(|(key,title,note)|{
             let label=ui.connection().filter(|c|c.service==key).map(|c|i18n::message(&c.status)).unwrap_or_else(||tr(TextKey::Disconnected).into());
             view!{<div class="desk-line"><div><h3>{title}</h3><p>{note}</p></div><small>{label}</small></div>}
         }).collect_view()}
@@ -58,7 +58,7 @@ fn capabilities(ui: Ui, agent: &Agent) -> impl IntoView + use<> {
         }
         let checked = |timestamp: Option<u64>| {
             timestamp
-                .map(|t| tr(FormatKey::LastChecked(&super::tasks::time(t))))
+                .map(|t| tr(FormatKey::LastChecked(&i18n::local_time(t))))
                 .unwrap_or_else(|| tr(TextKey::NeverChecked).into())
         };
         for (id, binding) in &agent.bindings {

@@ -1,4 +1,6 @@
 //! DTOs shared by the WebAssembly UI and the desktop host.
+#[path = "device.rs"]
+pub mod device;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -527,6 +529,9 @@ pub struct AgentDocument {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    Devices {
+        action: device::Action,
+    },
     ReadAgentFile {
         agent: String,
         file: String,
@@ -960,7 +965,16 @@ pub struct Consultation {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Calendar {
+    pub hour: u8,
+    pub minute: u8,
+    pub weekdays: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Schedule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<Calendar>,
     #[serde(default)]
     pub destination: String,
     pub id: String,
@@ -1008,6 +1022,8 @@ pub enum DeskAction {
         connections: Connections,
     },
     Schedule {
+        #[serde(default)]
+        calendar: Option<Calendar>,
         plan: Plan,
         delay: u32,
         minutes: u32,

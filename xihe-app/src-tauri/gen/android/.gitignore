@@ -13,6 +13,7 @@ build
 .externalNativeBuild
 .cxx
 local.properties
+app/google-services.json
 key.properties
 keystore.properties
 

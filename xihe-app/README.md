@@ -14,10 +14,10 @@ PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按�
 | Windows x64 | EXE | NSIS 安装程序，未配置发布者签名。 |
 | Linux amd64 | DEB | 在 Ubuntu 24.04 上构建，适用于满足依赖的 Debian 系发行版。 |
 
-**维护者配置**　移动端沿用已提交的原生工程标识。需要稳定签名时，在仓库的 Actions Secrets 中按平台设置下列值。未配置时使用表中的测试签名或未签名方式，配置不完整会使该平台构建失败。
+**维护者配置**　Tauri 和 Apple 平台使用 `com.app.xihe-app`，Android 原生包名为 `com.app.xihe_app`。需要稳定签名时，在仓库的 Actions Secrets 中按平台设置下列值。未配置时使用表中的测试签名或未签名方式，配置不完整会使该平台构建失败。
 
-- Android 使用 `ANDROID_KEYSTORE_BASE64`（密钥库文件的 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`。私钥密码与密钥库密码不同时还需 `ANDROID_KEY_PASSWORD`。保留同一密钥才能覆盖安装 `co.app.xihe_app` 的旧版。
-- iOS 使用 `IOS_CERTIFICATE`（含私钥的 P12 文件的 Base64）、`IOS_CERTIFICATE_PASSWORD` 和 `IOS_MOBILE_PROVISION`（匹配 `co.app.xihe-app` 的描述文件的 Base64）。导出方式为 `release-testing`，需要分发证书和包含测试设备的 Ad Hoc 描述文件。
+- Android 使用 `ANDROID_KEYSTORE_BASE64`（密钥库文件的 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`。私钥密码与密钥库密码不同时还需 `ANDROID_KEY_PASSWORD`。覆盖安装需要使用相同的包名和签名密钥。更换包名后，Android 会将新版作为独立应用安装，旧版数据不会自动迁移。
+- iOS 使用 `IOS_CERTIFICATE`（含私钥的 P12 文件的 Base64）、`IOS_CERTIFICATE_PASSWORD` 和 `IOS_MOBILE_PROVISION`（匹配 `com.app.xihe-app` 且包含组播权限的描述文件的 Base64）。导出方式为 `release-testing`，需要分发证书和包含测试设备的 Ad Hoc 描述文件。
 
 构建失败时，可在 Actions 中重跑失败的任务。发布步骤只收集当前运行的产物，重试不会覆盖已经公开的版本。
 
@@ -25,7 +25,7 @@ PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按�
 
 - 界面默认使用简体中文。点右上角「English」切换到英文，点「中文」切回。语言选择保存在本机。切换界面语言会保留聊天草稿，不会改写会话、工作空间文件或智能体指令。
 - 首次启动使用石墨黑与熔金配色，点右上角太阳或月亮图标切换到另一套配色。主题选择保存在本机，浅色主题使用雾银白与朱红。开启系统的「减弱动态效果」后，日轮轨道停止动画。
-- 点左上角标志旁的按钮折叠或展开导航。用侧栏放大镜按标题筛选会话。按 `⌘ N` 新建对话，按 `⌘ K` 打开扩展市场并聚焦搜索框。
+- 点左上角标志旁的按钮折叠或展开导航。用侧栏放大镜按标题和问答正文筛选会话。按 `⌘ N` 新建对话，按 `⌘ K` 打开扩展市场并聚焦搜索框。
 - 在顶部选择当前智能体。输入区的模型菜单会修改该智能体的默认模型。点「技能」或在空白输入框键入 `/` 选择已启用的技能。按 `Enter` 发送，`Shift + Enter` 换行。
 
 侧栏分为三组。用「对话」和「任务中心」处理日常工作，用「智能体」和「记忆与学习」配置助手并查看反馈，用「扩展市场」和「模型服务」管理全局资源。
@@ -114,6 +114,54 @@ PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按�
 - 默认用 BM25 和字符三元组进行本机匹配。配置 `8000/bge-m3` 之类的端口与模型后，会将问题和候选片段交给 `http://127.0.0.1:8000/v1/embeddings` 计算向量并加入排序。请只选择可信的本机服务。普通请求遇到超时或不可用时退回默认匹配。
 - 「学习记录」中的使用与未使用经验的反馈比例受问题难度和用户选择影响。可打开「效果评测 → 对照评测」，每行提供一条独立测试题，如 `{"question":"交付清单有几项？","answer":"3"}`，一次 1～8 条。每题用同一模型和角色分别请求两次，交替先后顺序，对照组只收到原角色和问题，另一组加上学习提示和召回内容。按去掉首尾空白后的精确匹配统计，并列出退步题。标准答案仅用于本地判分，不执行工具、不写会话或训练集。评测会增加模型费用，已配置的向量服务失效时会中止。
 
+## 设备互联
+
+打开侧栏的「设备互联」，在两端分别点「开启互联」。手机无需先配置模型。配对、同步和审批均可独立使用，不依赖第三方聊天软件。
+
+1. 在电脑上选手机可访问的局域网地址，点「显示配对码」。如有多个网卡，请选同一网络中的 IPv4 地址。以 `/ip4/127.` 开头的地址只供本机测试。
+2. 在 iOS 或 Android 羲和中点「扫码添加设备」，允许使用相机。扫码会填入备注和地址，展示从地址解析的设备 ID。与电脑核对 ID 后再点「确认配对」。扫码不会自动连接、授予任务权限或打开外部链接。也可以直接粘贴完整地址。
+3. 在手机点「复制地址」，通过可信方式转给电脑，在电脑上填写备注、粘贴地址并确认。另一端也是手机时可相互扫码。两边都添加后才可收发。仅在需要接收任务的一侧勾选「接受此设备发来的任务」，收到任务时仍须逐条批准。
+4. 如果地址改变，点「编辑连接」更新地址和权限，核对设备 ID 后重新确认。移除设备会中止本地相关任务并清理本端收发内容，无法撤回对方已有的副本或已经执行的操作。
+
+### 自动选择连接
+
+开启互联后，羲和使用 rust-libp2p 在本地网络发布和发现地址。局域网内的其他设备也可能看到公开的 Peer ID 和监听地址。只有双方确认过的设备可以交换内容。设备名旁会显示当前连接方式。
+
+| 情况 | 自动选择 |
+| --- | --- |
+| mDNS 发现已配对设备 | 优先尝试局域网 QUIC，再尝试局域网 TCP。mDNS 只负责发现地址。 |
+| 局域网连接失效或记录过期 | 优先尝试已保存的远端 QUIC 地址。QUIC 握手超时或 UDP 不通时，回退到 TCP/Noise/Yamux。存在中继地址时还可尝试中继。 |
+| 局域网恢复或 QUIC 重新可用 | 主动尝试优先级更高的路径。认证成功后再关闭旧连接。 |
+| 所有地址均不可用 | 保留本机发送队列，退避重试。切换时可能短暂等待。 |
+
+**跨网前请配置可达地址。** 配对码自动携带所选网卡的 QUIC 和 TCP 监听地址。旧版单地址配对可从已认证对端补充相同 IP 的另一种传输端口。端口不必相同。若手机离开 Wi-Fi 后需要访问电脑，点「编辑连接」，展开「备用连接地址」，每行填写同一 Peer ID 的一个完整地址，最多 5 个。例如：
+
+```text
+/ip4/<可达的 IPv4>/udp/<映射的 UDP 端口>/quic-v1/p2p/<对端 Peer ID>
+/ip4/<可达的 IPv4>/tcp/<映射的 TCP 端口>/p2p/<对端 Peer ID>
+```
+
+只有局域网地址时，切换协议不能使私网 IP 在公网可达。可使用自己的 VPN、端口映射，或在「连接设置」填入受信任的 Circuit Relay v2 服务地址，等待生成含 `p2p-circuit` 的完整地址后添加给对端。羲和不会自动修改路由器或开通公网服务。
+
+Android 在开启互联且应用位于前台时申请 [Wi-Fi 组播锁](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock)，退到后台时释放。iOS 的 libp2p mDNS 使用 UDP 组播，真机签名需要包含 [Apple 组播权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast) 的描述文件。组播被系统或网络阻止时仍可尝试已保存的地址。手机休眠或应用被系统挂起时，重新打开后再同步。需要电脑退出窗口后继续运行时，在「任务中心 → 任务看板」开启后台。
+
+### 发送、批准与恢复
+
+- 「调用对方模型」可选 1 至 4 台设备，每台在本地批准，使用本机所选智能体、角色和模型回答。可附加一张不超过 384 KiB 的 PNG 或 JPEG，图像需要支持视觉的 OpenAI 兼容模型。多份回答可一起加入对话草稿，核对后再发送。模型服务可能在远端，请先确认资料可以交给该服务。
+- 「请对方审批本机推理」由本机指定请求和模型，对方仅批准或拒绝这一次文本推理，结果会回传。互联问答不附加历史、记忆或工具。「运行对方预设网页步骤」和「在对方 Mac 新建草稿」需接收端已经配置对应工具并逐次批准，发起方不能指定脚本、命令、文件路径或浏览目标。
+- 对话摘录、记忆、文本技能和已验证流程均按选中的文本分享。发送前可删改内容。接收方可加入对话草稿或审核后另存到自己的工作空间。不会持续镜像资料库、自动覆盖本机条目、安装扩展或复制工具授权。分享的正文和图片可能含有敏感信息，请自行核对。
+- 可以延迟发送，未到时间可取消。离线记录保存在本机，接收端保存后才确认，重复投递依据记录 ID 去重。中断的执行会标为「已中断」，核对是否已产生副作用再重新发起。每台最多添加 16 个对端，保存 128 条有效记录，并行执行 4 个任务。记录满时清理已结束的项目即可恢复接收。
+- 首次开启后，`studio/.device-key` 保存该设备私钥，`studio/devices.sqlite` 保存配对、消息、审批和发送队列。内容按本机应用文件的权限保存，未额外加密。请勿将这两个文件复制到其他设备。停止互联会保留设置与未发送的记录。
+
+### 可选手机推送
+
+「连接设置 → 任务与收件通知」默认关闭。开启后应用运行期间可以显示不含正文的本地提醒。跨设备的离线提醒需要额外部署 [推送网关](scripts/push_gateway.py)，无需对外开放手机端口。推送只提醒用户打开羲和，任务和审批仍通过设备连接同步。
+
+1. 先在两端开启互联。设置网关环境变量 `XIHE_PUSH_PEERS`，填写用逗号分隔的双方 Peer ID。可用 `XIHE_PUSH_DB` 指定私有目录内的数据库。执行 `uv run scripts/push_gateway.py --self-test` 离线自测，执行 `uv run scripts/push_gateway.py` 默认只监听 `127.0.0.1:8787`。使用自己的 HTTPS 反向代理，仅转发 `POST /push`，限制请求大小和频率，关闭请求正文日志。
+2. Android 使用 [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging/send/v1-api)。把对应的 `google-services.json` 放在 `src-tauri/gen/android/app/`，在网关设置 `GOOGLE_APPLICATION_CREDENTIALS`。iOS 需要开启 Push Notifications、配好 `aps-environment` 权益和签名，网关默认使用 `com.app.xihe-app` 作为推送主题。在网关配置 [APNs](https://developer.apple.com/documentation/usernotifications/sending-push-notifications-using-command-line-tools) 的 `APNS_TEAM_ID`、`APNS_KEY_ID`、`APNS_KEY_PATH` 和 `APNS_TOPIC`。开发环境另设 `APNS_SANDBOX=1`。服务端密钥不得放入客户端或仓库。
+3. 两端构建时设置 `XIHE_PUSH_URL=https://你的域名/push`，桌面服务也可在启动时设置。手机构建用 `cargo tauri android build --features mobile-push` 或 `cargo tauri ios build --features mobile-push`。两端开启通知，手机在联网时登记推送令牌和已配对设备 ID。取消通知或移除配对后，请保持应用联网直至网关更新。未部署时仍可正常配对和同步。
+4. 网关能看到发送方和目标设备 ID、登记令牌、配对关系与时间。网关验证设备签名和收件方授权，并对同一目标每分钟最多发送一次提醒。系统推送不保证到达。网关离线不影响本地队列。
+
 ## 任务中心
 
 「任务概览」优先列出等待批准、验收或恢复的看板作业，并显示排队和执行中的任务以及最近的计划。点「新建任务」，选「会话任务」立即执行、定时或邀请协作者，选「看板作业」提交需要审批和验收的工作。
@@ -132,7 +180,7 @@ PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按�
 
 ### 任务计划与协作
 
-在「任务计划」选择「新建任务」，可立即执行，或按分钟设置首次延迟和重复间隔。间隔为 0 时仅执行一次。每组最多保存 32 个计划。后台服务运行期间每 10 秒检查一次，同一计划不会重叠运行，重启后错过的时间只补一次。已启动后中断的那次任务不会自动重试。主助手切换模型后，原计划等待切回。缺少凭据、协作者变更或渠道不匹配时，计划暂停并显示原因。
+在「任务计划」选择「新建任务」，可立即执行，或按分钟设置首次延迟和重复间隔。间隔为 0 时仅执行一次。也可按运行设备的本地时间每天或周一至周五执行。夏令时跳过的时间不执行，重复时间只取第一次。每组最多保存 32 个计划。后台服务运行期间每 10 秒检查一次，同一计划不会重叠运行，重启后错过的时间只补一次。已启动后中断的那次任务不会自动重试。主助手切换模型后，原计划等待切回。缺少凭据、协作者变更或渠道不匹配时，计划暂停并显示原因。
 
 最多勾选 4 位其他智能体。主助手分配任务，协作者并行回答，主助手汇总。协作者的模型会收到自己的工作空间角色设定、原任务和分工。协作时不会向协作者附带主助手的记忆、聊天历史或工具。手动运行时可选择授权协作者独立调用各自已启用的插件、MCP 和受限网页工具。工具结果可能被转交主助手。协作者不能递归分派，也不继承桌面和设备节点权限。展开回答中的「查看协作意见」可核对每位协作者的分工和建议。任务会创建独立会话，定时任务可使用主助手的知识和授权工具，桌面操作除外。暂停或删除计划只影响以后的调度，正在运行的任务可从会话中停止。
 
@@ -193,6 +241,7 @@ printf '%s' '{"action":"status"}' | ssh -T -o BatchMode=yes -o StrictHostKeyChec
 - [微信 iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 使用专属机器人令牌和一个允许私聊的 `…@im.wechat` 用户 ID。连接后先由该用户发一条私聊文本，取得回复上下文后才能推送。不支持个人微信扫码登录。
 - 飞书自建应用填写 `cli_…:AppSecret` 和 `oc_会话ID:ou_用户ID`，需启用机器人并获准[读取会话消息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/list)和[发送消息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/create?lang=en-US)。服务轮询会话并过滤发送者，自动回复到原会话。群内回复所有群成员可见。微信与飞书的入站文本和 Telegram 一样，不附加本机工具、学习记忆或会话历史。
 - [飞书群机器人](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot) 仅支持固定域名的自定义机器人 Webhook 文本推送，不处理入站消息，未实现加签。连接时只校验地址格式，实际送达状态在任务推送后显示。
+- 「企业 Webhook」只接收主动勾选推送的任务结果。自动识别 [Slack Incoming Webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) 和[企业微信群机器人](https://developer.work.weixin.qq.com/document/path/91770)，按服务格式发送并核对回执，企业微信文本额外限制为 2048 字节。其他 HTTPS 域名接收 JSON `{"type":"xihe.task.result","id":"<UUID>","text":"…"}`，用 2xx 表示接收成功。完整 URL 按凭据处理，不跟随重定向，也不提供入站命令。
 - 普通聊天不会推送。手动和定时任务需单独勾选推送，结果可能包含引用的本地信息，发送前请评估接收范围。长回复仅推送前 1900 个字符和查看提示，完整结果保存在本机会话中。断开连接会停止后续推送。
 
 ## 本地模型进化
@@ -423,6 +472,10 @@ cargo build --locked --release -p xihe-app
 export XIHE_TEST_WORKER="$PWD/target/release/xihe-app"
 python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
 node scripts/ui.cjs
+XIHE_DEVICES_ONLY=1 node scripts/ui.cjs
+# 需要支持组播的局域网，使用临时工作空间验证真实发现和传输
+cargo test --locked -p xihe-app --lib live_mdns -- --ignored
+uv run scripts/push_gateway.py --self-test
 # 可选，用已配置的 PyTorch 环境验证工具样本训练、建议、灰度及回滚
 XIHE_TOOL_TEST=1 XIHE_EVOLUTION_PYTHON="$HOME/.local/share/xihe/evolution/bin/python3" HF_HUB_OFFLINE=1 ~/.local/share/xihe/evolution/bin/python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
 # 合成小模型的离线训练、验收、重启、推理、回滚和中断测试
