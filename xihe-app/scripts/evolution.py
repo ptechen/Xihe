@@ -16,7 +16,7 @@ from test_transformer import fixture
 def run(root):
     torch.set_num_threads(1)
     torch.manual_seed(10)
-    fixture(root / "demo", 16)
+    fixture(root / "demo", 16, warmup_system="You are a helpful assistant.")
     with (root / "approved.jsonl").open("w") as f:
         for n in range(180):
             color, answer = ("red", "R") if n % 2 else ("blue", "B")
