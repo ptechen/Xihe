@@ -96,6 +96,77 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MeshMore => "连接设置",
         TextKey::MeshNotice => "任务与收件通知",
         TextKey::MeshSend => "发送到设备",
+        TextKey::MeshJob => "发布电脑任务",
+        TextKey::MeshJobNotice => "任务通知",
+        TextKey::MeshJobHint => {
+            "电脑需单独授权。第一行填写目标，换行附资料。审批和验收会返回这里。"
+        }
+        TextKey::RemoteReject => "退回",
+        TextKey::RemoteAccept => "验收并学习",
+        TextKey::RemoteCancel => "取消任务",
+        TextKey::RemoteResume => "恢复执行",
+        TextKey::RemoteGrant => "授权远程任务",
+        TextKey::RemoteRevoke => "撤销远程任务",
+        TextKey::RemoteWarning => {
+            "允许该来源使用当前智能体的模型执行看板任务，并审批、验收自己的作业，可能产生模型费用。群内其他成员可能看到结果。仅授权本人控制的设备或账号。"
+        }
+        TextKey::PrimaryTarget => "设为推送目标",
+        TextKey::CurrentTarget => "推送目标",
+        TextKey::DeliveryTitle => "投递记录",
+        TextKey::ResendOnly => "仅重发结果",
+        TextKey::RetryConfirm => "请先核实对方尚未收到，重复推送可能导致对方收到两次。继续发送？",
+        TextKey::DeliveryUnknown => "送达未确认",
+        TextKey::DeliveryFailed => "投递失败",
+        TextKey::DeliverySent => "已送达",
+        TextKey::DeliveryQueued => "正在投递",
+        TextKey::SaveSecret => "保存到系统凭据库",
+        TextKey::ForgetSecret => "从凭据库移除",
+        TextKey::LoginStart => "登录系统时启动",
+        TextKey::KeepOpen => "此平台需要保持应用运行。",
+        TextKey::ProbeConnection => "测试模型",
+        TextKey::ProbeWarning => {
+            "发送最多四次短测试请求（含测试图片），可能产生费用。不会执行工具。"
+        }
+        TextKey::FallbackModel => "备用模型",
+        TextKey::FallbackHint => {
+            "纯文本请求临时失败时，只将本次问题发到备用模型，不含历史或记忆，可能额外计费。"
+        }
+        TextKey::OlderRooms => "加载更多会话",
+        TextKey::CronMode => "每周或自定义 Cron",
+        TextKey::ZoneName => "时区（留空使用本机时区）",
+        TextKey::NextThree => "预览后三次（本机时间）",
+        TextKey::HookWarning => {
+            "仅在本机开启，令牌可提交任务并产生模型费用。请保存一次性显示的请求示例。后台重启自动关闭。"
+        }
+        TextKey::HookOpen => "开启本机 Webhook",
+        TextKey::HookClose => "关闭本机 Webhook",
+        TextKey::DiagnoseNow => "工作区自检",
+        TextKey::ReadAnswer => "朗读 / 停止",
+        TextKey::ImageScope => "图片与本条消息发送给当前视觉模型，不带历史或工具",
+        TextKey::Dictation => "听写",
+        TextKey::DictateInfo => "系统语音服务可能联网处理音频。识别内容仅加入草稿。",
+        TextKey::VoiceUnavailable => "听写不可用，请检查权限或使用系统输入法听写。",
+        TextKey::AttachFile => "选择附件",
+        TextKey::AttachmentLimit => "支持 UTF-8 文档（48 KiB）或 PNG、JPEG 图片（384 KiB）",
+        TextKey::StopBranch => "停止该分支",
+        TextKey::CliMissing => "需安装 OpenClaw CLI",
+        TextKey::NodeMissing => "缺少 Node.js，插件可能无法运行",
+        TextKey::CliInstall => "通过 OpenClaw CLI 安装",
+        TextKey::NativeInstall => "支持本地安装",
+        TextKey::ReviewSteps => {
+            "\n整理以上资料，分配两位独立审核者分别检查事实依据和遗漏风险，列出证据、分歧与不确定项，汇总成待人工验收的草稿。"
+        }
+        TextKey::ReviewTemplate => "使用双人审核模板",
+        TextKey::GraphTitle => "依赖关系与验收统计",
+        TextKey::HasAdvice => "有经验建议",
+        TextKey::NoAdvice => "无经验建议",
+        TextKey::ObservedHint => {
+            "仅统计当前看板已验收或退回的作业。分组结果受任务难度影响，不能直接归因于学习。"
+        }
+        TextKey::RemoteSource => "远程来源",
+        TextKey::TextOnlyInstall => "无 CLI 时仅支持通过安全检查的单文件技能",
+        TextKey::MailPending => "待处理消息",
+        TextKey::ConfirmRecipient => "恢复后将发送给当前默认渠道。请确认已核对接收方。",
         TextKey::MeshAsk => "调用对方模型",
         TextKey::MeshReview => "请对方审批本机推理",
         TextKey::MeshWeb => "运行对方预设网页步骤",
@@ -490,7 +561,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         // center/board
         TextKey::BackgroundMode => "后台运行",
         TextKey::BackgroundEnabledHint => {
-            "退出桌面后继续调度。凭据和渠道保留在服务内存，直至关闭后台并退出。"
+            "退出桌面后继续调度。默认仅在本次运行保留凭据，可选用系统凭据库。"
         }
         TextKey::BackgroundDisabledHint => {
             "退出后停止服务。开启后，计划任务和看板可在本机登录期间继续执行。"
@@ -606,7 +677,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Unauthorized => "未授权",
         TextKey::MacDesktop => "macOS 桌面",
         TextKey::DesktopAuthorized => "已授权打开指定应用与新建草稿",
-        TextKey::ChannelScopeHint => "仅连接当前智能体和模型。切换模型或重启后台服务后需重新连接。",
+        TextKey::ChannelScopeHint => {
+            "每种渠道可连接一个接收方。可选用系统凭据库恢复。切换模型后请重新连接。"
+        }
         TextKey::DisconnectChannel => "断开渠道",
         TextKey::ConnectChannel => "连接渠道",
         TextKey::PrivateChatBotHint => "监听指定用户的私聊并回复，支持推送任务结果。",
@@ -852,7 +925,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::BackToLocal => "返回本机",
         TextKey::SearchClawHub => "搜索 ClawHub",
         TextKey::BrowseClawHub => "浏览 ClawHub",
-        TextKey::ClawHubCliRequired => "安装 ClawHub 扩展需要 OpenClaw CLI。",
+        TextKey::ClawHubCliRequired => {
+            "无 OpenClaw CLI 时仅可直接获取已通过安全检查的单文件 SKILL.md。"
+        }
         TextKey::LoadingClawHub => "正在加载 ClawHub…",
         TextKey::Retry => "重试",
         TextKey::LoadMore => "加载更多",
@@ -872,7 +947,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "仅在交互对话中显式调用。批准后在系统沙箱中执行，不自动安装依赖。"
         }
         TextKey::CheckUpdatesHint => {
-            "检查更新会从原来源获取副本。在线扩展使用本机 OpenClaw CLI，确认前保留当前版本。"
+            "检查更新会从原来源获取副本。多文件扩展使用本机 OpenClaw CLI，确认前保留当前版本。"
         }
         TextKey::Checking => "检查中…",
         TextKey::CheckUpdates => "检查更新",

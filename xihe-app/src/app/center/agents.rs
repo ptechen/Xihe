@@ -33,16 +33,64 @@ pub(super) fn tools(ui: Ui, c: Connections) -> impl IntoView {
     }
 }
 
+fn automation(ui: Ui) -> impl IntoView {
+    let info = ui.hook_info;
+    let active = move || {
+        ui.state
+            .with(|s| s.grants.iter().any(|g| g.route.starts_with("hook:")))
+    };
+    view! {
+        <div class="desk-entry">
+        <div class="desk-buttons">
+        <button on:click=move|_|spawn_local(async move{info.set(call::<String>(Request::Diagnose).await.unwrap_or_else(|e|e))})>{tr(TextKey::DiagnoseNow)}</button>
+        <button on:click=move|_|{
+            let enabled=!active();
+            if enabled&&!window().confirm_with_message(tr(TextKey::HookWarning)).unwrap_or(false){return}
+            let a=ui.current();spawn_local(async move{
+                match call::<Option<String>>(Request::Hook{agent:a.id,model:a.model,enabled}).await{
+                    Ok(v)=>{info.set(v.unwrap_or_default());if let Ok(s)=call::<Snapshot>(Request::Load).await{ui.state.set(s)}},
+                    Err(e)=>ui.error.set(e)
+                }
+            })
+        }>{move||tr(if active(){TextKey::HookClose}else{TextKey::HookOpen})}</button></div>
+        <Show when=move||!info.get().is_empty()><textarea rows=6 readonly prop:value=move||info.get()></textarea></Show>
+        </div>
+    }
+}
 pub(super) fn messages(ui: Ui) -> impl IntoView {
-    let linked = ui.connection();
+    let a = ui.current();
+    let (linked, deliveries) = ui.state.with(|s| {
+        (
+            s.channels
+                .iter()
+                .filter(|c| c.agent == a.id && c.model == a.model)
+                .cloned()
+                .collect::<Vec<_>>(),
+            s.deliveries.clone(),
+        )
+    });
     view! {
         <div class="desk-line"><div><h3>{icon("chat")}{tr(TextKey::Channels)}</h3><p>{tr(TextKey::ChannelScopeHint)}</p></div>
-        {if let Some(c)=linked{
-            view!{<button on:click=move|_|ui.apply(Request::Channel{agent:c.agent.clone(),model:c.model.clone(),service:"off".into(),secret:String::new(),chat:String::new()})>{tr(TextKey::DisconnectChannel)}</button>}.into_any()
-        }else{view!{<button class="on" on:click=move|_|ui.panel(Panel::Channel)>{tr(TextKey::ConnectChannel)}</button>}.into_any()}}</div>
-        { [("telegram","Telegram",tr(TextKey::PrivateChatBotHint)),("weixin",tr(TextKey::WechatIlink),tr(TextKey::WechatHint)),("feishu_app",tr(TextKey::FeishuApp),tr(TextKey::FeishuChatHint)),("feishu",tr(TextKey::FeishuGroupBot),tr(TextKey::DeliveryOnlyHint)),("webhook",tr(TextKey::Enterprise),tr(TextKey::EnterpriseHint))].into_iter().map(|(key,title,note)|{
-            let label=ui.connection().filter(|c|c.service==key).map(|c|i18n::message(&c.status)).unwrap_or_else(||tr(TextKey::Disconnected).into());
-            view!{<div class="desk-line"><div><h3>{title}</h3><p>{note}</p></div><small>{label}</small></div>}
+        <button class="on" on:click=move|_|ui.panel(Panel::Channel)>{tr(TextKey::ConnectChannel)}</button></div>
+        {automation(ui)}
+        {linked.iter().map(|c|{
+            let id=c.id.clone();
+            let primary=id.clone();
+            let control=matches!(c.service.as_str(),"weixin"|"telegram"|"feishu_app").then(||ui.grant_button(id.clone()));
+            view!{<section class="desk-entry"><h3>{c.service.clone()}</h3><p>{i18n::message(&c.status)}</p>
+                <div class="desk-buttons">
+                {control}{ui.remember_button(id.clone())}
+                <button disabled=c.primary on:click=move|_|ui.apply(Request::PrimaryChannel{id:primary.clone()})>{tr(if c.primary{TextKey::CurrentTarget}else{TextKey::PrimaryTarget})}</button>
+                <button on:click=move|_|ui.apply(Request::DisconnectChannel{id:id.clone()})>{tr(TextKey::DisconnectChannel)}</button></div></section>}
+        }).collect_view()}
+        { [("telegram","Telegram",tr(TextKey::PrivateChatBotHint)),("weixin",tr(TextKey::WechatIlink),tr(TextKey::WechatHint)),("feishu_app",tr(TextKey::FeishuApp),tr(TextKey::FeishuChatHint)),("feishu",tr(TextKey::FeishuGroupBot),tr(TextKey::DeliveryOnlyHint)),("webhook",tr(TextKey::Enterprise),tr(TextKey::EnterpriseHint))].into_iter().filter(|(k,_,_)|!linked.iter().any(|c|c.service==*k)).map(|(_,name,hint)|view!{<div class="desk-line"><div><h3>{name}</h3><p>{hint}</p></div><small>{tr(TextKey::Disconnected)}</small></div>}).collect_view()}
+        <h3>{tr(TextKey::DeliveryTitle)}</h3>
+        {deliveries.into_iter().filter(|d|linked.iter().any(|c|c.id==d.route)).map(|d|{
+            let state=match d.status.as_str(){"sent"=>TextKey::DeliverySent,"failed"=>TextKey::DeliveryFailed,"unknown"=>TextKey::DeliveryUnknown,_=>TextKey::DeliveryQueued};
+            view!{<div class="desk-line"><div><b>{d.service}" · "{tr(state)}</b><small>{i18n::local_time(d.created)}" · "{d.task}" · ×"{d.attempts}" "{d.receipt}</small></div>
+            {matches!(d.status.as_str(),"failed"|"unknown").then(||view!{<button on:click=move|_|{
+                if window().confirm_with_message(tr(TextKey::RetryConfirm)).unwrap_or(false){ui.apply(Request::RetryDelivery{id:d.id.clone()})}
+            }>{tr(TextKey::ResendOnly)}</button>})}</div>}
         }).collect_view()}
     }
 }

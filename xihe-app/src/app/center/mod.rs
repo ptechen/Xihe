@@ -39,12 +39,26 @@ impl Ui {
     pub(super) fn panel(self, panel: Panel) {
         self.edit(Edit::Center(panel));
     }
+    pub(super) fn grant_button(self, route: String) -> impl IntoView {
+        move || {
+            let enabled = self
+                .state
+                .with(|s| s.grants.iter().any(|g| g.route == route));
+            let id = route.clone();
+            view! {<button type="button" class:on=enabled disabled=move||self.pending.get() on:click=move|_|{
+                let a=self.current();
+                if enabled || window().confirm_with_message(tr(TextKey::RemoteWarning)).unwrap_or(false){
+                    self.apply(Request::Grant{target:RemoteGrant{route:id.clone(),agent:a.id,model:a.model},enabled:!enabled})
+                }
+            }>{tr(if enabled{TextKey::RemoteRevoke}else{TextKey::RemoteGrant})}</button>}
+        }
+    }
     fn connection(self) -> Option<ChannelInfo> {
         let a = self.current();
         self.state.with(|s| {
             s.channels
                 .iter()
-                .find(|c| c.agent == a.id && c.model == a.model)
+                .find(|c| c.agent == a.id && c.model == a.model && c.primary)
                 .cloned()
         })
     }
@@ -145,7 +159,10 @@ impl Ui {
             while visible() {
                 TimeoutFuture::new(4000).await;
                 if idle()
-                    && let Ok(s) = call::<Snapshot>(Request::Load).await
+                    && let Ok(Some(s)) = call::<Option<Snapshot>>(Request::Changes {
+                        revision: self.state.with_untracked(|s| s.revision),
+                    })
+                    .await
                     && idle()
                     && self.state.with_untracked(|old| *old != s)
                 {

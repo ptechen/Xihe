@@ -29,6 +29,78 @@ impl Model {
         }
         Ok(local)
     }
+    pub(crate) fn gateway(&self) -> bool {
+        self.name.starts_with("openclaw:")
+            || self.name.starts_with("openclaw/")
+            || self.base.contains(":18789")
+    }
+    pub(crate) async fn probe(&self, key: Option<String>) -> Result<serde_json::Value> {
+        use futures::StreamExt;
+        use xihe_ecs_agent::agent_llm::{GenerationRequest, ToolDescriptor};
+        if self.needs_key && key.is_none() {
+            return Err("请先补充模型凭据".into());
+        }
+        let client = self.client(key.clone())?;
+        let text = GenerationRequest::new(&self.name)
+            .with_user("Reply only OK")
+            .with_max_tokens(32);
+        let result = client.generate(&text).await.map_err(describe)?;
+        super::check_finish(result.finish_reason, false)?;
+        if result.content.trim().is_empty() {
+            return Err("模型没有返回文本".into());
+        }
+        let mut streaming = false;
+        if let Ok(mut stream) = client.stream(&text).await {
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(c) if !c.text.is_empty() => {
+                        streaming = true;
+                        break;
+                    }
+                    Err(_) => break,
+                    _ => {}
+                }
+            }
+        }
+        let tools = if self.gateway() {
+            false
+        } else {
+            let probe = GenerationRequest::new(&self.name)
+                .with_user("Call the xihe_probe tool once.")
+                .with_tool(ToolDescriptor::new(
+                    "xihe_probe",
+                    "Check client compatibility",
+                ))
+                .with_max_tokens(96);
+            client
+                .generate(&probe)
+                .await
+                .is_ok_and(|a| a.tool_calls.iter().any(|t| t.name == "xihe_probe"))
+        };
+        let vision = if self.anthropic || self.gateway() {
+            false
+        } else {
+            let probe = super::Advisor {
+                agent: Default::default(),
+                model: self.clone(),
+                key,
+                system: "Read the provided image.".into(),
+                execution: None,
+            };
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let encoded = STANDARD.encode(include_bytes!("../../icons/32x32.png"));
+            probe
+                .vision(&crate::shared::device::Content {
+                    kind: crate::shared::device::Kind::Ask,
+                    text: "Reply only OK.".into(),
+                    image: format!("data:image/png;base64,{encoded}"),
+                    ..Default::default()
+                })
+                .await
+                .is_ok()
+        };
+        Ok(serde_json::json!([streaming, tools, vision]))
+    }
     pub fn client(&self, key: Option<String>) -> Result<ChatClient> {
         let local = self.validate()?;
         let timeout = Duration::from_secs(90);

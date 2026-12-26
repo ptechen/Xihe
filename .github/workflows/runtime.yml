@@ -1,7 +1,6 @@
 name: Runtime checks
 on:
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -63,9 +62,11 @@ jobs:
           export XIHE_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
           export XIHE_TEST_WORKER="$PWD/target/release/xihe-app"
           python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
+          python3 -B scripts/remote_jobs.py "$XIHE_TEST_WORKER"
           node scripts/ui.cjs
           XIHE_DEVICES_ONLY=1 node scripts/ui.cjs
           cargo test --locked -p xihe-app --lib browser_recipe -- --ignored
+          cargo test --locked -p xihe-app --lib chat_board_flow -- --ignored
   native-host:
     runs-on: ubuntu-latest
     timeout-minutes: 20

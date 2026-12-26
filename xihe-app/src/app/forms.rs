@@ -147,6 +147,7 @@ pub(super) fn Manage(ui: Ui) -> impl IntoView {
                         <button class="get" on:click=move|_|ui.edit(Edit::Model(edit.clone()))>{icon("tune")}{if locked{tr(TextKey::EnterCredentials)}else{tr(TextKey::Settings)}}</button>
                       </div>
                       <p class="clamp">{m.base}</p>
+                      <div class="desk-buttons">{model_check(ui,m.id.clone())}{m.needs_key.then(||ui.remember_button(m.id.clone()))}</div>
                       <div class="actions"><div class="grow"><small>{if locked{tr(TextKey::ReenterCredentials)}else if m.stream{tr(TextKey::Streaming)}else{tr(TextKey::FullReplies)}}</small></div>
                         {local.then(||view!{<button class="bindings evolve-link" class:enabled=enabled
                             aria-label=tr(TextKey::LocalModelEvolution) on:click=move|_|ui.open_evolution(model.clone(),enabled)>
@@ -207,10 +208,35 @@ fn agent_form(ui: Ui, a: Agent) -> impl IntoView {
         </form>
     }
 }
+fn model_check(ui: Ui, id: String) -> impl IntoView {
+    let label = RwSignal::new(String::new());
+    let running = RwSignal::new(false);
+    view! {<button disabled=move||running.get() on:click=move|_|{
+        if !window().confirm_with_message(tr(TextKey::ProbeWarning)).unwrap_or(false){return}
+        running.set(true);
+        let id=id.clone();
+        spawn_local(async move{
+            match call::<[bool;3]>(Request::CheckModel{id}).await{
+                Ok([stream,tools,vision])=>{label.try_set(format!("✓ · SSE {} · tools {} · image {}",if stream{"✓"}else{"?"},if tools{"✓"}else{"?"},if vision{"✓"}else{"?"}));}
+                Err(e)=>ui.error.set(e)
+            }
+            running.try_set(false);
+        })
+    }>{tr(TextKey::ProbeConnection)}</button><small>{move||label.get()}</small>}
+}
 fn model_form(ui: Ui, m: Model) -> impl IntoView {
     let window = RwSignal::new(m.context_tokens);
     let reserve = RwSignal::new(m.output_tokens);
     let fixed = !m.id.is_empty();
+    let fallback = RwSignal::new(m.fallback.clone());
+    let options = ui.state.with_untracked(|s| {
+        s.data
+            .models
+            .iter()
+            .filter(|other| other.id != m.id && !other.is_gateway())
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     let gateway = RwSignal::new(m.is_gateway());
     let gw = "http://127.0.0.1:18789/v1";
     let name = RwSignal::new(m.name);
@@ -224,7 +250,7 @@ fn model_form(ui: Ui, m: Model) -> impl IntoView {
     let token_value = |n: u32| if n > 0 { n.to_string() } else { String::new() };
     view! {
       <form autocomplete="off" on:submit=move|e|{
-        e.prevent_default();ui.apply(Request::SaveModel{model:Model{id:m.id.clone(),name:name.get_untracked(),base:base.get_untracked(),anthropic:anthropic.get_untracked(),bearer:anthropic.get_untracked()&&bearer.get_untracked(),stream:stream.get_untracked(),context_tokens:window.get_untracked(),output_tokens:reserve.get_untracked(),needs_key:false},key:key.get_untracked()})
+        e.prevent_default();ui.apply(Request::SaveModel{model:Model{id:m.id.clone(),fallback:if gateway.get_untracked(){String::new()}else{fallback.get_untracked()},name:name.get_untracked(),base:base.get_untracked(),anthropic:anthropic.get_untracked(),bearer:anthropic.get_untracked()&&bearer.get_untracked(),stream:stream.get_untracked(),context_tokens:window.get_untracked(),output_tokens:reserve.get_untracked(),needs_key:false},key:key.get_untracked()})
       }>
         <label>{tr(TextKey::Protocol)}<select disabled=fixed on:change=move|e|{
             let choice=event_target_value(&e);
@@ -253,6 +279,12 @@ fn model_form(ui: Ui, m: Model) -> impl IntoView {
              on:input=move|e|reserve.set(event_target_value(&e).parse().unwrap_or_default())/></label>
           <small>{tr(TextKey::TokenBudgetHint)}</small>
         </details>
+        {(!options.is_empty()).then(||view!{
+            <label>{tr(TextKey::FallbackModel)}<select disabled=move||gateway.get() prop:value=move||fallback.get() on:change=move|e|fallback.set(event_target_value(&e))>
+            <option value="">"—"</option>
+            {options.into_iter().map(|o|view!{<option value=o.id>{o.name}</option>}).collect_view()}</select></label>
+            <small>{tr(TextKey::FallbackHint)}</small>
+        })}
         {save(ui,tr(TextKey::SaveModel))}
       </form>
     }

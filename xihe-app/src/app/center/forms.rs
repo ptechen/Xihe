@@ -34,6 +34,31 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
     let timed = RwSignal::new(false);
     let frequency = RwSignal::new(String::from("interval"));
     let clock = RwSignal::new(String::from("09:00"));
+    let zone = RwSignal::new(String::new());
+    let cron = RwSignal::new("0 9 * * MON".to_string());
+    let preview = RwSignal::new(String::new());
+    let rule = move || {
+        let value = clock.get_untracked();
+        let mode = frequency.get_untracked();
+        let (hour, minute) = value
+            .split_once(':')
+            .and_then(|(h, m)| Some((h.parse().ok()?, m.parse().ok()?)))?;
+        let cron = if mode == "cron" {
+            cron.get_untracked().trim().to_string()
+        } else {
+            String::new()
+        };
+        if mode == "cron" && cron.is_empty() {
+            return None;
+        }
+        Some(Calendar {
+            hour,
+            minute,
+            weekdays: mode == "weekdays",
+            timezone: zone.get_untracked(),
+            cron,
+        })
+    };
     let delay = RwSignal::new(10);
     let minutes = RwSignal::new(0);
     let deliver = RwSignal::new(false);
@@ -53,6 +78,11 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
             })
             .collect::<Vec<_>>()
     });
+    let reviewers = profiles
+        .iter()
+        .take(2)
+        .map(|v| v.0.clone())
+        .collect::<Vec<_>>();
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
@@ -60,24 +90,29 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
             if timed.get_untracked(){
                 let (calendar, delay, minutes) = match frequency.get_untracked().as_str() {
                     "interval" => (None,delay.get_untracked(),minutes.get_untracked()),
-                    mode => {
-                        let value=clock.get_untracked();
-                        let Some((hour,minute))=value.split_once(':').and_then(|(h,m)| Some((h.parse().ok()?,m.parse().ok()?))) else {
+                    _ => {
+                        let Some(calendar)=rule() else {
                             ui.error.set(tr(TextKey::InvalidRunTime).into()); return;
                         };
-                        (Some(Calendar{hour,minute,weekdays:mode=="weekdays"}),1,0)
+                        (Some(calendar),1,0)
                     }
                 };
                 ui.desk(DeskAction::Schedule{plan,calendar,delay,minutes})
             }
             else{ui.run_plan(plan)}
         }>
-            <label>{tr(TextKey::TaskContent)}<textarea rows=4 required placeholder=tr(TextKey::TaskPlaceholder) on:input=move|e|text.set(event_target_value(&e))></textarea></label>
+            <label>{tr(TextKey::TaskContent)}<textarea rows=4 required prop:value=move||text.get() placeholder=tr(TextKey::TaskPlaceholder) on:input=move|e|text.set(event_target_value(&e))></textarea></label>
             {(!profiles.is_empty()).then(||view!{
                 <div class="desk-choices"><b>{tr(TextKey::OptionalCollaborators)}</b>
-                {profiles.into_iter().map(|(key,label)|view!{<label class="inline"><input type="checkbox" on:change=move|ev|peers.update(|ids|{
+                {(reviewers.len()==2).then(||view!{
+                    <button type="button" on:click=move|_|{
+                        peers.set(reviewers.clone());execute.set(false);deliver.set(false);
+                        text.update(|t|t.push_str(tr(TextKey::ReviewSteps)));
+                    }>{tr(TextKey::ReviewTemplate)}</button>
+                })}
+                {profiles.into_iter().map(|(key,label)|{let value=key.clone();view!{<label class="inline"><input type="checkbox" prop:checked=move||peers.with(|v|v.contains(&value)) on:change=move|ev|peers.update(|ids|{
                     if event_target_checked(&ev){ids.push(key.clone())}else{ids.retain(|v|*v!=key)}
-                })/>{label}</label>}).collect_view()}
+                })/>{label}</label>}}).collect_view()}
                 <small>{tr(TextKey::CollaboratorLimitHint)}</small>
                 <Show when=move||!timed.get()&&!peers.get().is_empty()>
                 <label class="inline"><input type="checkbox" prop:checked=move||execute.get() on:change=move|e|execute.set(event_target_checked(&e))/>{tr(TextKey::AllowCollaboratorTools)}</label>
@@ -90,18 +125,27 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
                     <select prop:value=move||frequency.get() on:change=move|e|frequency.set(event_target_value(&e))>
                       <option value="interval">{tr(TextKey::CalendarInterval)}</option>
                       <option value="daily">{tr(TextKey::CalendarDaily)}</option>
-                      <option value="weekdays">{tr(TextKey::CalendarWeekdays)}</option>
+                      <option value="cron">{tr(TextKey::CronMode)}</option><option value="weekdays">{tr(TextKey::CalendarWeekdays)}</option>
                     </select>
                 </label>
                 <Show when=move||frequency.get()=="interval" fallback=move||view!{
-                    <label>{tr(TextKey::CalendarTime)}<input type="time" required prop:value=move||clock.get() on:input=move|e|clock.set(event_target_value(&e))/></label>
+                    <Show when=move||frequency.get()=="cron" fallback=move||view!{
+                    <label>{tr(TextKey::CalendarTime)}<input type="time" required prop:value=move||clock.get() on:input=move|e|clock.set(event_target_value(&e))/></label>}>
+                      <label>"Cron · 0 9 * * MON"<input required maxlength=128 prop:value=move||cron.get() on:input=move|e|cron.set(event_target_value(&e))/></label>
+                    </Show>
+                    <label>{tr(TextKey::ZoneName)}<input placeholder="Asia/Shanghai" prop:value=move||zone.get() on:input=move|e|zone.set(event_target_value(&e))/></label>
+                    <button type="button" on:click=move|_|{
+                        if let Some(calendar)=rule(){spawn_local(async move{
+                            preview.set(call::<Vec<u64>>(Request::PreviewSchedule{calendar}).await.map(|ts|ts.into_iter().map(i18n::local_time).collect::<Vec<_>>().join(" · ")).unwrap_or_else(|e|e))
+                        })}
+                    }>{tr(TextKey::NextThree)}</button><small>{move||preview.get()}</small>
                 }>
                 <label>{tr(TextKey::InitialDelay)}<input type="number" min="1" max="525600" required prop:value=delay.get_untracked().to_string() on:input=move|e|delay.set(event_target_value(&e).parse().unwrap_or_default())/></label>
                 <label>{tr(TextKey::RepeatInterval)}<input type="number" min="0" max="525600" required prop:value=minutes.get_untracked().to_string() on:input=move|e|minutes.set(event_target_value(&e).parse().unwrap_or_default())/></label>
                 </Show>
                 <small>{tr(TextKey::SchedulePermissionsHint)}</small>
             </Show>
-            {ui.connection().map(|c|view!{<label class="inline"><input type="checkbox" on:change=move|e|deliver.set(event_target_checked(&e))/>{tr(FormatKey::DeliverToChannel(&c.service))}</label>})}
+            {ui.connection().map(|c|view!{<label class="inline"><input type="checkbox" prop:checked=move||deliver.get() on:change=move|e|deliver.set(event_target_checked(&e))/>{tr(FormatKey::DeliverToChannel(&c.service))}</label>})}
             <button class="primary save" disabled=move||ui.pending.get()>{move||if timed.get(){tr(TextKey::SaveSchedule)}else{tr(TextKey::RunNow)}}</button>
         </form>
     }
@@ -125,6 +169,7 @@ pub(super) fn connect(ui: Ui) -> impl IntoView {
             <small>{tr(TextKey::DeviceAuthorizationHint)}</small>
             <label>{tr(TextKey::AllowedPages)}<input placeholder="https://example.com/" prop:value=page.get_untracked() on:input=move|e|page.set(event_target_value(&e))/></label>
             <Show when=move||!page.get().is_empty()>
+                <small>"read · snapshot · screenshot · fill · click · click_if_visible · wait"</small>
                 <label>{tr(TextKey::BrowserSteps)}<textarea rows=3 placeholder=r#"[{"op":"read","selector":"body"}]"# prop:value=steps.get_untracked() on:input=move|e|steps.set(event_target_value(&e))></textarea></label>
                 <small>{tr(TextKey::BrowserStepsHint)}</small>
             </Show>
@@ -237,9 +282,17 @@ pub(super) fn evaluate(ui: Ui) -> impl IntoView {
               let before=items.iter().filter(|v|v.baseline).count();
               let after=items.iter().filter(|v|v.guided).count();
               let lost=items.iter().filter(|v|v.baseline&&!v.guided).count();
+              let cost=|i:usize,passed:usize|{
+                  let tokens=items.iter().map(|v|v.tokens[i]).sum::<u64>();
+                  let ms=items.iter().map(|v|v.millis[i]).sum::<u64>();
+                  let per=tokens.checked_div(passed as u64).map(|x|x.to_string()).unwrap_or_else(||"—".into());
+                  format!("{tokens} tokens · {ms} ms · {per} tokens/✓")
+              };
+              let spend=format!("{} → {}",cost(0,before),cost(1,after));
               (total>0).then(||view!{
+                  <small>{spend}</small>
                   <strong>{tr(FormatKey::EvaluationScore { before, total, after, lost })}</strong>
-                  {items.into_iter().map(|r|view!{<details class="consult"><summary>{r.question}</summary><p>{tr(FormatKey::EvaluationAnswers { before: &r.before, after: &r.after, references: &r.recalled.join(tr(TextKey::ListSeparator)) })}</p></details>}).collect_view()}
+                  {items.into_iter().map(|r|view!{<details class="consult"><summary>{if r.baseline&&!r.guided{"↓ "}else{""}}{r.question}</summary><p>{tr(FormatKey::EvaluationAnswers { before: &r.before, after: &r.after, references: &r.recalled.join(tr(TextKey::ListSeparator)) })}</p></details>}).collect_view()}
               })
           }}
         </form>

@@ -3,7 +3,9 @@ use crate::tests::{read_request, send_and_wait};
 use std::time::Duration;
 use tokio::{io::AsyncWriteExt, task::JoinHandle};
 
-async fn fixture(replies: Vec<&'static str>) -> (tempfile::TempDir, JoinHandle<Vec<Value>>) {
+pub(super) async fn fixture(
+    replies: Vec<&'static str>,
+) -> (tempfile::TempDir, JoinHandle<Vec<Value>>) {
     let dir = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     fs::write(dir.path().join("library.json"), json!({
@@ -177,7 +179,7 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
     host.tick().unwrap();
     let calls = server.await.unwrap();
     for _ in 0..100 {
-        if host.lock().unwrap().running.is_empty() {
+        if host.lock().unwrap().running.is_empty() && Arc::strong_count(&host) == 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -686,7 +688,7 @@ async fn incoming_and_peer_roles_exclude_private_documents() {
             text: "普通消息".into(),
             ..Default::default()
         },
-        Origin::Incoming("m".into(), "mock".into()),
+        Origin::Incoming("m".into(), "mock".into(), String::new()),
     )
     .unwrap();
     for _ in 0..200 {
@@ -1010,4 +1012,77 @@ async fn isolated_scene_excludes_history_memory_skills_and_learning() {
     assert!(resumed.contains("保密前文") && resumed.contains("隐藏资料"));
     assert!(!resumed.contains("当前问题") && !resumed.contains("独立答复"));
     assert!(requests[2].get("tools").is_none());
+}
+
+#[tokio::test]
+async fn fallback_is_bounded_and_sends_only_the_current_question() {
+    let (dir, server) = fixture(vec!["fallback answer"]).await;
+    let host = open(&dir);
+    let primary = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    {
+        let mut state = host.lock().unwrap();
+        let data = &mut state.saved.data;
+        let mut backup = data.models[0].clone();
+        backup.id = "backup".into();
+        data.models[0].base = format!("http://{}/v1", primary.local_addr().unwrap());
+        data.models[0].fallback = backup.id.clone();
+        data.models.push(backup);
+    }
+    let failures = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut socket, _) = primary.accept().await.unwrap();
+            let _ = read_request(&mut socket).await;
+            socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+        }
+    });
+    send_and_wait(&host, "main", "only this").await;
+    failures.await.unwrap();
+    let request = server.await.unwrap().remove(0);
+    assert_eq!(request["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(request["messages"][0]["content"], "only this");
+    let s = host.lock().unwrap();
+    let turn = &s.saved.data.rooms[0].turns[0];
+    assert_eq!(turn.model, "backup");
+    assert_eq!(turn.answer, "fallback answer");
+    assert!(turn.experience.is_none());
+}
+
+#[tokio::test]
+async fn image_chat_isolated_and_retained() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let (dir, server) = fixture(vec!["seen"]).await;
+    let host = open(&dir);
+    let image = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(include_bytes!("../../icons/32x32.png"))
+    );
+    let request = |image| Request::Vision {
+        agent: "main".into(),
+        room: String::new(),
+        text: "describe".into(),
+        image,
+    };
+    assert!(
+        host.dispatch(request("https://example.invalid".into()))
+            .await
+            .is_err()
+    );
+    host.dispatch(request(image.clone())).await.unwrap();
+    let payload = server.await.unwrap().remove(0);
+    assert_eq!(
+        payload["messages"][1]["content"][1]["image_url"]["url"],
+        image
+    );
+    assert!(payload["tools"].is_null());
+    for _ in 0..100 {
+        if host.lock().unwrap().running.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let s = host.lock().unwrap();
+    let turn = &s.saved.data.rooms[0].turns[0];
+    assert_eq!(turn.media[0].mime, "image/png");
+    assert_eq!(turn.answer, "seen");
+    assert!(turn.experience.is_none());
 }

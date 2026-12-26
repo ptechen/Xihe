@@ -55,6 +55,8 @@ impl Link {
             {move||peers.get().into_iter().map(|peer|{
                 let id=peer.id.clone();
                 let edit=peer.clone();
+                let route=format!("device:{}",peer.id);
+                let grant=peer.tasks.then(||self.ui.grant_button(route));
                 view!{
                     <details class="mesh-peer">
                         <summary>{icon("devices")}<strong>{peer.name}</strong>
@@ -67,6 +69,7 @@ impl Link {
                                 <small>{tr(if peer.tasks{MeshTasks}else{MeshShare})}</small>
                                 <code>{peer.id}</code>
                             </div>
+                            {grant}
                             <button type="button" on:click=move|_|form.fill(edit.clone(),true)>{tr(MeshEditPeer)}</button>
                             <button type="button" class="remove-peer" on:click=move|_|{
                                 if window().confirm_with_message(tr(MeshConfirm)).unwrap_or(false){

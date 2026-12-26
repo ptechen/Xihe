@@ -9,6 +9,10 @@ pub(crate) struct Advisor {
 }
 impl Advisor {
     pub async fn ask(&self, system: &str, text: String) -> Result<String> {
+        self.measure(system, text).await.map(|r| r.0)
+    }
+    pub(crate) async fn measure(&self, system: &str, text: String) -> Result<(String, u64, u64)> {
+        let start = std::time::Instant::now();
         let client = self.model.client(self.key.clone())?;
         let mut req = GenerationRequest::new(&self.model.name)
             .with_system(system.to_owned())
@@ -19,7 +23,11 @@ impl Advisor {
         if answer.content.trim().is_empty() || !answer.tool_calls.is_empty() {
             return Err("协作模型未返回有效文本".into());
         }
-        Ok(answer.content)
+        Ok((
+            answer.content,
+            answer.usage.prompt_tokens as u64 + answer.usage.completion_tokens as u64,
+            start.elapsed().as_millis() as u64,
+        ))
     }
 }
 
@@ -120,8 +128,17 @@ impl Job {
             }
             branch.status = BranchStatus::Running;
             let assignment = branch.assignment.clone();
+            let id = branch.peer.clone();
+            let (tx, rx) = oneshot::channel();
+            if self.can_retry_team {
+                self.branches.lock().unwrap().insert(id.clone(), tx);
+            }
             pending.push(async move {
-                let result = peer.contribute(text, &assignment, &self.market).await;
+                let result = tokio::select! {
+                    result=peer.contribute(text,&assignment,&self.market)=>Some(result),
+                    Ok(())=rx, if self.can_retry_team=>None,
+                };
+                self.branches.lock().unwrap().remove(&id);
                 (index, result)
             });
         }
@@ -130,12 +147,16 @@ impl Job {
             let mut turn = self.progress.lock().unwrap();
             let branch = &mut turn.consulted[index];
             match result {
-                Ok((reply, tools)) => {
+                Some(Ok((reply, tools))) => {
                     branch.reply = reply.chars().take(6000).collect();
                     branch.tools = tools;
                     branch.status = BranchStatus::Completed;
                 }
-                Err(_) => branch.status = BranchStatus::Failed,
+                Some(Err(message)) => {
+                    branch.status = BranchStatus::Failed;
+                    branch.reply = message
+                }
+                None => branch.status = BranchStatus::Interrupted,
             }
             turn.trace.push(RunEvent::Branch {
                 index,

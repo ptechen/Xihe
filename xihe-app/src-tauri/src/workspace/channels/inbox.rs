@@ -2,7 +2,7 @@
 //! grant itself the desktop's memory, history, tools, adapters or task API.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::collections::VecDeque;
+
 use tokio::sync::Mutex as AsyncMutex;
 
 const FEISHU: &str = "https://open.feishu.cn/open-apis";
@@ -20,6 +20,7 @@ struct Text {
     id: String,
     body: String,
     context: String,
+    topic: String,
 }
 
 pub(super) fn valid(service: &str, secret: &str, address: &str) -> bool {
@@ -152,6 +153,7 @@ impl Channel {
             Text {
                 id: item["message_id"].as_u64()?.to_string(),
                 body: message["text_item"]["text"].as_str()?.trim().to_owned(),
+                topic: String::new(),
                 context: item["context_token"].as_str()?.to_owned(),
             }
         } else {
@@ -169,6 +171,7 @@ impl Channel {
             Text {
                 id: item["message_id"].as_str()?.to_owned(),
                 body: body["text"].as_str()?.trim().to_owned(),
+                topic: item["thread_id"].as_str().unwrap_or_default().into(),
                 context: String::new(),
             }
         };
@@ -218,26 +221,48 @@ impl Channel {
         };
         Ok(v["data"]["items"].as_array().cloned().unwrap_or_default())
     }
-    pub(super) async fn send_text(&self, text: String) -> Result<Value> {
+    pub(super) async fn send_text(
+        &self,
+        text: String,
+        reference: &str,
+        reply: Option<&str>,
+    ) -> Result<Value> {
         if self.info.service == "weixin" {
             let context = self.session.context.lock().map_err(|_| "会话失效")?.clone();
             if context.is_empty() {
                 return Err("请先私聊机器人".into());
             }
-            return self.ilink("sendmessage",json!({"msg":{"from_user_id":"","to_user_id":self.address,
-                "client_id":Uuid::new_v4().to_string(),"message_type":2,"message_state":2,"context_token":context,
-                "item_list":[{"type":1,"text_item":{"text":text}}]}})).await;
+            return self
+                .ilink(
+                    "sendmessage",
+                    json!({"msg":{"from_user_id":"","to_user_id":self.address,
+                "client_id":reference,"message_type":2,"message_state":2,"context_token":context,
+                "item_list":[{"type":1,"text_item":{"text":text}}]}}),
+                )
+                .await;
         }
         let (chat, _) = self.address.split_once(':').ok_or("会话无效")?;
+        let mut data =
+            json!({"msg_type":"text","content":json!({"text":text}).to_string(),"uuid":reference});
+        let endpoint = self.endpoint(FEISHU);
+        let url = if let Some(parent) = reply.filter(|s| !s.is_empty()) {
+            if !parent
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            {
+                return Err("话题消息标识无效".into());
+            }
+            data["reply_in_thread"] = json!(true);
+            format!("{endpoint}/im/v1/messages/{parent}/reply")
+        } else {
+            data["receive_id"] = json!(chat);
+            format!("{endpoint}/im/v1/messages?receive_id_type=chat_id")
+        };
         let v = json_response(
             self.http
-                .post(format!(
-                    "{}/im/v1/messages?receive_id_type=chat_id",
-                    self.endpoint(FEISHU)
-                ))
+                .post(url)
                 .bearer_auth(self.tenant().await?)
-                .json(&json!({"receive_id":chat,"msg_type":"text",
-                "content":json!({"text":text}).to_string(),"uuid":Uuid::new_v4().to_string()})),
+                .json(&data),
         )
         .await?;
         if v["code"] != 0 {
@@ -248,14 +273,14 @@ impl Channel {
     pub(super) async fn inbox(self, workspace: std::sync::Weak<Workspace>) {
         let mut cancel = self.cancel.subscribe();
         let mut cursor = String::new();
-        let mut seen = VecDeque::new();
-        let mut after = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let Some(since) = workspace.upgrade().and_then(|ws| ws.since(&self).ok()) else {
+            return;
+        };
+        let mut after = since * 1000;
         let mut watermark = after;
         let wx = self.info.service == "weixin";
         while !*cancel.borrow_and_update() {
+            let previous = cursor.clone();
             let result =
                 tokio::select! {_=cancel.changed()=>break,v=self.fetch(&mut cursor,after)=>v};
             let Some(host) = workspace.upgrade() else {
@@ -272,6 +297,7 @@ impl Channel {
                 }
                 Ok(items) => {
                     host.channel_status(&self, "正在监听指定会话");
+                    let mut committed = true;
                     for item in items {
                         if !wx
                             && let Some(t) = item["create_time"]
@@ -283,36 +309,26 @@ impl Channel {
                         let Some(msg) = self.parse_message(&item, after) else {
                             continue;
                         };
-                        if seen.contains(&msg.id) {
-                            continue;
-                        }
-                        seen.push_back(msg.id);
-                        if seen.len() > 1024 {
-                            seen.pop_front();
-                        }
                         if wx && let Ok(mut context) = self.session.context.lock() {
                             *context = msg.context;
                         }
-                        let plan = Plan {
-                            text: msg.body,
-                            deliver: true,
-                            ..Default::default()
-                        };
-                        let Ok(Value::String(room)) = host.start(
-                            self.info.agent.clone(),
-                            String::new(),
-                            plan,
-                            Origin::Incoming(self.info.model.clone(), self.id.clone()),
-                        ) else {
-                            host.channel_status(&self, "入站任务未启动，请检查模型连接");
-                            continue;
-                        };
-                        while host.lock().is_ok_and(|s| s.running.contains_key(&room)) {
-                            tokio::select! {_=cancel.changed()=>return,_=tokio::time::sleep(Duration::from_millis(150))=>{}}
+                        if host.receive(&self, &msg.id, &msg.body, &msg.topic).is_err() {
+                            committed = false;
+                            break;
                         }
                     }
-                    if !wx && cursor.is_empty() {
+                    if !committed {
+                        cursor = previous;
+                        host.channel_status(&self, "接收失败，稍后重试");
+                        5
+                    } else if !wx && cursor.is_empty() {
                         after = watermark;
+                        let _ = host.query(|db| {
+                            db.execute(
+                                "UPDATE cursors SET since=max(since,?) WHERE route=?",
+                                rusqlite::params![after / 1000, self.id],
+                            )
+                        });
                         5
                     } else {
                         1
@@ -374,6 +390,7 @@ async fn local_protocol_round_trip() {
             json!({"code":0,"data":{"items":[{"message_id":"m1","chat_id":"oc_chat","sender":{"sender_type":"user","id":"ou_user"},
                 "create_time":"42","msg_type":"text","body":{"content":"{\"text\":\"ping\"}"}}]}}),
             json!({"code":0,"data":{"message_id":"success"}}),
+            json!({"code":0,"data":{"message_id":"thread-reply"}}),
         ] {
             let (socket, _) = mock.accept().await.unwrap();
             let mut reader = BufReader::new(socket);
@@ -427,7 +444,12 @@ async fn local_protocol_round_trip() {
             assert_eq!(cursor, "position");
         }
         *c.session.context.lock().unwrap() = msg.context;
-        c.send_text("reply".into()).await.unwrap();
+        c.send_text("reply".into(), "fixture", None).await.unwrap();
+        if service == "feishu_app" {
+            c.send_text("thread".into(), "stable", Some("om_test"))
+                .await
+                .unwrap();
+        }
     }
     let data = job.await.unwrap();
     assert!(data[0].0.starts_with("POST /getupdates "));
@@ -443,4 +465,7 @@ async fn local_protocol_round_trip() {
     assert!(data[3].0.contains("container_id=oc_chat"));
     assert!(data[4].0.contains("Bearer tenant-fixture"));
     assert_eq!(data[4].1["receive_id"], "oc_chat");
+    assert!(data[5].0.starts_with("POST /im/v1/messages/om_test/reply "));
+    assert_eq!(data[5].1["reply_in_thread"], true);
+    assert_eq!(data[5].1["uuid"], "stable");
 }

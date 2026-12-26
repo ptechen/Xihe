@@ -1,3 +1,4 @@
+mod attachments;
 mod center;
 mod chat;
 mod devices;
@@ -94,6 +95,8 @@ struct Ui {
     agent: RwSignal<String>,
     room: RwSignal<String>,
     draft: RwSignal<String>,
+    image: RwSignal<String>,
+    hook_info: RwSignal<String>,
     error: RwSignal<String>,
     mobile: RwSignal<bool>,
     pending: RwSignal<bool>,
@@ -116,6 +119,13 @@ impl Ui {
         self.state
             .with(|s| s.data.models.iter().find(|m| m.id == id).cloned())
     }
+    fn remember_button(self, id: String) -> impl IntoView + use<> {
+        let remembered = self.state.with(|s| s.remembered.contains(&id));
+        self.state.with(|s|s.desktop).then(||view!{
+            <button type="button" class:on=remembered on:click=move|_|self.apply(Request::Remember{id:id.clone(),enabled:!remembered})>
+            {tr(if remembered{TextKey::ForgetSecret}else{TextKey::SaveSecret})}</button>
+        })
+    }
     fn toggle(self, menu: Menu) {
         self.menu
             .update(|current| *current = if *current == menu { Menu::Closed } else { menu });
@@ -125,7 +135,30 @@ impl Ui {
         self.error.set(String::new());
         self.dialog.set(e);
     }
+    fn hydrate(self, id: String) {
+        if !self.state.with_untracked(|s| s.archived.contains(&id)) {
+            return;
+        }
+        let revision = self.state.with_untracked(|s| s.revision);
+        spawn_local(async move {
+            match call::<Vec<Room>>(Request::RoomPage { ids: vec![id] }).await {
+                Ok(rooms) => self.state.update(|s| {
+                    if s.revision != revision {
+                        return;
+                    }
+                    for room in rooms {
+                        if let Some(r) = s.data.rooms.iter_mut().find(|r| r.id == room.id) {
+                            s.archived.retain(|id| *id != room.id);
+                            *r = room;
+                        }
+                    }
+                }),
+                Err(e) => self.error.set(e),
+            }
+        });
+    }
     fn open(self, id: String, agent: String) {
+        self.hydrate(id.clone());
         self.agent.set(agent);
         if self.state.with_untracked(|s| s.busy.contains(&id)) {
             self.watch(id.clone());
@@ -133,6 +166,7 @@ impl Ui {
         self.room.set(id.clone());
         self.live.set(None);
         self.draft.set(String::new());
+        self.image.set(String::new());
         self.goto(Route::Chat);
         scroll();
     }
@@ -157,6 +191,7 @@ impl Ui {
         }
         self.files.prune(&s.data.agents);
         self.state.set(s);
+        self.hydrate(self.room.get_untracked());
     }
     fn apply(self, r: Request) {
         if self.pending.get_untracked() {
@@ -270,6 +305,8 @@ pub fn App() -> impl IntoView {
         searching: RwSignal::new(false),
         room: RwSignal::new(String::new()),
         agent: RwSignal::new("main".into()),
+        image: RwSignal::new(String::new()),
+        hook_info: RwSignal::new(String::new()),
         draft: RwSignal::new(String::new()),
         mobile: RwSignal::new(false),
         error: RwSignal::new(String::new()),

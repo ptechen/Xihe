@@ -14,6 +14,10 @@ pub enum Kind {
     Web,
     /// Request a local document draft.
     Draft,
+    /// A sandboxed task or a versioned decision on the sender's own job.
+    Board,
+    /// A notification from a paired task host. Never interpreted as a command.
+    Notice,
     /// Share a conversation excerpt.
     Chat,
     /// Share a memory.
@@ -27,7 +31,10 @@ pub enum Kind {
 impl Kind {
     /// Whether this operation requires per-request approval.
     pub fn task(&self) -> bool {
-        matches!(self, Self::Ask | Self::Review | Self::Web | Self::Draft)
+        matches!(
+            self,
+            Self::Board | Self::Ask | Self::Review | Self::Web | Self::Draft
+        )
     }
 }
 

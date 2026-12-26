@@ -45,6 +45,29 @@ impl Appearance for web_sys::Window {
 #[component]
 pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
     let filter = RwSignal::new(String::new());
+    let matches = RwSignal::new(Vec::<String>::new());
+    let limit = RwSignal::new(50usize);
+    Effect::new(move || {
+        let query = filter.get().trim().to_lowercase();
+        limit.set(50);
+        matches.set(vec![]);
+        if !query.is_empty() && ui.state.with(|s| !s.archived.is_empty()) {
+            spawn_local(async move {
+                TimeoutFuture::new(200).await;
+                if filter.get_untracked().trim().to_lowercase() != query {
+                    return;
+                }
+                if let Ok(ids) = call::<Vec<String>>(Request::SearchRooms {
+                    query: query.clone(),
+                })
+                .await
+                    && filter.get_untracked().trim().to_lowercase() == query
+                {
+                    matches.set(ids)
+                }
+            })
+        }
+    });
     let field = NodeRef::<leptos::html::Input>::new();
     let search = move |_| {
         ui.searching.update(|active| *active = !*active);
@@ -80,17 +103,19 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
         {move||{
             let keyword=if ui.searching.get(){filter.get().trim().to_lowercase()}else{String::new()};
             let rooms=ui.state.with(|s|s.data.rooms.iter()
-                .filter(|r|keyword.is_empty() || r.title.to_lowercase().contains(&keyword) ||
+                .filter(|r|keyword.is_empty() || matches.with(|ids|ids.contains(&r.id)) || r.title.to_lowercase().contains(&keyword) ||
                     r.turns.iter().any(|t|t.question.to_lowercase().contains(&keyword)||t.answer.to_lowercase().contains(&keyword)))
                 .map(|r|(r.id.clone(),r.agent.clone(),r.title.clone(),s.busy.contains(&r.id))).collect::<Vec<_>>());
             if rooms.is_empty(){return view!{<p>{if keyword.is_empty(){tr(TextKey::NoChats)}else{tr(TextKey::NoChatsFound)}}</p>}.into_any()}
-            rooms.into_iter().map(|(id,agent,title,busy)|{
+            let more=rooms.len()>limit.get();
+            let list=rooms.into_iter().take(limit.get()).map(|(id,agent,title,busy)|{
                 let key=id.clone();let del=id.clone();let name=title.clone();
                 view!{<div class="room" class:active=move||ui.room.get()==key&&ui.page.get()==Route::Chat>
                     <button title=title.clone() on:click=move|_|ui.open(id.clone(),agent.clone())>{icon(if busy{"clock"}else{"chat"})}<span class="cut">{title.clone()}</span></button>
                     <button class="remove" aria-label=tr(TextKey::DeleteChat) on:click=move|_|ui.edit(Edit::Delete("room".into(),del.clone(),name.clone()))>{icon("delete")}</button>
                 </div>}
-            }).collect_view().into_any()
+            }).collect_view();
+            view!{{list}{more.then(||view!{<button on:click=move|_|limit.update(|n|*n+=50)>{tr(TextKey::OlderRooms)}</button>})}}.into_any()
         }}</div>
         <div class="workspace">
           <div class="terminal">{icon("computer")}</div>

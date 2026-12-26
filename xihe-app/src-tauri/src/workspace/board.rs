@@ -35,7 +35,7 @@ fn profiles() -> Value {
 }
 
 impl State {
-    fn task_board(&mut self, root: &Path, id: &str) -> Result<&desk::Desk> {
+    pub(super) fn task_board(&mut self, root: &Path, id: &str) -> Result<&desk::Desk> {
         let model = self.model(id)?;
         let file = Uuid::parse_str(id).map_err(|_| "请使用工作台新建的模型连接")?;
         let key = self.keys.get(id);
@@ -67,7 +67,7 @@ impl Workspace {
     pub(crate) fn keep_alive(&self) -> bool {
         self.lock().is_ok_and(|s| s.saved.data.background)
     }
-    fn board_root(&self) -> Result<PathBuf> {
+    pub(super) fn board_root(&self) -> Result<PathBuf> {
         let root = self.root.join("boards");
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         Ok(root)

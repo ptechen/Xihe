@@ -1,6 +1,92 @@
 use super::*;
 use std::process::Stdio;
 impl Market {
+    // Only a single version-pinned, clean, text-only manifest can use this path.
+    async fn text_skill(source: &str, dir: &Path) -> Result<PathBuf> {
+        let (owner, slug) = source
+            .strip_prefix('@')
+            .and_then(|s| s.split_once('/'))
+            .ok_or("请从目录选择带发布者的技能")?;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| "无法连接 ClawHub")?;
+        let url = format!("https://clawhub.ai/api/v1/skills/{slug}");
+        let fetch = |path: String, params: Vec<(&str, &str)>| {
+            let request = client
+                .get(path)
+                .query(&[("ownerHandle", owner)])
+                .query(&params);
+            async move {
+                let mut res = request.send().await.map_err(|_| "无法读取技能")?;
+                if !res.status().is_success() {
+                    return Err("请检查 ClawHub 发布者和版本");
+                }
+                let mut bytes = vec![];
+                while let Some(chunk) = res.chunk().await.map_err(|_| "技能下载失败")? {
+                    if bytes.len() + chunk.len() > 256 * 1024 {
+                        return Err("技能文件过大");
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(bytes)
+            }
+        };
+        let meta: Value = serde_json::from_slice(&fetch(url.clone(), vec![]).await?)
+            .map_err(|_| "技能信息无效")?;
+        if meta["owner"]["handle"] != owner
+            || meta["skill"]["slug"] != slug
+            || meta["moderation"]["verdict"] != "clean"
+            || meta["moderation"]["isSuspicious"] != false
+            || meta["moderation"]["isMalwareBlocked"] != false
+        {
+            return Err("技能发布者或安全状态未通过检查".into());
+        }
+        let version = meta["latestVersion"]["version"]
+            .as_str()
+            .ok_or("未发布版本")?;
+        Self::remote_ref(version)?;
+        let details: Value =
+            serde_json::from_slice(&fetch(format!("{url}/versions/{version}"), vec![]).await?)
+                .map_err(|_| "版本信息无效")?;
+        let expected = Self::manifest_hash(&details["version"], version)?;
+        let bytes = fetch(
+            format!("{url}/file"),
+            vec![("version", version), ("path", "SKILL.md")],
+        )
+        .await?;
+        use sha2::{Digest, Sha256};
+        if format!("{:x}", Sha256::digest(&bytes)) != expected
+            || std::str::from_utf8(&bytes).is_err()
+            || bytes.contains(&0)
+        {
+            return Err("技能校验失败".into());
+        }
+        let path = dir.join("content");
+        fs::create_dir(&path)
+            .and_then(|_| fs::write(path.join("SKILL.md"), bytes))
+            .map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+    fn manifest_hash<'a>(release: &'a Value, version: &str) -> Result<&'a str> {
+        if release["version"] != version
+            || release["security"]["status"] != "clean"
+            || release["security"]["hasWarnings"] != false
+        {
+            return Err("版本未通过安全检查".into());
+        }
+        let Some([file]) = release["files"].as_array().map(Vec::as_slice) else {
+            return Err("多文件技能需要 OpenClaw CLI".into());
+        };
+        if file["path"] != "SKILL.md" {
+            return Err("只支持单文件 SKILL.md".into());
+        }
+        file["sha256"]
+            .as_str()
+            .filter(|s| s.len() == 64)
+            .ok_or_else(|| "缺少版本校验值".into())
+    }
     async fn claw(&self, dir: &Path, args: &[&str]) -> Result<String> {
         let cli = self
             .cli
@@ -220,6 +306,8 @@ impl Packages for Market {
                 self.copy_local(source, &path)?
             }
             path
+        } else if !plugin && self.cli.is_none() {
+            Self::text_skill(source, dir.path()).await?
         } else {
             let remote = format!("clawhub:{source}");
             let parent = if plugin {
@@ -248,6 +336,10 @@ impl Packages for Market {
                 .ok_or("该扩展没有可识别的清单，暂不支持")?
         };
         let mut pkg = Package::load(&root)?;
+        if !built && !local && self.cli.is_none() && pkg.skills.iter().any(|s| s.dispatch.is_some())
+        {
+            return Err("单文件技能不允许分派命令".into());
+        }
         if pkg.info.plugin != plugin {
             return Err("请选择与目录一致的扩展类型".into());
         }
@@ -285,6 +377,20 @@ impl Packages for Market {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_clean_single_file_versions_can_skip_the_cli() {
+        let mut v = json!({"version":"1","security":{"status":"clean","hasWarnings":false},"files":[{"path":"SKILL.md","sha256":"a".repeat(64)}]});
+        assert!(Market::manifest_hash(&v, "1").is_ok());
+        assert!(Market::manifest_hash(&v, "2").is_err());
+        v["security"]["hasWarnings"] = json!(true);
+        assert!(Market::manifest_hash(&v, "1").is_err());
+        v["security"]["hasWarnings"] = json!(false);
+        v["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"path":"bin.sh"}));
+        assert!(Market::manifest_hash(&v, "1").is_err());
+    }
     #[test]
     fn catalog_icons_accept_clawhub_images_and_named_symbols() {
         let hash = "a1".repeat(32);

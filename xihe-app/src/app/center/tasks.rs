@@ -10,15 +10,19 @@ pub(super) fn schedules(ui: Ui, d: Desk) -> impl IntoView {
         {d.schedules.into_iter().map(|t|{
             let id=t.id.clone();
             let room=t.last_room.clone();
-            let next=if t.enabled {tr(FormatKey::NextRunSuffix(&i18n::local_time(t.next)))}else if (t.calendar.is_some()||t.minutes>0) && !t.is_paused() {tr(TextKey::SchedulingStoppedSuffix).into()}else{String::new()};
+            let next=if t.enabled {tr(FormatKey::NextRunSuffix(&i18n::local_time(t.next)))}else if t.repeats() && !t.is_paused() {tr(TextKey::SchedulingStoppedSuffix).into()}else{String::new()};
             let del=t.id;
-            let repeat=if let Some(rule)=t.calendar{format!("{} {:02}:{:02}",tr(if rule.weekdays{TextKey::CalendarWeekdays}else{TextKey::CalendarDaily}),rule.hour,rule.minute)}else if t.minutes>0{tr(FormatKey::EveryMinutes(t.minutes))}else{tr(TextKey::Once).into()};
+            let repeat=if let Some(rule)=t.calendar{if rule.cron.is_empty(){format!("{} {:02}:{:02} {}",tr(if rule.weekdays{TextKey::CalendarWeekdays}else{TextKey::CalendarDaily}),rule.hour,rule.minute,rule.timezone)}else{format!("Cron · {} {}",rule.cron,rule.timezone)}}else if t.minutes>0{tr(FormatKey::EveryMinutes(t.minutes))}else{tr(TextKey::Once).into()};
             view!{<section class="desk-entry"><small>{format!("{} · {}{}",repeat,i18n::message(&t.status),next)}</small>
                 <p>{t.plan.text}</p>
                 <small>{tr(FormatKey::Collaborators { count: t.plan.peers.len(), delivery: if t.plan.deliver{tr(TextKey::DeliverResultsSuffix)}else{""} })}</small>
                 <div class="desk-buttons">
                     {(!room.is_empty()).then(||view!{<button on:click=move|_|ui.open(room.clone(),ui.agent.get_untracked())>{tr(TextKey::ViewChat)}</button>})}
-                    <button on:click=move|_|ui.desk(DeskAction::Manage{id:id.clone(),delete:false})>
+                    <button on:click=move|_|{
+                        if t.enabled || !t.plan.deliver || window().confirm_with_message(tr(TextKey::ConfirmRecipient)).unwrap_or(false){
+                            ui.desk(DeskAction::Manage{id:id.clone(),delete:false})
+                        }
+                    }>
                         {if t.enabled{tr(TextKey::PauseSchedule)}else if t.plan.deliver{tr(TextKey::ResumeWithDelivery)}else{tr(TextKey::ResumeSchedule)}}</button>
                     <button on:click=move|_|ui.panel(Panel::Remove(del.clone()))>{tr(TextKey::DeleteSchedule)}</button></div></section>}
         }).collect_view()}

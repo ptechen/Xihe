@@ -10,16 +10,16 @@ use webhook::OutboundHook;
 pub(super) struct Channel {
     pub info: ChannelInfo,
     pub(super) id: String,
-    secret: String,
+    pub(super) secret: String,
     chat: i64,
-    address: String,
+    pub(super) address: String,
     session: Arc<inbox::Session>,
     http: reqwest::Client,
     pub(super) cancel: watch::Sender<bool>,
 }
 
 impl Channel {
-    fn new(
+    pub(super) fn new(
         agent: String,
         model: String,
         service: String,
@@ -63,14 +63,17 @@ impl Channel {
             "等待任务推送"
         }
         .to_owned();
+        let id = Uuid::new_v4().to_string();
         Ok(Self {
             info: ChannelInfo {
                 agent,
                 model,
                 service,
+                id: id.clone(),
+                primary: true,
                 status,
             },
-            id: Uuid::new_v4().to_string(),
+            id,
             http,
             address,
             session: Default::default(),
@@ -80,7 +83,7 @@ impl Channel {
         })
     }
 
-    fn key(&self) -> (String, String) {
+    pub(super) fn key(&self) -> (String, String) {
         (self.info.agent.clone(), self.info.model.clone())
     }
 
@@ -131,7 +134,9 @@ impl Channel {
     }
 
     async fn poll(self, workspace: std::sync::Weak<Workspace>) {
-        let after = jobs::now();
+        let Some(after) = workspace.upgrade().and_then(|ws| ws.since(&self).ok()) else {
+            return;
+        };
         let mut offset = 0i64;
         let mut cancel = self.cancel.subscribe();
         while !*cancel.borrow_and_update() {
@@ -152,31 +157,14 @@ impl Channel {
                 let Some(id) = item["update_id"].as_i64().filter(|n| *n >= offset) else {
                     continue;
                 };
-                offset = id.saturating_add(1);
-                if let Some(text) = self.incoming(&item, after) {
-                    let plan = Plan {
-                        text,
-                        deliver: true,
-                        ..Plan::default()
-                    };
-                    let task = host.start(
-                        self.info.agent.clone(),
-                        String::new(),
-                        plan,
-                        Origin::Incoming(self.info.model.clone(), self.id.clone()),
-                    );
-                    // Only one incoming model request per bot may be in flight.
-                    let Ok(Value::String(room)) = task else {
-                        host.channel_status(&self, "未启动任务，请检查模型和凭据");
-                        continue;
-                    };
-                    while host.lock().is_ok_and(|s| s.running.contains_key(&room)) {
-                        tokio::select! {
-                            _ = cancel.changed() => return,
-                            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
-                        }
-                    }
+                if let Some(text) = self.incoming(&item, after)
+                    && host.receive(&self, &id.to_string(), &text, "").is_err()
+                {
+                    host.channel_status(&self, "接收失败，稍后重试");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    break;
                 }
+                offset = id.saturating_add(1);
             }
         }
     }
@@ -184,31 +172,56 @@ impl Channel {
 
 impl State {
     pub(super) fn destination(&self, a: &Agent, origin: &Origin) -> Result<Channel> {
-        let c = self
-            .channels
-            .get(&(a.id.clone(), a.model.clone()))
-            .ok_or("请先连接消息渠道")?;
-        match origin {
-            Origin::Incoming(_, id) if c.id != *id => return Err("连接已失效".into()),
-            Origin::Scheduled(model, id)
-                if !self.saved.data.desk(&a.id, model).is_some_and(|d| {
-                    d.schedules
-                        .iter()
-                        .any(|t| t.id == *id && t.destination == c.id)
-                }) =>
-            {
-                return Err("渠道已变化，请核对接收方再恢复计划".into());
-            }
-            _ => {}
-        }
-        if *c.cancel.borrow() {
-            return Err("连接已断开".into());
-        }
-        Ok(c.clone())
+        let target = match origin {
+            Origin::Incoming(_, id, _) => Some(id.as_str()),
+            Origin::Scheduled(model, id) => Some(
+                self.saved
+                    .data
+                    .desk(&a.id, model)
+                    .and_then(|d| d.schedules.iter().find(|t| t.id == *id))
+                    .ok_or("计划已变更")?
+                    .destination
+                    .as_str(),
+            ),
+            _ => None,
+        };
+        self.channels
+            .values()
+            .find(|c| {
+                c.info.agent == a.id
+                    && c.info.model == a.model
+                    && target.map_or(c.info.primary, |id| c.id == id)
+                    && !*c.cancel.borrow()
+            })
+            .cloned()
+            .ok_or_else(|| "请核对原渠道和接收方再恢复计划".into())
     }
 }
 
 impl Workspace {
+    pub(super) fn primary(&self, id: &str) -> Result<()> {
+        let mut s = self.lock()?;
+        let key = s.channels.get(id).ok_or("连接已失效")?.key();
+        self.query(|db| {
+            db.execute(
+                "UPDATE vault SET preferred=(id=?1) WHERE agent=?2 AND model=?3",
+                rusqlite::params![id, key.0, key.1],
+            )
+        })?;
+        for c in s.channels.values_mut().filter(|c| c.key() == key) {
+            c.info.primary = c.id == id
+        }
+        self.changed();
+        Ok(())
+    }
+    pub(super) fn disconnect(&self, id: &str) -> Result<()> {
+        let mut s = self.lock()?;
+        self.forget(id)?;
+        if let Some(c) = s.channels.remove(id) {
+            c.cancel.send_replace(true);
+        }
+        self.clear_channel(id)
+    }
     pub(super) fn channel(
         self: &Arc<Self>,
         agent: String,
@@ -217,25 +230,48 @@ impl Workspace {
         secret: String,
         chat: String,
     ) -> Result<()> {
-        let mut s = self.lock()?;
-        s.bound(&agent, &model)?;
-        let key = (agent.clone(), model.clone());
         if service == "off" {
-            if let Some(old) = s.channels.remove(&key) {
-                old.cancel.send_replace(true);
+            let ids = self
+                .lock()?
+                .channels
+                .values()
+                .filter(|c| c.info.agent == agent && c.info.model == model)
+                .map(|c| c.id.clone())
+                .collect::<Vec<_>>();
+            for id in ids {
+                self.disconnect(&id)?
             }
             return Ok(());
         }
-        let c = Channel::new(agent, model, service, secret, chat)?;
+        self.attach_channel(Channel::new(agent, model, service, secret, chat)?)
+    }
+    pub(super) fn attach_channel(self: &Arc<Self>, mut c: Channel) -> Result<()> {
+        let mut s = self.lock()?;
+        s.bound(&c.info.agent, &c.info.model)?;
+        let key = c.key();
         if s.channels
             .values()
             .any(|old| old.secret == c.secret && old.key() != key)
         {
             return Err("该机器人已绑定其他智能体".into());
         }
-        if let Some(old) = s.channels.insert(key, c.clone()) {
+        if let Some(old) = s
+            .channels
+            .values()
+            .find(|old| old.key() == key && old.info.service == c.info.service)
+            .cloned()
+        {
+            self.forget(&old.id)?;
+            self.clear_channel(&old.id)?;
             old.cancel.send_replace(true);
+            s.channels.remove(&old.id);
         }
+        c.info.primary = !s
+            .channels
+            .values()
+            .any(|old| old.key() == key && old.info.primary);
+        s.channels.insert(c.id.clone(), c.clone());
+        self.changed();
         if c.info.service == "telegram" {
             tokio::spawn(c.poll(Arc::downgrade(self)));
         } else if matches!(c.info.service.as_str(), "feishu_app" | "weixin") {
@@ -243,21 +279,31 @@ impl Workspace {
         }
         Ok(())
     }
-    fn channel_status(&self, c: &Channel, message: &str) {
+    pub(super) fn channel_status(&self, c: &Channel, message: &str) {
         if let Ok(mut s) = self.lock()
-            && let Some(entry) = s.channels.get_mut(&c.key()).filter(|e| e.id == c.id)
+            && let Some(entry) = s.channels.get_mut(&c.id)
+            && entry.info.status != message
         {
             entry.info.status = message.into();
+            self.changed();
         }
     }
-    pub(super) async fn deliver(&self, c: Channel, text: &str) {
+}
+impl Channel {
+    pub(super) async fn deliver(
+        &self,
+        text: &str,
+        id: &str,
+        reply: Option<&str>,
+    ) -> (&'static str, String) {
+        use sha2::{Digest, Sha256};
+        let reference = Uuid::from_slice(&Sha256::digest(id.as_bytes())[..16])
+            .expect("16 bytes")
+            .to_string();
+        let c = self;
         let mut cancel = c.cancel.subscribe();
-        if *cancel.borrow_and_update()
-            || !self
-                .lock()
-                .is_ok_and(|s| s.channels.get(&c.key()).is_some_and(|e| e.id == c.id))
-        {
-            return;
+        if *cancel.borrow_and_update() {
+            return ("failed", String::new());
         }
         let mut answer: String = text.chars().take(1900).collect();
         if answer.len() < text.len() {
@@ -268,7 +314,7 @@ impl Workspace {
                 return c.secret.deliver_hook(&c.http, &answer).await;
             }
             if matches!(c.info.service.as_str(), "feishu_app" | "weixin") {
-                return c.send_text(answer).await;
+                return c.send_text(answer, &reference, reply).await;
             }
             let body = if c.info.service == "feishu" {
                 json!({"msg_type":"text","content":{"text":answer}})
@@ -277,15 +323,18 @@ impl Workspace {
             };
             c.post("sendMessage", body).await
         };
-        let result = tokio::select! {_=cancel.changed()=>return,v=send=>v};
-        self.channel_status(
-            &c,
-            if result.is_ok() {
-                "最近一次已送达"
-            } else {
-                "未确认送达，请检查渠道"
-            },
-        );
+        tokio::select! {
+            _=cancel.changed()=>("unknown",String::new()),
+            v=send=>match v{
+                Ok(v)=>{
+                    let receipt=v.get("message_id").or_else(||v["data"].get("message_id"))
+                        .map(|value|value.as_str().map(str::to_owned).unwrap_or_else(||value.to_string())).unwrap_or_default();
+                    ("sent",receipt)
+                },
+                Err(e) if e.contains("拒绝") || e.contains("请先私聊")=>("failed",String::new()),
+                Err(_)=>("unknown",String::new()),
+            }
+        }
     }
 }
 

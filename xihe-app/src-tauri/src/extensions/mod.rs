@@ -74,7 +74,7 @@ fn search_path() -> std::ffi::OsString {
     )
     .unwrap_or(paths)
 }
-fn binary(name: &str) -> Option<PathBuf> {
+pub(crate) fn binary(name: &str) -> Option<PathBuf> {
     if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
         return None;
     }

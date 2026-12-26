@@ -113,15 +113,31 @@ impl Page {
             serde_json::from_str(&c.steps).map_err(|_| "网页步骤必须为 JSON 数组")?
         };
         if steps.len() > 12
-            || !steps.iter().any(|s| s["op"] == "read")
+            || !steps
+                .iter()
+                .any(|s| matches!(s["op"].as_str(), Some("read" | "snapshot" | "screenshot")))
+            || steps.iter().filter(|s| s["op"] == "screenshot").count() > 1
             || steps.iter().any(|s| {
-                !matches!(s["op"].as_str(), Some("fill" | "click" | "wait" | "read"))
-                    || !s["selector"]
-                        .as_str()
-                        .is_some_and(|x| !x.is_empty() && x.len() <= 256)
+                !matches!(
+                    s["op"].as_str(),
+                    Some(
+                        "fill"
+                            | "click"
+                            | "wait"
+                            | "read"
+                            | "snapshot"
+                            | "screenshot"
+                            | "click_if_visible"
+                    )
+                ) || !s["selector"]
+                    .as_str()
+                    .is_some_and(|x| !x.is_empty() && x.len() <= 256)
             })
         {
-            return Err("最多 12 步，每步指定 op 和 selector，至少包含一次 read".into());
+            return Err(
+                "最多 12 步，每步指定 op 和 selector，至少包含一次 read、snapshot 或 screenshot"
+                    .into(),
+            );
         }
         let module = market
             .home
@@ -444,14 +460,22 @@ require('node:readline').createInterface({input:process.stdin}).on('line',async 
                 });
             }
         });
-        let c=Connections{page,steps:json!([{"op":"fill","selector":"#x"},{"op":"click","selector":"button"},{"op":"read","selector":"#out"}]).to_string(),..Default::default()};
+        let c=Connections{page,steps:json!([{"op":"fill","selector":"#x"},{"op":"click","selector":"button"},{"op":"read","selector":"#out"},{"op":"click_if_visible","selector":"#missing"},{"op":"snapshot","selector":"body"},{"op":"screenshot","selector":"#out"}]).to_string(),..Default::default()};
         let mut t = Toolbox::default();
         t.connect(&market, &c, true).await.unwrap();
         let response = t
             .execute(&ToolCall::new("1", "read_page", json!({"value":"hello"})))
             .await
             .unwrap();
-        assert_eq!(response["results"], json!(["hello"]));
+        assert_eq!(response["results"][0], "hello");
+        assert!(response["results"][1].as_str().unwrap().contains("hello"));
+        assert_eq!(response["screenshot"]["mimeType"], "image/jpeg");
+        assert!(
+            response["screenshot"]["data"]
+                .as_str()
+                .unwrap()
+                .starts_with("/9j/")
+        );
         http.abort();
         assert_eq!(rx.recv().await.as_deref(), Some("GET /allowed HTTP/1.1"));
         assert_eq!(rx.recv().await, None);

@@ -12,6 +12,8 @@ concurrency:
   queue: max
 
 jobs:
+  checks:
+    uses: ./.github/workflows/runtime.yml
   source:
     runs-on: ubuntu-latest
     permissions:
@@ -153,7 +155,7 @@ jobs:
           overwrite: true
 
   publish:
-    needs: [source, package]
+    needs: [source, package, checks]
     if: github.event_name == 'push' && needs.source.outputs.version != ''
     runs-on: ubuntu-latest
     env:

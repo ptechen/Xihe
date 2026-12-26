@@ -10,6 +10,7 @@ mod shared;
 #[cfg(desktop)]
 mod updater;
 mod workspace;
+pub use workspace::maintenance::maintain;
 
 use shared::Request;
 #[cfg(any(test, not(all(unix, desktop))))]
@@ -42,6 +43,21 @@ struct Desktop {
 }
 
 // The same WASM frontend runs on mobile, where the updater is unavailable.
+#[cfg(desktop)]
+#[tauri::command]
+fn login_start(app: tauri::AppHandle, enabled: Option<bool>) -> Result<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    let service = app.autolaunch();
+    if let Some(enabled) = enabled {
+        if enabled {
+            service.enable()
+        } else {
+            service.disable()
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    service.is_enabled().map_err(|e| e.to_string())
+}
 #[tauri::command]
 fn desktop_version(app: tauri::AppHandle) -> Option<String> {
     cfg!(desktop).then(|| app.package_info().version.to_string())
@@ -150,6 +166,7 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
     #[cfg(desktop)]
     let builder = builder
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::PendingUpdate::default());
     #[cfg(mobile)]
@@ -193,6 +210,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             dispatch,
             desktop_version,
+            #[cfg(desktop)]
+            login_start,
             #[cfg(desktop)]
             updater::check_app_update,
             #[cfg(desktop)]

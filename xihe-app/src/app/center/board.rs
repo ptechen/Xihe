@@ -65,12 +65,35 @@ impl Board {
     }
 }
 
+fn login(ui: Ui) -> impl IntoView {
+    let enabled = RwSignal::new(None);
+    let set = move |value: Option<bool>| {
+        spawn_local(async move {
+            let opts = js_sys::Object::new();
+            if let Some(v) = value {
+                let _ = js_sys::Reflect::set(&opts, &"enabled".into(), &v.into());
+            }
+            match invoke("login_start", opts.into()).await {
+                Ok(v) => {
+                    enabled.try_set(v.as_bool());
+                }
+                Err(e) if value.is_some() => ui.error.set(e.as_string().unwrap_or_default()),
+                _ => {}
+            }
+        })
+    };
+    set(None);
+    move || {
+        enabled.get().map(|on|view!{<label class="inline"><input type="checkbox" prop:checked=on on:change=move|e|set(Some(event_target_checked(&e)))/>{tr(TextKey::LoginStart)}</label>})
+    }
+}
 pub(super) fn background(ui: Ui) -> impl IntoView {
+    let detached = ui.state.with(|s| s.detached);
     let background = ui.state.with(|s| s.data.background);
     view! {
         <div class="desk-line"><div><h3>{icon("clock")}{tr(TextKey::BackgroundMode)}</h3>
-        <p>{if background{tr(TextKey::BackgroundEnabledHint)}else{tr(TextKey::BackgroundDisabledHint)}}</p></div>
-        <button class:on=background on:click=move|_|ui.apply(Request::Background{enabled:!background})>{if background{tr(TextKey::DisableBackground)}else{tr(TextKey::EnableBackground)}}</button></div>
+        {login(ui)}<p>{if !detached{tr(TextKey::KeepOpen)}else if background{tr(TextKey::BackgroundEnabledHint)}else{tr(TextKey::BackgroundDisabledHint)}}</p></div>
+        <button disabled=!detached class:on=background on:click=move|_|ui.apply(Request::Background{enabled:!background})>{if background{tr(TextKey::DisableBackground)}else{tr(TextKey::EnableBackground)}}</button></div>
     }
 }
 
@@ -105,6 +128,7 @@ pub(super) fn show(ui: Ui, page: Route) -> impl IntoView {
         {match page{
             Route::Board=>view!{
                 {move||background(ui)}
+                {move||graph(board.rows.get())}
                 {move||{
                     let rows=board.rows.get();
                     if rows.is_empty() && board.issue.get().is_empty(){
@@ -117,6 +141,38 @@ pub(super) fn show(ui: Ui, page: Route) -> impl IntoView {
             _=>(move||activity(board,page)).into_any()
         }}
     }
+}
+
+fn graph(rows: Vec<BoardRow>) -> impl IntoView {
+    let mut counts = [[0u64; 3]; 2];
+    let mut edges = vec![];
+    for row in &rows {
+        if let Some(parent) = &row.parent {
+            let parent = rows
+                .iter()
+                .find(|r| &r.id == parent)
+                .map(|r| r.question.lines().next().unwrap_or(""))
+                .unwrap_or(parent);
+            let goal = row.question.lines().next().unwrap_or("");
+            edges.push(format!("{} → {} · {}", parent, goal, stage(&row.state).1));
+        }
+        if matches!(row.state.as_str(), "accepted" | "rejected") {
+            let group = &mut counts[usize::from(!row.detail["advice"].is_null())];
+            group[0] += u64::from(row.state == "accepted");
+            group[1] += 1;
+            for k in ["input_tokens", "output_tokens"] {
+                group[2] += row.detail["spend"][k].as_u64().unwrap_or_default()
+            }
+        }
+    }
+    (!rows.is_empty()).then(||view!{
+        <details class="desk-entry"><summary>{tr(TextKey::GraphTitle)}</summary>
+        {edges.into_iter().map(|edge|view!{<p>{edge}</p>}).collect_view()}
+        {counts.into_iter().enumerate().map(|(i,[passed,total,tokens])|{
+            let per=tokens.checked_div(passed).map(|v|v.to_string()).unwrap_or_else(||"—".into());
+            view!{<p>{tr(if i==0{TextKey::NoAdvice}else{TextKey::HasAdvice})}{format!(" · ✓ {passed}/{total} · {per} tokens/✓")}</p>}
+        }).collect_view()}
+        <small>{tr(TextKey::ObservedHint)}</small></details>})
 }
 
 fn group(board: Board, rows: &[BoardRow], index: usize) -> AnyView {
@@ -163,11 +219,27 @@ fn activity(board: Board, page: Route) -> AnyView {
     let running = count(1) + runs.iter().filter(|r| r.running()).count();
     let finished = count(2) + runs.iter().filter(|r| !r.running()).count();
     let mut plans = ui.board().schedules;
+    let paused = plans
+        .iter()
+        .filter(|t| !t.enabled && (t.status.starts_with("已暂停 ·") || t.status == "上次运行中断"))
+        .map(|t| format!("{} · {}", t.plan.text, t.status))
+        .collect::<Vec<_>>();
+    let (pending_mail, unsent) = ui.state.with(|s| {
+        (
+            s.pending_mail,
+            s.deliveries
+                .iter()
+                .filter(|v| matches!(v.status.as_str(), "unknown" | "failed"))
+                .count(),
+        )
+    });
     plans.retain(|t| t.enabled);
     plans.sort_by_key(|t| t.next);
     let empty = pending + running + plans.len() == 0;
     let unavailable = !board.issue.get().is_empty();
     view!{
+        {paused.into_iter().map(|message|view!{<button class="board-warning" on:click=move|_|ui.goto(Route::Plans)>{message}</button>}).collect_view()}
+        {(pending_mail>0||unsent>0).then(||view!{<button class="board-warning" on:click=move|_|ui.goto(Route::Channels)>{tr(TextKey::MailPending)}" "{pending_mail}" · "{tr(TextKey::DeliveryUnknown)}" "{unsent}</button>})}
         <div class="task-totals">
             {[(Route::Board,tr(TextKey::Pending),pending),(Route::Runs,tr(TextKey::QueuedAndRunning),running),(Route::Plans,tr(TextKey::Scheduled),plans.len()),(Route::Runs,tr(TextKey::Finished),finished)]
                 .into_iter().map(|(route,title,n)|view!{
@@ -183,8 +255,8 @@ fn activity(board: Board, page: Route) -> AnyView {
             <section class="board-group"><h4>{tr(TextKey::Upcoming)}</h4>
             {plans.into_iter().take(4).map(|p|view!{
                 <button class="run-line" on:click=move|_|ui.goto(Route::Plans)>
-                    <span><b class="cut">{p.plan.text}</b><small>{i18n::local_time(p.next)}</small></span>
-                    <span>{if p.minutes>0{tr(TextKey::Repeating)}else{tr(TextKey::Once)}}{icon("right")}</span>
+                    <span><b class="cut">{p.plan.text.clone()}</b><small>{i18n::local_time(p.next)}</small></span>
+                    <span>{if p.repeats(){tr(TextKey::Repeating)}else{tr(TextKey::Once)}}{icon("right")}</span>
                 </button>
             }).collect_view()}</section>
         })}
@@ -193,7 +265,7 @@ fn activity(board: Board, page: Route) -> AnyView {
             <p>{tr(TextKey::NewTaskHint)}</p>
         </div>})}
         <div class="desk-line">
-            <div><h3>{icon("clock")}{tr(TextKey::BackgroundMode)}</h3><p>{if ui.state.with(|s|s.data.background){tr(TextKey::BackgroundActive)}else{tr(TextKey::BackgroundInactive)}}</p></div>
+            <div><h3>{icon("clock")}{tr(TextKey::BackgroundMode)}</h3><p>{if !ui.state.with(|s|s.detached){tr(TextKey::KeepOpen)}else if ui.state.with(|s|s.data.background){tr(TextKey::BackgroundActive)}else{tr(TextKey::BackgroundInactive)}}</p></div>
             <button on:click=move|_|ui.goto(Route::Board)>{tr(TextKey::ManageBoard)}{icon("right")}</button>
         </div>
     }.into_any()
@@ -292,12 +364,12 @@ fn row(board: Board, r: BoardRow) -> impl IntoView {
     let title = r.question.lines().next().unwrap_or_default().to_owned();
     view! {
         <article class="desk-entry board-row" class:needs=move||status.0==0>
-            <small>{label}</small><h3>{title}</h3>
+            <small>{label}{if r.channel.starts_with("remote/"){format!(" · {} #{}",tr(TextKey::RemoteSource),r.channel[7..].chars().take(8).collect::<String>())}else{String::new()}}</small><h3>{title}</h3>
             {summary.into_iter().map(|text|view!{<p class="board-output">{text}</p>}).collect_view()}
             <details><summary>{tr(TextKey::TaskRole)}</summary><p>{r.question}</p></details>
             <div class="desk-buttons">
                 {actions}
-                {(status.0<2||r.state=="accepted").then(||view!{<button on:click=move|_|board.create(false,String::new(),id.clone())>{tr(TextKey::AddFollowUpJob)}</button>})}
+                {(r.channel=="web"&&(status.0<2||r.state=="accepted")).then(||view!{<button on:click=move|_|board.create(false,String::new(),id.clone())>{tr(TextKey::AddFollowUpJob)}</button>})}
                 {(status.0==2&&r.state!="accepted").then(||view!{<button on:click=move|_|board.create(false,retry.clone(),String::new())>{tr(TextKey::RetryWithEdits)}</button>})}
             </div>
             {has_detail.then(||view!{<details><summary>{tr(TextKey::RunHistory)}</summary><pre>{detail}</pre></details>})}

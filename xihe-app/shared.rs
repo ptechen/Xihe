@@ -123,6 +123,7 @@ pub struct Model {
     pub base: String,
     pub anthropic: bool,
     pub bearer: bool,
+    pub fallback: String,
     pub stream: bool,
     pub needs_key: bool,
     pub context_tokens: u32,
@@ -456,6 +457,22 @@ pub struct Library {
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
     #[serde(default)]
+    pub grants: Vec<RemoteGrant>,
+    #[serde(default)]
+    pub pending_mail: u64,
+    #[serde(default)]
+    pub deliveries: Vec<Delivery>,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub remembered: Vec<String>,
+    #[serde(default)]
+    pub archived: Vec<String>,
+    #[serde(default)]
+    pub desktop: bool,
+    #[serde(default)]
+    pub detached: bool,
+    #[serde(default)]
     pub identities: BTreeMap<String, String>,
     #[serde(default)]
     pub skill_menu: std::collections::HashMap<String, Vec<SkillCommand>>,
@@ -609,6 +626,44 @@ pub enum Request {
     },
 
     Load,
+    Changes {
+        revision: u64,
+    },
+    PreviewSchedule {
+        calendar: Calendar,
+    },
+    Hook {
+        agent: String,
+        model: String,
+        enabled: bool,
+    },
+    Diagnose,
+    Grant {
+        target: RemoteGrant,
+        enabled: bool,
+    },
+    RoomPage {
+        ids: Vec<String>,
+    },
+    SearchRooms {
+        query: String,
+    },
+    CheckModel {
+        id: String,
+    },
+    Remember {
+        id: String,
+        enabled: bool,
+    },
+    RetryDelivery {
+        id: String,
+    },
+    PrimaryChannel {
+        id: String,
+    },
+    DisconnectChannel {
+        id: String,
+    },
     CheckUpdate {
         id: String,
         rollback: bool,
@@ -699,6 +754,12 @@ pub enum Request {
         version: String,
         config: String,
     },
+    Vision {
+        agent: String,
+        room: String,
+        text: String,
+        image: String,
+    },
     Send {
         agent: String,
         room: String,
@@ -706,6 +767,10 @@ pub enum Request {
     },
     Status {
         room: String,
+    },
+    StopBranch {
+        room: String,
+        peer: String,
     },
     Stop {
         room: String,
@@ -976,6 +1041,10 @@ pub struct Calendar {
     pub hour: u8,
     pub minute: u8,
     pub weekdays: bool,
+    #[serde(default)]
+    pub timezone: String,
+    #[serde(default)]
+    pub cron: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -993,8 +1062,18 @@ pub struct Schedule {
     pub status: String,
 }
 
+impl Schedule {
+    pub fn repeats(&self) -> bool {
+        self.calendar.is_some() || self.minutes > 0
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ChannelInfo {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub primary: bool,
     pub agent: String,
     pub model: String,
     pub service: String,
@@ -1074,6 +1153,10 @@ pub struct BoardSnapshot {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BoardRow {
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub channel: String,
     pub id: String,
     pub revision: u64,
     pub question: String,
@@ -1082,6 +1165,24 @@ pub struct BoardRow {
     pub detail: serde_json::Value,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RemoteGrant {
+    pub route: String,
+    pub agent: String,
+    pub model: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Delivery {
+    pub id: String,
+    pub route: String,
+    pub status: String,
+    pub task: String,
+    pub service: String,
+    pub created: u64,
+    pub attempts: u32,
+    #[serde(default)]
+    pub receipt: String,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Case {
     pub question: String,
@@ -1089,6 +1190,10 @@ pub struct Case {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Evaluation {
+    #[serde(default)]
+    pub tokens: [u64; 2],
+    #[serde(default)]
+    pub millis: [u64; 2],
     pub baseline: bool,
     pub guided: bool,
     pub before: String,

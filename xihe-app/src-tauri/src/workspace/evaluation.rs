@@ -77,14 +77,17 @@ impl Workspace {
 
             let (before, after) = if index % 2 == 0 {
                 (
-                    advisor.ask(system, question.clone()).await?,
-                    advisor.ask(learned, question.clone()).await?,
+                    advisor.measure(system, question.clone()).await?,
+                    advisor.measure(learned, question.clone()).await?,
                 )
             } else {
-                let last = advisor.ask(learned, question.clone()).await?;
-                (advisor.ask(system, question.clone()).await?, last)
+                let last = advisor.measure(learned, question.clone()).await?;
+                (advisor.measure(system, question.clone()).await?, last)
             };
+            let ((before, a, t), (after, b, u)) = (before, after);
             scores.push(Evaluation {
+                tokens: [a, b],
+                millis: [t, u],
                 baseline: before.trim() == example.answer.trim(),
                 guided: after.trim() == example.answer.trim(),
                 before,

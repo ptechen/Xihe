@@ -31,13 +31,18 @@ fn check_finish(reason: Option<FinishReason>, has_calls: bool) -> Result<()> {
     }
 }
 
+type BranchStops = Arc<Mutex<std::collections::HashMap<String, oneshot::Sender<()>>>>;
 pub(crate) struct Session {
+    branches: BranchStops,
     gate: mcp::Gate,
     progress: Arc<Mutex<Turn>>,
     cancel: Option<oneshot::Sender<()>>,
 }
 pub(crate) struct Job {
+    branches: BranchStops,
     pub system: String,
+    pub image: Option<String>,
+    pub fallback: Option<(Model, Option<String>)>,
     pub peers: Vec<Advisor>,
     pub can_retry_team: bool,
     pub desk: Desk,
@@ -67,6 +72,7 @@ impl Session {
         text: String,
         market: Market,
     ) -> (Self, Job) {
+        let branches = BranchStops::default();
         let gate = mcp::Gate::default();
         let (tx, rx) = oneshot::channel();
         let progress = Arc::new(Mutex::new(Turn {
@@ -76,12 +82,16 @@ impl Session {
         }));
         (
             Self {
+                branches: branches.clone(),
                 gate: gate.clone(),
                 progress: progress.clone(),
                 cancel: Some(tx),
             },
             Job {
                 system: String::new(),
+                branches,
+                image: None,
+                fallback: None,
                 peers: vec![],
                 can_retry_team: false,
                 desk: Desk::default(),
@@ -99,6 +109,15 @@ impl Session {
                 cancel: Some(rx),
             },
         )
+    }
+    pub fn stop_branch(&self, peer: &str) -> Result<()> {
+        self.branches
+            .lock()
+            .unwrap()
+            .remove(peer)
+            .ok_or("仅能停止运行中的只读协作分支")?
+            .send(())
+            .map_err(|_| "协作分支已结束".into())
     }
     pub fn stop(&mut self) {
         if let Some(tx) = self.cancel.take() {
@@ -152,8 +171,58 @@ impl Job {
         Ok(())
     }
 
+    async fn use_fallback(&mut self, text: &str) -> Result<()> {
+        let (model, key) = self.fallback.take().ok_or("备用模型不可用")?;
+        let req = GenerationRequest::new(&model.name)
+            .with_user(text)
+            .with_max_tokens(model.reserve());
+        let result = model.client(key)?.generate(&req).await.map_err(describe)?;
+        check_finish(result.finish_reason, false)?;
+        if result.content.trim().is_empty() || result.calls_tools() {
+            return Err("备用模型未返回有效文本".into());
+        }
+        self.learning = None;
+        self.trace(RunEvent::Response {
+            input: result.usage.prompt_tokens,
+            output: result.usage.completion_tokens,
+        });
+        let mut turn = self.progress.lock().unwrap();
+        turn.model = model.id;
+        turn.answer = result.content;
+        turn.mcp_log
+            .push(format!("已改用备用模型 · {}", model.name));
+        Ok(())
+    }
     async fn generate(&mut self) -> Result<()> {
         let text = self.progress.lock().unwrap().question.clone();
+        if let Some(image) = self.image.take() {
+            let advisor = Advisor {
+                agent: self.agent.clone(),
+                model: self.model.clone(),
+                key: self.key.clone(),
+                system: self.system.clone(),
+                execution: None,
+            };
+            let (kind, data) = image.split_once(',').ok_or("图片无效")?;
+            let mime = kind
+                .trim_start_matches("data:")
+                .trim_end_matches(";base64")
+                .to_string();
+            self.progress.lock().unwrap().media.push(Media {
+                mime,
+                data: data.to_string(),
+            });
+            let answer = advisor
+                .vision(&device::Content {
+                    kind: device::Kind::Ask,
+                    title: String::new(),
+                    text,
+                    image,
+                })
+                .await?;
+            self.progress.lock().unwrap().answer = answer;
+            return Ok(());
+        }
         let mut desk = if self.learning.is_some() {
             self.desk.clone()
         } else {
@@ -364,6 +433,17 @@ impl Job {
             }
             turn.evolution = Some(origin);
         }
+        let retryable = !self.model.gateway()
+            && self.evolution.is_none()
+            && self.peers.is_empty()
+            && !steps.chained()
+            && request.tools.is_empty();
+        let client = if retryable {
+            client.with_policy(xihe_ecs_agent::agent_llm::RetryPolicy::default().attempts(2))
+        } else {
+            client
+        };
+        let fallback = retryable && self.fallback.is_some() && !text.starts_with('/');
         if steps.last() && self.model.stream && request.tools.is_empty() {
             let mut stream = {
                 self.prepare_request(steps, &mut window, &mut request, false)?;
@@ -371,6 +451,9 @@ impl Job {
                     Err(error) if context::Window::overflow(&error) => {
                         self.prepare_request(steps, &mut window, &mut request, true)?;
                         client.stream(&request).await.map_err(describe)?
+                    }
+                    Err(e) if fallback && e.is_retryable() => {
+                        return self.use_fallback(&text).await;
                     }
                     result => result.map_err(describe)?,
                 }
@@ -411,6 +494,9 @@ impl Job {
                     Err(error) if context::Window::overflow(&error) => {
                         self.prepare_request(steps, &mut window, &mut request, true)?;
                         client.generate(&request).await.map_err(describe)?
+                    }
+                    Err(e) if fallback && e.is_retryable() => {
+                        return self.use_fallback(&text).await;
                     }
                     result => result.map_err(describe)?,
                 }

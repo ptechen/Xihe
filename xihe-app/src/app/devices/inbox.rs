@@ -22,11 +22,62 @@ trait NeedsApproval {
 
 impl NeedsApproval for Item {
     fn needs_approval(&self) -> bool {
-        self.incoming && self.content.kind.task() && self.phase == Phase::Waiting
+        self.incoming
+            && self.content.kind != Kind::Board
+            && self.content.kind.task()
+            && self.phase == Phase::Waiting
     }
 }
 
+// Compare host revisions, not arrival time. A delayed packet must not revive an old decision.
+fn notice(item: &Item) -> Option<(&str, &str, u64)> {
+    if !item.incoming || item.content.kind != Kind::Notice {
+        return Option::None;
+    }
+    let mut parts = item.content.title.split_whitespace();
+    let (state, id, revision) = (parts.next()?, parts.next()?, parts.next()?.parse().ok()?);
+    if parts.next().is_some() || id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Option::None;
+    }
+    Some((state, id, revision))
+}
+fn actionable(item: &Item, items: &[Item]) -> bool {
+    let Some(("approval" | "review" | "suspended", id, current)) = notice(item) else {
+        return item.needs_approval();
+    };
+    !items.iter().any(|v| {
+        v.peer == item.peer && notice(v).is_some_and(|(_, key, rev)| key == id && rev > current)
+    })
+}
+
 impl Link {
+    fn controls(self, item: &Item) -> AnyView {
+        let Some((state, id, rev)) = notice(item) else {
+            return ().into_any();
+        };
+        if !self.state.with_untracked(|s| actionable(item, &s.items)) {
+            return ().into_any();
+        }
+        let opts = match state {
+            "approval" => vec![("deny", Deny), ("approve", AllowOnce)],
+            "review" if item.content.text.contains(&format!("/accept {id} {rev}")) => {
+                vec![("reject", RemoteReject), ("accept", RemoteAccept)]
+            }
+            "review" => vec![("reject", RemoteReject)],
+            "suspended" => vec![("cancel", RemoteCancel), ("resume", RemoteResume)],
+            _ => return ().into_any(),
+        };
+        let peer = item.peer.clone();
+        view!{<div class="mesh-choices">{opts.into_iter().map(|(action,label)|{
+            let command=format!("/{action} {id} {rev}");
+            let peer=peer.clone();
+            view!{<button disabled=move||self.pending.get() on:click=move|_|{
+                if window().confirm_with_message(&format!("{}\n{}",tr(label),command)).unwrap_or(false){
+                    self.request(Action::Send{peers:vec![peer.clone()],content:Content{kind:Kind::Board,text:command.clone(),..Default::default()},agent:String::new(),model:String::new(),delay:0})
+                }
+            }>{tr(label)}</button>}
+        }).collect_view()}</div>}.into_any()
+    }
     fn compose_reply(self, text: String) {
         if !self.ui.draft.get_untracked().is_empty() {
             self.ui.draft.update(|d| {
@@ -40,6 +91,7 @@ impl Link {
         }
     }
     fn row(self, item: Item, name: String, summary: Option<String>) -> impl IntoView {
+        let controls = self.controls(&item);
         let id = item.id.clone();
         let decide = move |allow| {
             let a = self.ui.current();
@@ -83,6 +135,7 @@ impl Link {
               <pre>{item.content.text}</pre>
               {(!item.content.image.is_empty()).then(||view!{<img src=item.content.image alt=tr(MeshPhoto)/>})}
               {(!item.answer.is_empty()).then(||view!{<pre class="mesh-result">{item.answer}</pre>})}
+              {controls}
               {approval.then(||view!{
                   <small>{tr(if review{MeshOwner}else{MeshApproveHint})}</small>
                   {(item.content.kind==Kind::Web).then(||view!{<code>{move||{let c=self.ui.board().connections;format!("{} {}",c.page,c.steps)}}</code>})}
@@ -104,7 +157,7 @@ impl Link {
     }
     pub(super) fn approvals(self) -> impl IntoView {
         view! {
-            <Show when=move||self.state.with(|s|s.items.iter().any(Item::needs_approval))>
+            <Show when=move||self.state.with(|s|s.items.iter().any(|v|actionable(v,&s.items)))>
                 <section class="mesh-approvals">
                     <h3>{tr(MeshApprovals)}</h3>
                     <small>{move||self.agent_label()}</small>
@@ -116,8 +169,12 @@ impl Link {
 
     pub(super) fn inbox(self) -> impl IntoView {
         let count = move || {
-            self.state
-                .with(|s| s.items.iter().filter(|item| !item.needs_approval()).count())
+            self.state.with(|s| {
+                s.items
+                    .iter()
+                    .filter(|item| !actionable(item, &s.items))
+                    .count()
+            })
         };
         view! {
             <Show when=move||count()!=0>
@@ -136,7 +193,7 @@ impl Link {
             self.state.with(|s| {
                 s.items
                     .iter()
-                    .filter(|item| item.needs_approval() == approval)
+                    .filter(|item| actionable(item, &s.items) == approval)
                     .cloned()
                     .collect::<Vec<_>>()
             })

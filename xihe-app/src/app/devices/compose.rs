@@ -4,6 +4,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 impl KindLabel for Kind {
     fn label(&self) -> &'static str {
         tr(match self {
+            Self::Board => MeshJob,
+            Self::Notice => MeshJobNotice,
             Self::Ask => MeshAsk,
             Self::Review => MeshReview,
             Self::Draft => MeshDraft,
@@ -67,6 +69,7 @@ impl Link {
             Kind::Memory,
             Kind::Skill,
             Kind::Experience,
+            Kind::Board,
         ];
         let mode = RwSignal::new(Kind::Ask);
         let title = RwSignal::new(String::new());
@@ -147,6 +150,7 @@ impl Link {
                             })/>{name}</label>}
                     }).collect_view()}
                 </div>
+                <Show when=move||mode.get()==Kind::Board><small>{tr(MeshJobHint)}</small></Show>
                 <small>{move||tr(if mode.get()==Kind::Review{MeshRemote}else{MeshHint})}</small>
                 <Show when=move||!sources.with(Vec::is_empty)>
                   <select aria-label=tr(MeshPick) on:change=move|e|{

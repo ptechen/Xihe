@@ -52,6 +52,7 @@ async function browse() {
     });
     if (!response || !response.ok()) throw Error("page failed");
     const results = [];
+    let screenshot;
     for (const step of request.actions) {
       if (!permitted(page.url())) throw Error("outside authorized pages");
       const element = page.locator(step.selector);
@@ -59,6 +60,25 @@ async function browse() {
         case "fill":
           await element.fill(request.value);
           break;
+        case "click_if_visible":
+          if (await element.isVisible()) await element.click();
+          break;
+        case "snapshot":
+          results.push((await element.ariaSnapshot()).slice(0, 8192));
+          break;
+        case "screenshot": {
+          const bounds = await element.boundingBox();
+          if (!bounds || bounds.width > 2048 || bounds.height > 2048 || screenshot)
+            throw Error("invalid screenshot area");
+          const bytes = await element.screenshot({
+            type: "jpeg", quality: 70, animations: "disabled",
+            mask: [page.locator('input[type="password"]')],
+          });
+          if (bytes.length > 300000) throw Error("image too large");
+          screenshot = {mimeType:"image/jpeg", data:bytes.toString("base64")};
+          results.push("Screenshot");
+          break;
+        }
         case "click":
           await element.click();
           break;
@@ -85,7 +105,7 @@ async function browse() {
     }
     if (!permitted(page.url()) || !results.length)
       throw Error("missing result");
-    process.stdout.write(JSON.stringify({ url: page.url(), results }));
+    process.stdout.write(JSON.stringify({ url: page.url(), results, screenshot }));
   } finally {
     await browser.close();
   }

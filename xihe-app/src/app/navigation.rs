@@ -133,6 +133,9 @@ pub(super) trait Navigate {
 impl Navigate for Ui {
     fn goto(self, page: Route) {
         self.menu.set(Menu::Closed);
+        if page != Route::Channels {
+            self.hook_info.set(String::new());
+        }
         self.files.focus.set(false);
         self.files.prepare(page);
         self.page.set(page);

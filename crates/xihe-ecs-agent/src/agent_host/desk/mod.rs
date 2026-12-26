@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+mod remote;
+pub use remote::RemoteTasks;
 mod board;
 pub use board::TaskBoard;
 mod goals;
@@ -20,6 +22,7 @@ pub use profiles::install_skill;
 use worker::Worker;
 
 const LIMIT: usize = 8;
+const WORKER_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// 宿主选择的执行方式。HTTP 请求不能修改地址、模型或进程参数。
 #[derive(Clone, Debug)]
@@ -98,6 +101,8 @@ struct Row {
     id: String,
     created: u64,
     channel: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
     question: String,
     state: String,
     detail: Value,
@@ -249,7 +254,7 @@ impl Host {
     }
     fn row(&self, key: &str) -> Result<Row> {
         Ok(self.db.query_row(
-            "SELECT t.id,created,channel,question,state,detail,revision,coalesce(profile,'default')
+            "SELECT t.id,created,channel,question,state,detail,revision,coalesce(profile,'default'),(SELECT parent FROM dependencies WHERE child=t.id)
             FROM tasks t LEFT JOIN inputs i ON t.id=i.task WHERE t.id=?",
             [key],
             |r| {
@@ -270,21 +275,28 @@ impl Host {
                     detail,
                     revision: r.get(6)?,
                     profile: r.get(7)?,
+                    parent:r.get(8)?,
                 })
             },
         )?)
     }
     fn set(db: &Connection, key: &str, state: &str, detail: &Value) -> Result<()> {
+        if matches!(state, "approval" | "review") {
+            db.execute(
+                "INSERT OR REPLACE INTO decision_window VALUES(?,?)",
+                params![key, now()? + WORKER_TIMEOUT.as_secs()],
+            )?;
+        }
         db.execute(
             "UPDATE tasks SET state=?,detail=?,revision=revision+1 WHERE id=?",
             params![state, detail.to_string(), key],
         )?;
         Ok(())
     }
-    fn examples(&self, scope: &str) -> Result<Vec<Value>> {
+    fn examples(&self, scope: &str, channel: &str) -> Result<Vec<Value>> {
         self.db
-            .prepare("SELECT flow FROM training WHERE scope=? ORDER BY seq DESC LIMIT 32")?
-            .query_map([scope], |r| r.get::<_, String>(0))?
+            .prepare("SELECT flow FROM training JOIN tasks ON tasks.id=training.task WHERE scope=?1 AND (channel=?2 OR (channel NOT LIKE 'remote/%' AND ?2 NOT LIKE 'remote/%')) ORDER BY seq DESC LIMIT 32")?
+            .query_map([scope,channel], |r| r.get::<_, String>(0))?
             .map(|r| Ok(serde_json::from_str(&r?)?))
             .collect()
     }
@@ -299,11 +311,11 @@ impl Host {
     ) -> Result<Row> {
         req.validate_input()?;
         let p = self.profiles.resolve(&req.profile, &req.question)?;
-        let history = self.examples(&p.scope)?;
+        let history = self.examples(&p.scope, channel)?;
         let mut transfer = vec![];
         if history.is_empty() {
             for origin in p.transfer {
-                transfer.push(self.examples(&self.profiles.resolve(&origin, "")?.scope)?);
+                transfer.push(self.examples(&self.profiles.resolve(&origin, "")?.scope, channel)?);
             }
         }
         let mut data = json!({"history":history,"transfer":transfer});
@@ -322,6 +334,7 @@ impl Host {
             params![channel, req.event, key],
         )?;
         if let Some(parent) = dependency {
+            tx.execute("INSERT INTO dependencies VALUES(?,?)", params![key, parent])?;
             Self::set(&tx, &key, "waiting", &json!({"after":parent}))?;
             tx.commit()?;
             return self.row(&key);
@@ -401,6 +414,10 @@ impl Host {
         tx.execute(
             "INSERT INTO events VALUES(?,?,?)",
             params![channel, req.event, key],
+        )?;
+        tx.execute(
+            "INSERT INTO decisions VALUES(?,?,?,?,?)",
+            params![key, row.revision, channel, req.action, now()?],
         )?;
         // 审批发送前先撤销旧检查点。进程在外部操作期间退出时不能重放审批。
         if restore.is_none() {

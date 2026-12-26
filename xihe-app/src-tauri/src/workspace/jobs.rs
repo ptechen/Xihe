@@ -4,10 +4,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) enum Origin {
     Chat,
+    Vision(String),
     Manual(String),
     Retry(String, usize),
     Scheduled(String, String),
-    Incoming(String, String),
+    Incoming(String, String, String),
 }
 
 pub(super) fn now() -> u64 {
@@ -41,8 +42,43 @@ impl Calendar {
     }
 
     pub(super) fn after(&self, time: u64) -> Result<u64> {
-        self.after_in(time, &chrono::Local)
-            .ok_or_else(|| "计划时间无效".into())
+        let zone = if self.timezone.trim().is_empty() {
+            None
+        } else {
+            Some(
+                self.timezone
+                    .trim()
+                    .parse::<chrono_tz::Tz>()
+                    .map_err(|_| "时区无效，请使用 Asia/Shanghai 等 IANA 名称")?,
+            )
+        };
+        if !self.cron.is_empty() {
+            if self.cron.len() > 128 || self.cron.split_whitespace().count() != 5 {
+                return Err("请填写五段 Cron 表达式".into());
+            }
+            let schedule = format!("0 {}", self.cron.trim())
+                .parse::<cron::Schedule>()
+                .map_err(|_| "Cron 表达式无效")?;
+            let utc = chrono::DateTime::from_timestamp(time.try_into().map_err(|_| "时间超限")?, 0)
+                .ok_or("时间超限")?;
+            return match zone {
+                Some(tz) => schedule
+                    .after(&utc.with_timezone(&tz))
+                    .next()
+                    .map(|d| d.timestamp() as u64),
+                None => schedule
+                    .after(&utc.with_timezone(&chrono::Local))
+                    .next()
+                    .map(|d| d.timestamp() as u64),
+            }
+            .filter(|v| *v > time)
+            .ok_or_else(|| "未找到下一次运行时间".into());
+        }
+        match zone {
+            Some(tz) => self.after_in(time, &tz),
+            None => self.after_in(time, &chrono::Local),
+        }
+        .ok_or_else(|| "计划时间无效".into())
     }
 }
 
@@ -58,18 +94,26 @@ fn calendar_uses_wall_time_and_skips_weekends() {
         hour: 9,
         minute: 30,
         weekdays: true,
+        timezone: String::new(),
+        cron: String::new(),
     };
     assert_eq!(rule.after_in(at(3, 9, 29), &Utc), Some(at(3, 9, 30)));
     assert_eq!(rule.after_in(at(3, 9, 30), &Utc), Some(at(6, 9, 30)));
     rule.weekdays = false;
     assert_eq!(rule.after_in(at(3, 10, 0), &Utc), Some(at(4, 9, 30)));
+    rule.cron = "30 9 * * MON".into();
+    rule.timezone = "Asia/Shanghai".into();
+    assert_eq!(rule.after(at(3, 9, 30)).unwrap(), at(6, 1, 30));
+    assert_eq!(rule.after(at(6, 1, 30)).unwrap(), at(13, 1, 30));
+    rule.timezone = "Bad".into();
+    assert!(rule.after(0).is_err());
     rule.minute = 60;
     assert_eq!(rule.after_in(at(3, 10, 0), &Utc), None);
 }
 
 impl Schedule {
     pub(super) fn claim(&mut self, room: &str, time: u64) -> Result<()> {
-        self.enabled = self.minutes != 0 || self.calendar.is_some();
+        self.enabled = self.repeats();
         self.next = match &self.calendar {
             Some(rule) => rule.after(time)?,
             None => time + 60 * u64::from(self.minutes),
@@ -106,11 +150,11 @@ impl State {
     }
     pub(super) fn peers(&self, a: &Agent, plan: &Plan, origin: &Origin) -> Result<Vec<Advisor>> {
         match origin {
-            Origin::Chat => return Ok(vec![]),
+            Origin::Chat | Origin::Vision(_) => return Ok(vec![]),
             Origin::Manual(model)
             | Origin::Retry(model, _)
             | Origin::Scheduled(model, _)
-            | Origin::Incoming(model, _) => {
+            | Origin::Incoming(model, ..) => {
                 self.bound(&a.id, model)?;
             }
         }
@@ -253,7 +297,9 @@ impl Workspace {
     }
 
     pub(crate) fn background(self: &Arc<Self>) {
+        self.restore_credentials();
         self.resume_devices();
+        self.start_mail();
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut timer = tokio::time::interval(Duration::from_secs(10));

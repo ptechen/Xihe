@@ -396,6 +396,37 @@ impl Ledger {
         }
         tx.commit().map_err(err)
     }
+    /// Store a notification and its idempotency key in one commit.
+    pub fn queue_notice(&mut self, key: &str, item: &Item) -> Result<bool> {
+        if item.incoming || item.content.kind != Kind::Notice || key.is_empty() {
+            return Err("无效通知".into());
+        }
+        item.content.check()?;
+        let tx = self.db.transaction().map_err(err)?;
+        if tx
+            .execute(
+                "INSERT OR IGNORE INTO settings VALUES(?,?)",
+                params![format!("notice:{key}"), item.id],
+            )
+            .map_err(err)?
+            == 0
+        {
+            return Ok(false);
+        }
+        let count: usize = tx
+            .query_row(
+                "SELECT count(*) FROM items WHERE body IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if count >= LIMIT {
+            return Err("设备记录已满，请清理已结束的记录".into());
+        }
+        Self::write(&tx, item)?;
+        tx.commit().map_err(err)?;
+        Ok(true)
+    }
     /// Discard a delivery without losing deduplication history.
     pub fn dismiss(&self, id: &str) -> Result<()> {
         let item = self.load(id)?;

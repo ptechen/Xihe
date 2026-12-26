@@ -71,8 +71,7 @@ impl Run {
         }
     }
     async fn run(mut self, mut child: Child, bytes: Vec<u8>) {
-        let result =
-            tokio::time::timeout(Duration::from_secs(600), self.exchange(&mut child, bytes)).await;
+        let result = tokio::time::timeout(WORKER_TIMEOUT, self.exchange(&mut child, bytes)).await;
         if !matches!(result, Ok(Ok(()))) {
             let _ = self.update(|host| host.interrupt(&self.key));
         }

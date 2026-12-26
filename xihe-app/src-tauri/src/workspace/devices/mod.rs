@@ -1,5 +1,6 @@
 //! Peer-to-peer requests never enter Workspace::dispatch. Only the local UI
 //! can grant access, choose a model, approve tools, or import shared text.
+mod board;
 mod execute;
 mod push;
 #[cfg(test)]
@@ -91,6 +92,7 @@ impl Workspace {
                             }
                         }
                         ws.run_approved(&mut hub)?;
+                        ws.exchange_jobs(&mut hub)?;
                     }
                     Ok(())
                 });
@@ -185,6 +187,7 @@ impl Workspace {
                     .filter(|r| r.peer == peer)
                     .map(|r| r.id)
                     .collect();
+                self.revoke_route(&format!("device:{peer}"))?;
                 h.node.revoke(&peer)?;
                 for id in ids {
                     if let Some(run) = h.running.remove(&id) {
@@ -229,6 +232,10 @@ impl Workspace {
                 tasks,
             } => {
                 h.node.pair(name, address, alternatives, tasks)?;
+                for p in h.node.db()?.peers()?.into_iter().filter(|p| !p.tasks) {
+                    h.stop_notices(&p.id)?;
+                    self.revoke_route(&format!("device:{}", p.id))?;
+                }
             }
             Action::Send {
                 peers,
@@ -238,6 +245,9 @@ impl Workspace {
                 delay,
             } => {
                 content.check()?;
+                if content.kind == Kind::Notice {
+                    return Err("仅允许由任务看板发送通知".into());
+                }
                 if peers.is_empty()
                     || peers.len() > 4
                     || peers.iter().collect::<HashSet<_>>().len() != peers.len()
@@ -299,7 +309,8 @@ impl Workspace {
             } => {
                 let db = h.node.db()?;
                 let mut item = db.load(&id)?;
-                if !item.incoming
+                if item.content.kind == Kind::Board
+                    || !item.incoming
                     || item.phase != Phase::Waiting
                     || !item.content.kind.task()
                     || !db.peers()?.iter().any(|p| p.id == item.peer && p.tasks)

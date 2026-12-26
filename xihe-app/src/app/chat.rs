@@ -34,20 +34,30 @@ impl Ui {
             self.edit(Edit::Model(model));
             return;
         }
+        let image = self.image.get_untracked();
         let agent = self.agent.get_untracked();
         self.pending.set(true);
         self.error.set(String::new());
         spawn_local(async move {
-            match call::<String>(Request::Send {
-                agent,
-                room,
-                text: text.clone(),
-            })
-            .await
-            {
+            let request = if image.is_empty() {
+                Request::Send {
+                    agent,
+                    room,
+                    text: text.clone(),
+                }
+            } else {
+                Request::Vision {
+                    agent,
+                    room,
+                    text: text.clone(),
+                    image,
+                }
+            };
+            match call::<String>(request).await {
                 Ok(id) => {
                     self.room.set(id.clone());
                     self.draft.set(String::new());
+                    self.image.set(String::new());
                     self.live.set(Some(Turn {
                         question: text,
                         ..Default::default()
@@ -169,7 +179,14 @@ fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
                 }
             }).collect_view()}
             {(!recalled.is_empty()).then(||view!{<small class="trace">{icon("book")}{tr(FormatKey::RecalledItems(&recalled))}</small>})}
-            {turn.consulted.into_iter().map(|v|view!{<details class="consult"><summary>{format!("{} · {}",v.name,v.status.label())}</summary><b>{v.assignment}</b><small>{v.tools.join(" → ")}</small><p>{v.reply}</p></details>}).collect_view()}
+            {turn.consulted.into_iter().map(|v|view!{<details class="consult"><summary>{format!("{} · {}",v.name,v.status.label())}</summary><b>{v.assignment}</b>
+                {(active&&v.status==BranchStatus::Running&&v.tools.is_empty()).then(||view!{
+                    <button on:click=move|_|{
+                        let room=ui.room.get_untracked();let peer=v.peer.clone();
+                        spawn_local(async move{if let Err(e)=call::<()>(Request::StopBranch{room,peer}).await{ui.error.set(e)}})
+                    }>{tr(TextKey::StopBranch)}</button>})}
+                <small>{v.tools.join(" → ")}</small><p>{v.reply}</p></details>}).collect_view()}
+            {(!active&&!turn.answer.is_empty()).then(||attachments::speak(turn.answer.clone()))}
             <div class="answer">{turn.answer}{active.then(||view!{<i class="cursor"></i>})}</div>
             {has_error.then(||view!{<div class="issue">{i18n::message(&turn.error)}<button on:click=move|_|ui.draft.set(retry.clone())>{tr(TextKey::EditMessage)}</button></div>})}
             {timeline}
@@ -299,6 +316,7 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
         </div>
         <div class="dock">
           <div class="compose">
+            {attachments::preview(ui)}
             <textarea node_ref=text aria-label=tr(TextKey::Message) placeholder=tr(TextKey::MessagePlaceholder) prop:value=move||ui.draft.get()
               on:input=move|e|{
                 let draft=event_target_value(&e);
@@ -321,6 +339,7 @@ pub(super) fn Chat(ui: Ui) -> impl IntoView {
               </button>
               <span class="sep"></span>
               <button class="menu-trigger" aria-expanded=move||(ui.menu.get()==Menu::Skills).to_string() on:click=move|_|ui.toggle(Menu::Skills)>{icon("skill")}{tr(TextKey::Skills)}</button>
+              {attachments::controls(ui)}
               <span class="enter">"Enter ↵"</span>
               <button class="send" aria-label=move||if busy(){tr(TextKey::Stop)}else{tr(TextKey::Send)} disabled=move||ui.pending.get()||(!busy()&&ui.draft.get().trim().is_empty()) on:click=move|_|ui.submit()>
               {move||icon(if busy(){"stop"}else{"up"})}</button>

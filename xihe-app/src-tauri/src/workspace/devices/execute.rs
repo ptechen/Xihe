@@ -19,13 +19,20 @@ impl Execute for Work {
                 a.ask(&a.system, content.text.clone()).await
             }
             Self::Ask(a) => a.vision(content).await,
-            Self::Tool(tools, call) => tools.execute_approved(&call).await.map(|v| v.to_string()),
+            Self::Tool(tools, call) => tools.execute_approved(&call).await.map(|mut v| {
+                if call.name == "read_page"
+                    && let Some(obj) = v.as_object_mut()
+                {
+                    obj.remove("screenshot");
+                }
+                v.to_string()
+            }),
         }
     }
 }
 
 impl Advisor {
-    async fn vision(&self, content: &Content) -> Result<String> {
+    pub(crate) async fn vision(&self, content: &Content) -> Result<String> {
         let m = &self.model;
         let local = m.validate()?;
         let mut builder = reqwest::Client::builder()

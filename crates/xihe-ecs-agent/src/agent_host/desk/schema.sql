@@ -13,4 +13,10 @@ CREATE TABLE IF NOT EXISTS goals(id TEXT PRIMARY KEY,question TEXT,source TEXT,
 UPDATE tasks SET state=CASE WHEN id IN
     (SELECT task FROM inputs WHERE checkpoint IS NOT NULL) THEN 'suspended'
     ELSE 'interrupted' END, revision=revision+1 WHERE state IN ('running','approval','review');
+CREATE TABLE IF NOT EXISTS decisions(task TEXT,revision INTEGER,actor TEXT,action TEXT,at INTEGER,PRIMARY KEY(task,revision));
+CREATE TABLE IF NOT EXISTS decision_window(task TEXT PRIMARY KEY,expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS dependencies(child TEXT PRIMARY KEY,parent TEXT NOT NULL);
+INSERT OR IGNORE INTO dependencies SELECT id,json_extract(detail,'$.after') FROM tasks WHERE state='waiting';
+CREATE TABLE IF NOT EXISTS remote_notice(task TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS remote_tasks ON tasks(channel,state);
 COMMIT;

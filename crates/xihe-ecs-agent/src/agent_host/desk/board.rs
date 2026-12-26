@@ -133,7 +133,7 @@ impl TaskBoard for Desk {
                 )?;
                 continue;
             }
-            let mut data = json!({"history":h.examples(&scope)?});
+            let mut data = json!({"history":h.examples(&scope, &row.channel)?});
             let tx = h.db.transaction()?;
             tx.execute(
                 "UPDATE inputs SET source=?,history=? WHERE task=?",

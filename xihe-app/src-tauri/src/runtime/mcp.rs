@@ -145,6 +145,11 @@ impl Job {
 
     async fn dispatch_tool(&self, tools: &Toolbox, call: &ToolCall) -> Result<Value> {
         let Some(route) = tools.route(&call.name) else {
+            if call.name == "read_page" {
+                let mut data = tools.execute(call).await?;
+                self.progress.lock().unwrap().collect_media(&mut data);
+                return Ok(data);
+            }
             return if tools.script(&call.name).is_some() {
                 tools.execute_approved(call).await
             } else {
@@ -401,6 +406,7 @@ mod tests {
     async fn decisions_are_bound_to_one_pending_call() {
         let (tx, rx) = oneshot::channel();
         let session = Session {
+            branches: Default::default(),
             gate: Gate::default(),
             progress: Default::default(),
             cancel: None,

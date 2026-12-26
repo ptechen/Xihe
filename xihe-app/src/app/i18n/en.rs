@@ -110,6 +110,87 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MeshMore => "Connection settings",
         TextKey::MeshNotice => "Task and inbox notifications",
         TextKey::MeshSend => "Send to devices",
+        TextKey::MeshJob => "Submit computer task",
+        TextKey::MeshJobNotice => "Task update",
+        TextKey::MeshJobHint => {
+            "Requires a host grant. Put the goal on line one and source on subsequent lines. Decisions return here."
+        }
+        TextKey::RemoteReject => "Reject",
+        TextKey::RemoteAccept => "Accept and learn",
+        TextKey::RemoteCancel => "Cancel task",
+        TextKey::RemoteResume => "Resume",
+        TextKey::RemoteGrant => "Allow remote jobs",
+        TextKey::RemoteRevoke => "Revoke remote jobs",
+        TextKey::RemoteWarning => {
+            "Allow this source to run board jobs with the selected model and review its own jobs. Model charges may apply. Trust only your devices or accounts."
+        }
+        TextKey::PrimaryTarget => "Make primary",
+        TextKey::CurrentTarget => "Primary",
+        TextKey::DeliveryTitle => "Delivery history",
+        TextKey::ResendOnly => "Resend result",
+        TextKey::RetryConfirm => {
+            "Check for prior delivery first. Sending again may create a duplicate. Continue?"
+        }
+        TextKey::DeliveryUnknown => "Delivery uncertain",
+        TextKey::DeliveryFailed => "Failed",
+        TextKey::DeliverySent => "Delivered",
+        TextKey::DeliveryQueued => "Pending",
+        TextKey::SaveSecret => "Remember in system vault",
+        TextKey::ForgetSecret => "Forget saved secret",
+        TextKey::LoginStart => "Start at login",
+        TextKey::KeepOpen => "Keep the app running on this platform.",
+        TextKey::ProbeConnection => "Test model",
+        TextKey::ProbeWarning => {
+            "Send up to four short probes including a test image? Charges may apply. No tools will run."
+        }
+        TextKey::FallbackModel => "Fallback model",
+        TextKey::FallbackHint => {
+            "On transient text failures, send only this question to the fallback. No history or memory. Charges may apply."
+        }
+        TextKey::OlderRooms => "More conversations",
+        TextKey::CronMode => "Weekly or custom Cron",
+        TextKey::ZoneName => "Time zone (blank for system)",
+        TextKey::NextThree => "Next three runs (local time)",
+        TextKey::HookWarning => {
+            "Loopback only. Tokens permit billable submissions. Save the example now. Stops on restart."
+        }
+        TextKey::HookOpen => "Enable local webhook",
+        TextKey::HookClose => "Stop local webhook",
+        TextKey::DiagnoseNow => "Workspace diagnostics",
+        TextKey::ReadAnswer => "Read / stop",
+        TextKey::ImageScope => "Send only this image and message to the current vision model",
+        TextKey::Dictation => "Dictate",
+        TextKey::DictateInfo => {
+            "Speech recognition may send audio to your system provider. Text is added to the draft."
+        }
+        TextKey::VoiceUnavailable => {
+            "Dictation is unavailable. Check permissions or use system dictation."
+        }
+        TextKey::AttachFile => "Attach file",
+        TextKey::AttachmentLimit => "UTF-8 text up to 48 KiB or PNG/JPEG up to 384 KiB",
+        TextKey::StopBranch => "Stop branch",
+        TextKey::CliMissing => "Requires OpenClaw CLI",
+        TextKey::NodeMissing => "Node.js not found. Plugin execution may be unavailable.",
+        TextKey::CliInstall => "Install via OpenClaw CLI",
+        TextKey::NativeInstall => "Local installation available",
+        TextKey::ReviewSteps => {
+            "\nOrganize the material. Ask two independent reviewers to check evidence and missing risks. Synthesize their sources, disagreements and uncertainties into a draft for human review."
+        }
+        TextKey::ReviewTemplate => "Use two-reviewer template",
+        TextKey::GraphTitle => "Dependencies and acceptance",
+        TextKey::HasAdvice => "With guidance",
+        TextKey::NoAdvice => "Without guidance",
+        TextKey::ObservedHint => {
+            "Visible accepted and rejected tasks only. Difficulty can differ across groups, so this is not a causal estimate."
+        }
+        TextKey::RemoteSource => "Remote source",
+        TextKey::TextOnlyInstall => {
+            "Without the CLI, only verified single-file skills are supported"
+        }
+        TextKey::MailPending => "Pending messages",
+        TextKey::ConfirmRecipient => {
+            "Resume delivery to the current default channel? Verify the recipient first."
+        }
         TextKey::MeshAsk => "Ask a remote model",
         TextKey::MeshReview => "Request approval for local inference",
         TextKey::MeshWeb => "Run a preset web recipe",
@@ -558,7 +639,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         // center/board
         TextKey::BackgroundMode => "Background service",
         TextKey::BackgroundEnabledHint => {
-            "Scheduling continues after you quit. Credentials and channels stay in memory until you disable the service and quit."
+            "Scheduling continues after you quit. Credentials are session-only unless saved to the system credential store."
         }
         TextKey::BackgroundDisabledHint => {
             "The service stops when you quit. Enable it to keep schedules and board jobs running while signed in to this device."
@@ -693,7 +774,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MacDesktop => "macOS desktop",
         TextKey::DesktopAuthorized => "Can open approved apps and create drafts",
         TextKey::ChannelScopeHint => {
-            "Connected only for this agent and model. Reconnect after changing models or restarting the service."
+            "One recipient per service. Use the system credential store to reconnect on restart. Reconnect after changing models."
         }
         TextKey::DisconnectChannel => "Disconnect",
         TextKey::ConnectChannel => "Connect channel",
@@ -974,7 +1055,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::BackToLocal => "Back to local",
         TextKey::SearchClawHub => "Search ClawHub",
         TextKey::BrowseClawHub => "Browse ClawHub",
-        TextKey::ClawHubCliRequired => "Installing ClawHub extensions requires the OpenClaw CLI.",
+        TextKey::ClawHubCliRequired => {
+            "Without the OpenClaw CLI, only verified single-file SKILL.md downloads are supported."
+        }
         TextKey::LoadingClawHub => "Loading ClawHub…",
         TextKey::Retry => "Retry",
         TextKey::LoadMore => "Load more",
@@ -996,7 +1079,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "Only available by explicit request in interactive chats. Runs in the system sandbox after approval. Dependencies are never installed automatically."
         }
         TextKey::CheckUpdatesHint => {
-            "Checking for updates fetches a copy from the original source. Online extensions use the local OpenClaw CLI. Your current version stays in place until you confirm."
+            "Checking for updates fetches a copy from the original source. Multi-file extensions use the local OpenClaw CLI. Your current version stays in place until you confirm."
         }
         TextKey::Checking => "Checking…",
         TextKey::CheckUpdates => "Check for updates",

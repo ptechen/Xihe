@@ -173,7 +173,12 @@ async function run() {
           Channel: class {
             constructor(onmessage) { this.onmessage = onmessage; }
           },
-          invoke: async (cmd, { request, theme, version, progress }) => {
+          invoke: async (cmd, { request, theme, version, progress, enabled }) => {
+            if (cmd === "login_start") {
+              if (mobile) throw "desktop only";
+              if (typeof enabled === "boolean") window.loginStart = enabled;
+              return !!window.loginStart;
+            }
             if (cmd === "desktop_version") return mobile ? null : "0.1.0";
             if (cmd === "check_app_update") return window.appUpdate ?? null;
             if (cmd === "install_app_update") {
@@ -315,6 +320,13 @@ async function run() {
     await click("重试");
     await p.getByText("Release notes").waitFor();
     await click("关闭");
+    await p.locator(".compose input[type=file]").setInputFiles({
+      name:"test.md",mimeType:"text/markdown",buffer:Buffer.from("attachment-preview"),
+    });
+    await p.waitForFunction(()=>document.querySelector(".compose textarea").value.includes("attachment-preview"));
+    await p.locator(".compose input[type=file]").setInputFiles(resolve("src-tauri/icons/32x32.png"));
+    await p.locator(".attachment img").waitFor();
+    await p.locator(".attachment button").click();
     const draft = "保留我的草稿 / Keep this draft";
     await p.getByLabel("消息", { exact: true }).fill(draft);
     await click("切换语言");
@@ -579,7 +591,7 @@ async function run() {
     );
     await click("模型服务");
     await click("添加模型");
-    await p.locator("form select").selectOption("anthropic");
+    await p.locator("form select").first().selectOption("anthropic");
     await shot("model");
     assert.equal(
       await p
@@ -602,12 +614,12 @@ async function run() {
     await click("保存模型");
     await dialog();
     await click("添加模型");
-    await p.locator("form select").selectOption("anthropic");
+    await p.locator("form select").first().selectOption("anthropic");
     await p.getByLabel("模型 ID").fill("second-model");
     await click("保存模型");
     await dialog();
     await click("添加模型");
-    await p.locator("form select").selectOption("gateway");
+    await p.locator("form select").first().selectOption("gateway");
     await click("保存模型");
     await dialog();
     await click("添加模型");
@@ -1250,6 +1262,8 @@ async function run() {
     assert.equal(connections,wasConnected);
     await shot("capabilities");
     await click("消息渠道");
+    await click("工作区自检");
+    await p.waitForFunction(()=>Array.from(document.querySelectorAll("textarea")).some(el=>el.value.includes("SQLite ok")));
     await click("连接渠道");
     await p.locator(".modal select").selectOption("weixin");
     await p.getByLabel("iLink 机器人令牌").waitFor();

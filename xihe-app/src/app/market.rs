@@ -229,11 +229,28 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
 fn listing(ui: Ui, item: Listing, exists: bool, catalog: Catalog) -> impl IntoView {
     let title = heading(&item, exists);
     let summary = item.display_summary();
+    let (cli, node) = ui.state.with_untracked(|s| (s.cli, s.node));
+    let remote =
+        !item.source.starts_with("xihe:") && !std::path::Path::new(&item.source).is_absolute();
+    let needs_cli = remote && !cli && (item.plugin || !item.source.starts_with('@'));
+    let hint = if item.gateway_only {
+        TextKey::GatewayRequired
+    } else if needs_cli {
+        TextKey::CliMissing
+    } else if item.plugin && !node {
+        TextKey::NodeMissing
+    } else if remote && !cli {
+        TextKey::TextOnlyInstall
+    } else if remote {
+        TextKey::CliInstall
+    } else {
+        TextKey::NativeInstall
+    };
     let action = if item.gateway_only && !exists {
         view! {<span class="gateway-label" title=tr(TextKey::GatewayRequired)>{tr(TextKey::GatewayBuiltin)}</span>}.into_any()
     } else {
         view! {
-            <button class="get" class:done=exists on:click=move|_|{
+            <button class="get" disabled=needs_cli&&!exists class:done=exists on:click=move|_|{
                 if exists { catalog.select(Tab::Installed) }
                 else { ui.edit(Edit::Install(item.clone())) }
             }>{icon(if exists{"check"}else{"plus"})}{if exists{tr(TextKey::Installed)}else{tr(TextKey::Install)}}</button>
@@ -242,6 +259,7 @@ fn listing(ui: Ui, item: Listing, exists: bool, catalog: Catalog) -> impl IntoVi
     };
     view! {<div class="item card">
         <div class="cardhead">{title}{action}</div>
+        {(!exists).then(||view!{<small>{tr(hint)}</small>})}
         <p class="clamp" title=summary.clone()>{summary.clone()}</p>
     </div>}
 }
