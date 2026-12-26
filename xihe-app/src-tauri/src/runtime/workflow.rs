@@ -13,7 +13,7 @@ impl Job {
             return self.invoke_one(tools, call, steps).await;
         }
         let (mut run, count) = tools.read_plan(call)?;
-        if steps.calls + count > 12 {
+        if steps.budget.check_calls(count).is_err() {
             return Err("剩余工具次数不足，未开始批量读取".into());
         }
         self.trace(RunEvent::Workflow { count });

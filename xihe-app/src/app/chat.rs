@@ -196,6 +196,27 @@ fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
     }
 }
 impl Ui {
+    pub(super) fn switch_impact(self) -> impl IntoView {
+        let id = self.agent.get();
+        let (plans, channels, grants) = self.state.with(|s| {
+            let plans = s
+                .data
+                .desks
+                .iter()
+                .filter(|d| d.agent == id)
+                .flat_map(|d| &d.schedules)
+                .filter(|t| t.enabled)
+                .count();
+            (
+                plans,
+                s.channels.iter().filter(|c| c.agent == id).count(),
+                s.grants.iter().filter(|g| g.agent == id).count(),
+            )
+        });
+        (plans+channels+grants>0).then(||view!{
+            <small>{format!("{} {plans} · {} {channels} · {} {grants} · {}",tr(TextKey::TaskSchedules),tr(TextKey::ChannelsPinned),tr(TextKey::RemoteScope),tr(TextKey::KeepPinned))}</small>
+        })
+    }
     fn switch_model(self, id: String) {
         self.menu.set(Menu::Closed);
         let mut agent = self.current();
@@ -249,6 +270,7 @@ fn ModelMenu(ui: Ui) -> impl IntoView {
     view! {
         <div class="popup popover shown">
             <p>{move||tr(FormatKey::AgentDefaultModel(&ui.current().display_name()))}</p>
+            {move||ui.switch_impact()}
             {move||{
                 let selected=ui.current().model;
                 ui.state.with(|s|s.data.models.iter().map(|model|{
@@ -267,6 +289,23 @@ fn ModelMenu(ui: Ui) -> impl IntoView {
 
 #[component]
 pub(super) fn Chat(ui: Ui) -> impl IntoView {
+    // Pick up edits made outside the app once when opening the menu, not on each keystroke.
+    let skills_open = Memo::new(move |_| ui.menu.get() == Menu::Skills);
+    Effect::new(move |_| {
+        if skills_open.get() {
+            let revision = ui.state.with_untracked(|s| s.revision);
+            spawn_local(async move {
+                if let Ok(Some(current)) =
+                    call::<Option<Snapshot>>(Request::Changes { revision }).await
+                    && skills_open.try_get_untracked() == Some(true)
+                    && !ui.pending.get_untracked()
+                    && ui.state.with_untracked(|s| s.revision == revision)
+                {
+                    ui.refresh(current);
+                }
+            });
+        }
+    });
     let empty = move || ui.room.get().is_empty();
     let busy = move || ui.state.with(|s| s.busy.contains(&ui.room.get()));
     let text = NodeRef::<leptos::html::Textarea>::new();

@@ -16,12 +16,15 @@ mod board;
 pub use board::TaskBoard;
 mod goals;
 mod profiles;
+mod quality;
+pub use quality::{Expected, TaskOutput};
 mod worker;
 use profiles::Profiles;
 pub use profiles::install_skill;
 use worker::Worker;
 
 const LIMIT: usize = 8;
+const DECISION_WINDOW: Duration = Duration::from_secs(24 * 3600);
 const WORKER_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// 宿主选择的执行方式。HTTP 请求不能修改地址、模型或进程参数。
@@ -218,7 +221,7 @@ impl TaskService for Desk {
     fn snapshot(&self) -> Result<Value> {
         let host = self.lock()?;
         let keys = host.keys(
-            "SELECT id FROM tasks ORDER BY state IN ('approval','review','suspended','running','waiting')
+            "SELECT id FROM tasks ORDER BY state IN ('approval','review','suspended') DESC, state IN ('running','waiting')
              DESC, rowid DESC LIMIT 50",
         )?;
         let tasks = keys
@@ -281,10 +284,16 @@ impl Host {
         )?)
     }
     fn set(db: &Connection, key: &str, state: &str, detail: &Value) -> Result<()> {
+        if matches!(
+            state,
+            "accepted" | "rejected" | "cancelled" | "interrupted" | "blocked"
+        ) {
+            db.execute("DELETE FROM quality WHERE task=?", [key])?;
+        }
         if matches!(state, "approval" | "review") {
             db.execute(
                 "INSERT OR REPLACE INTO decision_window VALUES(?,?)",
-                params![key, now()? + WORKER_TIMEOUT.as_secs()],
+                params![key, now()? + DECISION_WINDOW.as_secs()],
             )?;
         }
         db.execute(
@@ -301,21 +310,32 @@ impl Host {
             .collect()
     }
     fn submit(&mut self, channel: &str, req: Request) -> Result<Row> {
-        self.insert_task(channel, req, None)
+        self.insert_task(channel, req, None, None)
     }
     fn insert_task(
         &mut self,
         channel: &str,
         req: Request,
         dependency: Option<&str>,
+        check: Option<Expected>,
     ) -> Result<Row> {
         req.validate_input()?;
         let p = self.profiles.resolve(&req.profile, &req.question)?;
-        let history = self.examples(&p.scope, channel)?;
+        let paused = self.pause_suggestions(&p.scope, channel)?;
+        let history = if paused {
+            vec![]
+        } else {
+            self.examples(&p.scope, channel)?
+        };
         let mut transfer = vec![];
-        if history.is_empty() {
+        if history.is_empty() && !paused {
             for origin in p.transfer {
-                transfer.push(self.examples(&self.profiles.resolve(&origin, "")?.scope, channel)?);
+                let origin = self.profiles.resolve(&origin, "")?;
+                if self.pause_suggestions(&origin.scope, channel)? {
+                    transfer.clear();
+                    break;
+                }
+                transfer.push(self.examples(&origin.scope, channel)?);
             }
         }
         let mut data = json!({"history":history,"transfer":transfer});
@@ -333,6 +353,14 @@ impl Host {
             "INSERT INTO events VALUES(?,?,?)",
             params![channel, req.event, key],
         )?;
+        if let Some(check) = check {
+            tx.execute(
+                "INSERT INTO quality VALUES(?,?,?,?)",
+                params![key, check.mode, check.answer, paused],
+            )?;
+        } else if paused {
+            tx.execute("INSERT INTO quality VALUES(?,'','',1)", [&key])?;
+        }
         if let Some(parent) = dependency {
             tx.execute("INSERT INTO dependencies VALUES(?,?)", params![key, parent])?;
             Self::set(&tx, &key, "waiting", &json!({"after":parent}))?;
@@ -395,7 +423,10 @@ impl Host {
         if req.revision != Some(row.revision) {
             return Err("stale decision".into());
         }
-        let active = self.workers.contains_key(key);
+        let parked = self.connection.is_some()
+            && !self.workers.contains_key(key)
+            && matches!(row.state.as_str(), "approval" | "review");
+        let active = parked || self.workers.contains_key(key);
         let mut restore = None;
         let decision = match (row.state.as_str(), req.action.as_str()) {
             ("suspended", "resume") => {
@@ -407,9 +438,32 @@ impl Host {
             }
             ("approval", "approve") if active => Some(true),
             ("approval", "deny") | ("review", "reject") if active => Some(false),
-            ("review", "accept") if active && row.detail["clean"] == true => Some(true),
+            ("review", "accept")
+                if active
+                    && row.detail["clean"] == true
+                    && row.detail["check"]["passed"] != false =>
+            {
+                Some(true)
+            }
             _ => return Err("invalid state or decision".into()),
         };
+        let mut pending = None;
+        if parked && let Some(approved) = decision {
+            let until: u64 = self.db.query_row(
+                "SELECT expires FROM decision_window WHERE task=?",
+                [key],
+                |r| r.get(0),
+            )?;
+            if now()? >= until {
+                return Err("approval expired".into());
+            }
+            if self.workers.len() >= LIMIT {
+                return Err("task limit reached".into());
+            }
+            tokio::runtime::Handle::try_current()?;
+            restore = Some(self.restore(&row)?);
+            pending = Some((row.state.clone(), row.detail.clone(), approved));
+        }
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO events VALUES(?,?,?)",
@@ -420,7 +474,7 @@ impl Host {
             params![key, row.revision, channel, req.action, now()?],
         )?;
         // 审批发送前先撤销旧检查点。进程在外部操作期间退出时不能重放审批。
-        if restore.is_none() {
+        if restore.is_none() || pending.is_some() {
             tx.execute("UPDATE inputs SET checkpoint=NULL WHERE task=?", [key])?;
         }
         if req.action == "cancel" {
@@ -434,7 +488,7 @@ impl Host {
             )?;
             tx.commit()?;
             if let Some((auto, data)) = restore {
-                self.launch(key, auto, data)?;
+                self.launch_decision(key, auto, data, pending)?;
             } else if let Some(pass) = decision
                 && self.workers[key].send(pass).is_err()
             {

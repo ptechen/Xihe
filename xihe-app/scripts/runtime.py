@@ -42,7 +42,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         message = {"role": "assistant", "content": "finished"}
         if "根据协作者名称把任务分工" in msgs[0]["content"]:
             message["content"] = '["查询时间"]'
-        elif body.get("tools") and not any(m["role"] == "tool" for m in msgs):
+        elif any(t["function"]["name"] in ("world_clock", "clock", "sort_lines", "write_file") for t in body.get("tools", [])) and not any(m["role"] == "tool" for m in msgs):
             tools = [t["function"]["name"] for t in body["tools"]]
             name = next(
                 (t for t in ["world_clock", "clock", "sort_lines"] if t in tools),

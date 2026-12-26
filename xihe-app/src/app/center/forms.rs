@@ -30,6 +30,9 @@ pub(super) fn write(ui: Ui, e: Knowledge) -> impl IntoView {
 pub(super) fn plan(ui: Ui) -> impl IntoView {
     let text = RwSignal::new(String::new());
     let peers = RwSignal::new(Vec::<String>::new());
+    let review = RwSignal::new(false);
+    let source = RwSignal::new(String::new());
+    let keyword = RwSignal::new(String::new());
     let execute = RwSignal::new(false);
     let timed = RwSignal::new(false);
     let frequency = RwSignal::new(String::from("interval"));
@@ -86,7 +89,7 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
-            let plan=Plan{execute_peers:execute.get_untracked()&&!timed.get_untracked(),text:text.get_untracked(),peers:peers.get_untracked(),deliver:deliver.get_untracked()};
+            let plan=Plan{review_last:review.get_untracked()&&peers.with_untracked(|p|p.len()>=2),execute_peers:execute.get_untracked()&&!timed.get_untracked(),text:text.get_untracked(),peers:peers.get_untracked(),deliver:deliver.get_untracked()};
             if timed.get_untracked(){
                 let (calendar, delay, minutes) = match frequency.get_untracked().as_str() {
                     "interval" => (None,delay.get_untracked(),minutes.get_untracked()),
@@ -97,7 +100,9 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
                         (Some(calendar),1,0)
                     }
                 };
-                ui.desk(DeskAction::Schedule{plan,calendar,delay,minutes})
+                let source=source.get_untracked();
+                let watch=(!source.trim().is_empty()).then(||Watch{source,contains:keyword.get_untracked(),..Default::default()});
+                ui.desk(DeskAction::Schedule{watch,plan,calendar,delay,minutes})
             }
             else{ui.run_plan(plan)}
         }>
@@ -106,7 +111,7 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
                 <div class="desk-choices"><b>{tr(TextKey::OptionalCollaborators)}</b>
                 {(reviewers.len()==2).then(||view!{
                     <button type="button" on:click=move|_|{
-                        peers.set(reviewers.clone());execute.set(false);deliver.set(false);
+                        peers.set(reviewers.clone());review.set(false);execute.set(false);deliver.set(false);
                         text.update(|t|t.push_str(tr(TextKey::ReviewSteps)));
                     }>{tr(TextKey::ReviewTemplate)}</button>
                 })}
@@ -114,13 +119,22 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
                     if event_target_checked(&ev){ids.push(key.clone())}else{ids.retain(|v|*v!=key)}
                 })/>{label}</label>}}).collect_view()}
                 <small>{tr(TextKey::CollaboratorLimitHint)}</small>
-                <Show when=move||!timed.get()&&!peers.get().is_empty()>
+                <Show when=move||peers.with(|v|v.len()>=2)>
+                    <label class="inline"><input type="checkbox" prop:checked=move||review.get() on:change=move|e|{review.set(event_target_checked(&e));execute.set(false)}/>{tr(TextKey::ReviewLast)}</label>
+                    <small>{tr(TextKey::ReviewLastHint)}</small>
+                </Show>
+                <Show when=move||!timed.get()&&!peers.get().is_empty()&&(!review.get()||peers.get().len()<2)>
                 <label class="inline"><input type="checkbox" prop:checked=move||execute.get() on:change=move|e|execute.set(event_target_checked(&e))/>{tr(TextKey::AllowCollaboratorTools)}</label>
                 <small>{tr(TextKey::CollaboratorToolsHint)}</small>
                 </Show></div>
             })}
             <label class="inline"><input type="checkbox" on:change=move|ev|timed.set(event_target_checked(&ev))/>{tr(TextKey::ScheduleTask)}</label>
             <Show when=move||timed.get()>
+                <label>{tr(TextKey::WatchSource)}<input maxlength=2048 placeholder="https://… · /path/to/file · event:build" prop:value=move||source.get() on:input=move|e|source.set(event_target_value(&e))/></label>
+                <Show when=move||!source.get().trim().is_empty()>
+                    <small>{tr(TextKey::WatchHint)}</small>
+                    <label>{tr(TextKey::WatchKeyword)}<input maxlength=512 prop:value=move||keyword.get() on:input=move|e|keyword.set(event_target_value(&e))/></label>
+                </Show>
                 <label>{tr(TextKey::CalendarMode)}
                     <select prop:value=move||frequency.get() on:change=move|e|frequency.set(event_target_value(&e))>
                       <option value="interval">{tr(TextKey::CalendarInterval)}</option>
@@ -155,18 +169,47 @@ pub(super) fn connect(ui: Ui) -> impl IntoView {
     let c = ui.board().connections;
     let servers = mcp::Servers::new(c.mcp_servers());
     let nodes = RwSignal::new(c.nodes.join("\n"));
+    let search = RwSignal::new(c.search);
     let page = RwSignal::new(c.page);
     let steps = RwSignal::new(c.steps);
     let desktop = RwSignal::new(c.desktop);
+    let folders = RwSignal::new(c.file_roots.join("\n"));
+    let chat_files = RwSignal::new(c.chat_files);
+    let agent_writes = RwSignal::new(c.agent_writes);
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
-            let connections=Connections{nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),servers:servers.saved(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked(),..Default::default()};
+            let file_roots=folders.get_untracked().lines().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect();
+            let connections=Connections{file_roots,chat_files:chat_files.get_untracked(),agent_writes:agent_writes.get_untracked(),search:search.get_untracked().trim().to_owned(),nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),servers:servers.saved(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked(),..Default::default()};
             ui.desk(DeskAction::Connect{connections});
         }>
+            <small>{tr(TextKey::BasicFiles)}</small>
+            <label>{tr(TextKey::ChatFileAccess)}
+                <select on:change=move|e|chat_files.set(match event_target_value(&e).as_str(){
+                    "own"=>ChatFileScope::Own,"all"=>ChatFileScope::All,_=>ChatFileScope::Ask,
+                })>
+                    <option value="ask" selected=c.chat_files==ChatFileScope::Ask>{tr(TextKey::AskBeforeChanges)}</option>
+                    <option value="own" selected=c.chat_files==ChatFileScope::Own>{tr(TextKey::OwnAgentFiles)}</option>
+                    <option value="all" selected=c.chat_files==ChatFileScope::All>{tr(TextKey::AllAgentFiles)}</option>
+                </select>
+            </label>
+            <small>{tr(TextKey::ChatFileHint)}</small>
+            <label>{tr(TextKey::AutomaticAgentWrites)}
+                <select on:change=move|e|agent_writes.set(match event_target_value(&e).as_str(){
+                    "own"=>AgentWriteScope::Own,"all"=>AgentWriteScope::All,_=>AgentWriteScope::Off,
+                })>
+                    <option value="off" selected=c.agent_writes==AgentWriteScope::Off>{tr(TextKey::Off)}</option>
+                    <option value="own" selected=c.agent_writes==AgentWriteScope::Own>{tr(TextKey::OwnAgentFiles)}</option>
+                    <option value="all" selected=c.agent_writes==AgentWriteScope::All>{tr(TextKey::AllAgentFiles)}</option>
+                </select>
+            </label>
+            <small>{tr(TextKey::AutomaticAgentHint)}</small>
+            <label>{tr(TextKey::FileRoots)}<textarea rows=2 placeholder="~/Documents/Xihe" prop:value=folders.get_untracked() on:input=move|e|folders.set(event_target_value(&e))></textarea></label>
+            <small>{tr(TextKey::FileRootsHint)}</small>
             {servers.editor(ui)}
             <label>{tr(TextKey::DeviceAliases)}<textarea rows=2 placeholder="office-mac" prop:value=nodes.get_untracked() on:input=move|e|nodes.set(event_target_value(&e))></textarea></label>
             <small>{tr(TextKey::DeviceAuthorizationHint)}</small>
+            <label>{tr(TextKey::SearchUrl)}<input placeholder="https://example.org/search?format=json" prop:value=search.get_untracked() on:input=move|e|search.set(event_target_value(&e))/></label>
             <label>{tr(TextKey::AllowedPages)}<input placeholder="https://example.com/" prop:value=page.get_untracked() on:input=move|e|page.set(event_target_value(&e))/></label>
             <Show when=move||!page.get().is_empty()>
                 <small>"read · snapshot · screenshot · fill · click · click_if_visible · wait"</small>
@@ -199,6 +242,7 @@ pub(super) fn channel(ui: Ui) -> impl IntoView {
             <label>{tr(TextKey::Service)}<select on:change=move|e|{service.set(event_target_value(&e));secret.set(String::new());chat.set(String::new())}>
                 <option value="telegram">"Telegram"</option><option value="weixin">{tr(TextKey::WechatIlink)}</option><option value="feishu_app">{tr(TextKey::FeishuApp)}</option><option value="feishu">{tr(TextKey::FeishuGroupBot)}</option><option value="webhook">{tr(TextKey::Enterprise)}</option>
             </select></label>
+            <Show when=move||service.get()=="weixin">{wechat_pairing(secret,chat)}</Show>
             <label>{service_label}<input type="password" required autocomplete="off" prop:value=move||secret.get() on:input=move|e|secret.set(event_target_value(&e))/></label>
             <Show when=move||matches!(service.get().as_str(),"weixin"|"feishu_app")>
                 <label>{move||if service.get()=="weixin"{tr(TextKey::WechatUser)}else{tr(TextKey::FeishuChatAndSender)}}
@@ -297,4 +341,83 @@ pub(super) fn evaluate(ui: Ui) -> impl IntoView {
           }}
         </form>
     }
+}
+
+fn wechat_pairing(secret: RwSignal<String>, chat: RwSignal<String>) -> impl IntoView {
+    let code = RwSignal::new(String::new());
+    let image = RwSignal::new(None::<String>);
+    let pin = RwSignal::new(String::new());
+    let needs_pin = RwSignal::new(false);
+    let status = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let submit = move |fresh: bool| {
+        if busy.get_untracked() {
+            return;
+        }
+        let ticket = if fresh {
+            String::new()
+        } else {
+            code.get_untracked()
+        };
+        let digits = if fresh {
+            String::new()
+        } else {
+            pin.get_untracked()
+        };
+        pin.set(String::new());
+        if fresh {
+            image.set(None);
+            code.set(String::new());
+            needs_pin.set(false);
+            secret.set(String::new());
+            chat.set(String::new());
+        }
+        busy.set(true);
+        status.set(String::new());
+        spawn_local(async move {
+            let result = call::<serde_json::Value>(Request::WechatBind {
+                code: ticket,
+                pin: digits,
+            })
+            .await;
+            if busy.try_set(false).is_some() {
+                return;
+            }
+            match result {
+                Err(e) => status.set(e),
+                Ok(v) if v["code"].is_string() => {
+                    code.set(v["code"].as_str().unwrap().into());
+                    image.set(devices::render_qr(
+                        v["content"].as_str().unwrap_or_default(),
+                    ));
+                }
+                Ok(v) if v["user"].is_string() => {
+                    chat.set(v["user"].as_str().unwrap().into());
+                    secret.set(v["token"].as_str().unwrap().into());
+                    image.set(None);
+                    code.set(String::new());
+                    needs_pin.set(false);
+                    status.set(tr(TextKey::WechatReady).into());
+                }
+                Ok(v) => {
+                    needs_pin.set(v["pin"] == true);
+                    status.set(
+                        tr(if v["pin"] == true {
+                            TextKey::WechatPin
+                        } else {
+                            TextKey::WechatWait
+                        })
+                        .into(),
+                    );
+                }
+            }
+        });
+    };
+    view! {<div class="desk-entry">
+        <button type="button" disabled=move||busy.get() on:click=move|_|submit(true)>{tr(TextKey::WechatQr)}</button>
+        {move||image.get().map(|url|view!{<img width="200" src=url alt=tr(TextKey::WechatQr)/>})}
+        <Show when=move||needs_pin.get()><input type="password" inputmode="numeric" autocomplete="off" prop:value=move||pin.get() on:input=move|e|pin.set(event_target_value(&e))/></Show>
+        <Show when=move||!code.get().is_empty()><button type="button" disabled=move||busy.get() on:click=move|_|submit(false)>{tr(TextKey::WechatCheck)}</button></Show>
+        <small>{move||status.get()}</small>
+    </div>}
 }

@@ -95,6 +95,48 @@ impl RemoteTool {
     }
 }
 
+impl Market {
+    pub(crate) fn research_entry(&self, kind: &str, c: &Connections) -> Result<Value> {
+        match kind {
+            "search" => {
+                let url = reqwest::Url::parse(&c.search).map_err(|_| "请先配置搜索地址")?;
+                if !(url.scheme() == "https"
+                    || url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+                    || url.password().is_some()
+                    || !url.username().is_empty()
+                    || url.fragment().is_some()
+                    || c.search.len() > 2048
+                    || url.query_pairs().any(|(k, _)| k == "q")
+                {
+                    return Err(
+                        "请使用无凭据的 HTTPS 或 127.0.0.1 搜索地址，查询词 q 由系统填写".into(),
+                    );
+                }
+                Ok(json!({"kind":"search","endpoint":url.as_str(),"key":"q"}))
+            }
+            "browser" => {
+                let page = Page::bind(self, c)?;
+                if c.page.starts_with("http:")
+                    && reqwest::Url::parse(&c.page)
+                        .ok()
+                        .is_none_or(|url| url.host_str() != Some("127.0.0.1"))
+                {
+                    return Err("看板本机网页请使用 127.0.0.1 地址".into());
+                }
+                if !page.request["actions"].as_array().is_some_and(|v| {
+                    v.iter().all(|s| {
+                        s.as_object().is_some_and(|obj| obj.len() == 2)
+                            && matches!(s["op"].as_str(), Some("read" | "wait" | "fill" | "click"))
+                    }) && v.iter().any(|s| s["op"] == "read")
+                }) {
+                    return Err("作业网页步骤需要 read，可选 fill、click、wait".into());
+                }
+                Ok(json!({"kind":"browser","node":page.node,"recipe":page.request}))
+            }
+            _ => Err("未知工具权限".into()),
+        }
+    }
+}
 impl Page {
     fn bind(market: &Market, c: &Connections) -> Result<Self> {
         let url = reqwest::Url::parse(&c.page).map_err(|_| "请填写完整网页地址")?;
@@ -142,6 +184,24 @@ impl Page {
         let module = market
             .home
             .join(".local/share/xihe/browser/node_modules/playwright");
+        #[cfg(target_os = "windows")]
+        let chrome = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(|dir| PathBuf::from(dir).join("Google/Chrome/Application/chrome.exe"))
+            .find(|p| p.is_absolute() && p.is_file())
+            .unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        let chrome = [
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+        ]
+        .into_iter()
+        .map(Path::new)
+        .find(|p| p.is_file())
+        .unwrap_or(Path::new(""));
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let chrome = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
         if !module.join("package.json").is_file() || !chrome.is_file() {
             return Err(

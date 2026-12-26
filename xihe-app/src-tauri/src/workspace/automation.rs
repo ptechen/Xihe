@@ -44,6 +44,7 @@ impl Workspace {
         }
         self.allow_route(
             RemoteGrant {
+                profile: String::new(),
                 agent,
                 model,
                 route: route.clone(),
@@ -73,14 +74,18 @@ impl Workspace {
                             || body.event.len() > 128
                             || !matches!(
                                 body.text.split_whitespace().next(),
-                                Some("/task" | "/status")
+                                Some("/task" | "/status" | "/trigger")
                             )
                         {
                             return Err(StatusCode::BAD_REQUEST);
                         }
                         let host = host.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
                         tokio::task::spawn_blocking(move || {
-                            host.remote_command(&route, &body.event, &body.text)
+                            if let Some(name) = body.text.strip_prefix("/trigger ") {
+                                host.trigger(&route, &body.event, name.trim())
+                            } else {
+                                host.remote_command(&route, &body.event, &body.text)
+                            }
                         })
                         .await
                         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?

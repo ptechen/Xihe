@@ -20,8 +20,16 @@ impl Workspace {
         {
             return Err("请提供 1 至 8 条有效问题和标准答案".into());
         }
+        use xihe_ecs_agent::agent_host::desk::Expected;
+        let checks = items
+            .iter()
+            .map(|c| {
+                Expected::new(if c.rule.is_empty() { "exact" } else { &c.rule }, &c.answer)
+                    .map_err(|_| "无效的评测规则或 JSON 标准答案".to_owned())
+            })
+            .collect::<Result<Vec<_>>>()?;
         let (advisor, mut desk, profile, addons) = {
-            let s = self.lock()?;
+            let s = self.skill_state()?;
             let mut advisor = s.advisor(&agent, &model)?;
             advisor.system = self.role(&advisor.agent)?;
             let mut d = s
@@ -40,7 +48,7 @@ impl Workspace {
         };
         desk.entries.retain(|e| e.active && !e.body.is_empty());
         let mut scores = vec![];
-        for (index, example) in items.into_iter().enumerate() {
+        for (index, (example, check)) in items.into_iter().zip(checks).enumerate() {
             let question = example.question;
             if SkillSequence::parse(&question)?.queries.len() > 1 {
                 return Err("对照评测一次只能验证一个技能，请将串联拆成单独问题".into());
@@ -88,8 +96,8 @@ impl Workspace {
             scores.push(Evaluation {
                 tokens: [a, b],
                 millis: [t, u],
-                baseline: before.trim() == example.answer.trim(),
-                guided: after.trim() == example.answer.trim(),
+                baseline: check.passes(&before),
+                guided: check.passes(&after),
                 before,
                 after,
                 question,

@@ -22,7 +22,7 @@ fn qr_image(address: String, platform: String, endpoint: &Endpoint) -> Option<St
     render_qr(bytes)
 }
 
-fn render_qr(bytes: impl AsRef<[u8]>) -> Option<String> {
+pub(in crate::app) fn render_qr(bytes: impl AsRef<[u8]>) -> Option<String> {
     let image = QrCode::new(bytes)
         .ok()?
         .render::<svg::Color>()

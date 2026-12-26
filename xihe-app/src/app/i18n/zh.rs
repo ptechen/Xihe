@@ -108,7 +108,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::RemoteGrant => "授权远程任务",
         TextKey::RemoteRevoke => "撤销远程任务",
         TextKey::RemoteWarning => {
-            "允许该来源使用当前智能体的模型执行看板任务，并审批、验收自己的作业，可能产生模型费用。群内其他成员可能看到结果。仅授权本人控制的设备或账号。"
+            "允许该来源使用当前智能体的模型执行看板任务，并审批、验收自己的作业，可能产生模型费用。群内其他成员可能看到结果。该来源也可批准所选工具，包括访问预设网站或提交搜索词。仅授权本人控制的设备或账号。"
         }
         TextKey::PrimaryTarget => "设为推送目标",
         TextKey::CurrentTarget => "推送目标",
@@ -147,7 +147,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::DictateInfo => "系统语音服务可能联网处理音频。识别内容仅加入草稿。",
         TextKey::VoiceUnavailable => "听写不可用，请检查权限或使用系统输入法听写。",
         TextKey::AttachFile => "选择附件",
-        TextKey::AttachmentLimit => "支持 UTF-8 文档（48 KiB）或 PNG、JPEG 图片（384 KiB）",
+        TextKey::AttachmentLimit => {
+            "支持 PDF（最多 512 页）、DOCX、XLSX、PPTX（各 6 MiB，提取文本）、UTF-8 文档（48 KiB）或 PNG、JPEG（384 KiB）"
+        }
         TextKey::StopBranch => "停止该分支",
         TextKey::CliMissing => "需安装 OpenClaw CLI",
         TextKey::NodeMissing => "缺少 Node.js，插件可能无法运行",
@@ -166,7 +168,8 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::RemoteSource => "远程来源",
         TextKey::TextOnlyInstall => "无 CLI 时仅支持通过安全检查的单文件技能",
         TextKey::MailPending => "待处理消息",
-        TextKey::ConfirmRecipient => "恢复后将发送给当前默认渠道。请确认已核对接收方。",
+        TextKey::ConfirmRecipient => "请核对计划绑定的模型和推送渠道，确认恢复投递？",
+        TextKey::ConfirmOriginalModels => "请核对主助手和协作者的原模型",
         TextKey::MeshAsk => "调用对方模型",
         TextKey::MeshReview => "请对方审批本机推理",
         TextKey::MeshWeb => "运行对方预设网页步骤",
@@ -294,6 +297,56 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Marketplace => "扩展市场",
         TextKey::TaskOverview => "任务概览",
         TextKey::TaskBoard => "任务看板",
+        TextKey::SearchUrl => "JSON 搜索地址（仅公开信息，自动追加 q 参数）",
+        TextKey::SearchTask => "联网搜索 · 已配置的 JSON 服务",
+        TextKey::BrowseTask => "执行预设网页步骤",
+        TextKey::ImportSource => "导入 PDF、Word、Excel、PPT 或文本",
+        TextKey::ExportArtifact => "下载结果",
+        TextKey::RemoteScope => "远程作业权限",
+        TextKey::TestPush => "发送测试提醒",
+        TextKey::PushSent => "网关已响应，请在手机核对。每分钟最多提醒一次。",
+        TextKey::WechatQr => "扫码绑定本人的微信 iLink",
+        TextKey::WechatPin => "输入微信显示的验证码",
+        TextKey::WechatCheck => "检查扫码结果",
+        TextKey::WechatReady => "绑定信息已填入，请核对账号并确认连接。",
+        TextKey::WechatWait => "等待在微信中确认，稍后再检查。",
+        TextKey::MyJobs => "查询最近作业",
+        TextKey::CrossNet => "选择可用的跨网地址",
+        TextKey::NoCrossNet => "尚无已验证的公网或中继地址。请检查回连结果，或使用 VPN。",
+        TextKey::WatchSource => "监控来源（可选）",
+        TextKey::WatchKeyword => "变化后必须包含的文字（选填）",
+        TextKey::WatchHint => {
+            "设置重复间隔或日历。首次读取建立基线，后续匹配变化才执行，不发送原文。event:名称 仅用重复间隔作为冷却时间，开启本机事件入口后用 /trigger 名称 触发，无需关键词。"
+        }
+        TextKey::ReviewLast => "并行收集 → 最后勾选的协作者复核 → 主助手汇总",
+        TextKey::Reviewer => "复核者",
+        TextKey::ReviewLastHint => {
+            "复核者将收到其他协作者的答复。复核未通过时停止汇总和投递，协作者工具关闭。"
+        }
+        TextKey::GrowthReport => "查看或刷新成长报告",
+        TextKey::Recent20 => "最近 20 次验收",
+        TextKey::Earlier20 => "此前 20 次验收",
+        TextKey::LocalCheck => "本地验收",
+        TextKey::HumanOnly => "仅人工验收",
+        TextKey::MatchExactly => "全文一致",
+        TextKey::MatchLines => "逐行包含全部关键词或引用",
+        TextKey::MatchJson => "JSON 内容一致",
+        TextKey::ExpectedCopy => "预期交付内容",
+        TextKey::CheckHint => {
+            "优先检查 result.md，没有内容时检查答复。标准答案仅留在本机，未通过时需退回。通过后仍需人工验收。"
+        }
+        TextKey::CheckPassed => "本地验收通过",
+        TextKey::CheckFailed => "本地验收未通过，请退回",
+        TextKey::PausedCount => "暂停建议",
+        TextKey::SuggestionsPaused => "近期有两次带建议的作业被退回，本次暂停工作流建议。",
+        TextKey::UnresolvedJobs => "中断、阻塞及挂起",
+        TextKey::TooFewSamples => "样本不足 5 次",
+        TextKey::GrowthHint => {
+            "按当前模型的全部已验收和退回作业统计。样本难度不同，通过率变化不能直接归因于策略。相同授权范围最近 8 条训练记录中有两次带建议的退回，且未连续通过 4 次时暂停建议。"
+        }
+        TextKey::RunOnResume => "恢复并立即补跑一次",
+        TextKey::ChannelsPinned => "消息渠道",
+        TextKey::KeepPinned => "切换对话模型后仍使用各自原模型。",
         TextKey::TaskSchedules => "任务计划",
         TextKey::RunHistory => "执行记录",
         TextKey::Profile => "基本信息",
@@ -369,6 +422,10 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::DeleteModel => "删除模型",
         TextKey::Processing => "处理中…",
         TextKey::Name => "名称",
+        TextKey::AgentEnglishName => "英文名（工作空间目录）",
+        TextKey::AgentEnglishHint => {
+            "例如 product-researcher。留空时自动生成，修改英文名会移动整个工作空间。"
+        }
         TextKey::AgentNameExample => "例如，产品研究员",
         TextKey::Avatar => "头像",
         TextKey::Auto => "自动",
@@ -561,7 +618,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         // center/board
         TextKey::BackgroundMode => "后台运行",
         TextKey::BackgroundEnabledHint => {
-            "退出桌面后继续调度。默认仅在本次运行保留凭据，可选用系统凭据库。"
+            "关闭窗口后继续调度，Windows 可从托盘退出。默认仅在本次运行保留凭据，可选用系统凭据库。"
         }
         TextKey::BackgroundDisabledHint => {
             "退出后停止服务。开启后，计划任务和看板可在本机登录期间继续执行。"
@@ -571,9 +628,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::SharedBoardHint => "同一模型的智能体共用看板。写入或运行命令前需要批准。",
         TextKey::RunHistoryHint => "查看当前智能体和模型的任务会话，以及同一模型下最近的看板作业。",
         TextKey::TaskSchedulesHint => "安排一次或重复执行的任务，也可以邀请其他智能体协作。",
-        TextKey::TaskOverviewHint => {
-            "当前智能体和模型的任务与计划，以及同一模型下所有智能体的看板作业。"
-        }
+        TextKey::TaskOverviewHint => "汇总所有模型的待办、当前智能体的计划及当前模型的近期作业。",
         TextKey::NoJobs => "还没有作业",
         TextKey::NewJobHint => "粘贴资料，选择执行者。可以在验收后把结果交给下一位智能体。",
         TextKey::NeedsAttention => "待你处理",
@@ -590,7 +645,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Once => "单次",
         TextKey::NoUpcomingTasks => "暂无待处理或即将执行的任务",
         TextKey::NewTaskHint => "新建任务可立即执行、定时协作，或在看板上提交需要验收的作业。",
-        TextKey::BackgroundActive => "已开启，退出桌面后继续执行。",
+        TextKey::BackgroundActive => "已开启，关闭窗口后继续执行。",
         TextKey::BackgroundInactive => "未开启，退出所有桌面窗口后调度将停止。",
         TextKey::ManageBoard => "管理看板",
         TextKey::AwaitingApproval => "待批准",
@@ -640,7 +695,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::SubmitJob => "提交作业",
         // center/tasks
         TextKey::ScheduleScopeHint => {
-            "仅显示当前智能体和模型的计划。可在任务看板开启后台运行，错过的任务只补一次。"
+            "显示此智能体的所有计划。切换聊天模型不改变计划使用的模型。可在任务看板开启后台运行，错过的任务只补一次。"
         }
         TextKey::NoSchedules => "暂无计划",
         TextKey::CollaboratorHint => "选择协作者后，当前智能体会分配子任务并汇总各自的意见。",
@@ -648,10 +703,19 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::DeliverResultsSuffix => " · 推送结果",
         TextKey::ViewChat => "查看会话",
         TextKey::PauseSchedule => "暂停计划",
-        TextKey::ResumeWithDelivery => "恢复并推送至当前渠道",
+        TextKey::ResumeWithDelivery => "确认渠道并恢复",
         TextKey::ResumeSchedule => "恢复计划",
         TextKey::Retrying => "重试中",
         TextKey::CollaborationRetryPending => "协作待重试",
+        TextKey::FileIssueNameOccupied => "目录名已被占用",
+        TextKey::FileIssueRegistered => "智能体目录已登记",
+        TextKey::FileIssueInvalidName => "目录名须为小写英文名，以字母开头，可含数字和连字符",
+        TextKey::FileIssueDirectoryRequired => "请指定智能体目录并使用 kind=directory",
+        TextKey::FileIssueInvalidArguments => "工具参数格式不正确",
+        TextKey::FileIssueAlreadyExists => "目标已存在，创建操作不会覆盖原文件",
+        TextKey::FileIssueNotFound => "找不到文件或父目录",
+        TextKey::FileIssuePermissionDenied => "未获目录访问权限",
+        TextKey::FileIssueInvalidPath => "文件路径无效或受保护",
         TextKey::RunFailed => "执行失败",
         TextKey::Completed => "已完成",
         TextKey::ScheduledTask => "计划任务",
@@ -678,7 +742,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MacDesktop => "macOS 桌面",
         TextKey::DesktopAuthorized => "已授权打开指定应用与新建草稿",
         TextKey::ChannelScopeHint => {
-            "每种渠道可连接一个接收方。可选用系统凭据库恢复。切换模型后请重新连接。"
+            "每种渠道可连接一个接收方。可选用系统凭据库恢复。切换聊天模型后原渠道仍使用原模型。"
         }
         TextKey::DisconnectChannel => "断开渠道",
         TextKey::ConnectChannel => "连接渠道",
@@ -716,7 +780,12 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "仅在当前智能体和模型下生效。发布到全局库后，其他智能体可独立绑定。"
         }
         TextKey::SkillPerformance => "技能效果",
-        TextKey::ExtensionBindings => "扩展绑定",
+        TextKey::WorkspaceSkills => "工作空间技能",
+        TextKey::SkillDirectory => "技能目录",
+        TextKey::WorkspaceSkillsHint => {
+            "每个技能放在独立的子目录里。添加 SKILL.md 后自动启用，停用时会在同目录创建 disabled 文件。"
+        }
+        TextKey::ExtensionBindings => "市场扩展",
         TextKey::CurrentBindingsOnly => "只看当前绑定",
         TextKey::AddFromInstalled => "从已安装中添加",
         TextKey::BrowseMarketplace => "浏览扩展市场",
@@ -739,9 +808,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::TaskPlaceholder => "描述目标和交付要求",
         TextKey::OptionalCollaborators => "协作者（可选）",
         TextKey::CollaboratorLimitHint => {
-            "任务会发给选中的模型，最多四位。协作者只读取本次问题和分工。"
+            "最多选择四位。标准协作的子任务使用各自的无人值守文件权限，复核流程除外。"
         }
-        TextKey::AllowCollaboratorTools => "允许协作者独立使用工具",
+        TextKey::AllowCollaboratorTools => "额外允许协作者调用插件、MCP 和网页工具",
         TextKey::CollaboratorToolsHint => {
             "仅本次使用各自已批准的插件、MCP 与网页。工具结果会交给主助手，不共享聊天、设备或桌面权限。"
         }
@@ -749,7 +818,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::InitialDelay => "首次延迟（分钟）",
         TextKey::RepeatInterval => "重复间隔（分钟，0 表示仅一次）",
         TextKey::SchedulePermissionsHint => {
-            "计划执行时将使用当前智能体的记忆和已授权工具，桌面操作除外。切换模型后暂停调度。"
+            "计划执行时将使用当前智能体的记忆和已授权工具，桌面操作除外。计划固定使用创建时的模型。"
         }
         TextKey::SaveSchedule => "保存计划",
         TextKey::RunNow => "立即执行",
@@ -763,6 +832,24 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "支持 read、wait、fill、click。留空读取正文。只允许指定网址的 GET 请求，禁用重定向和其他资源。需要 Chrome 与 ~/.local/share/xihe/browser 下的 Playwright。"
         }
         TextKey::AllowDesktop => "允许桌面操作",
+        TextKey::ChatFileAccess => "对话和手动任务文件权限",
+        TextKey::AskBeforeChanges => "修改前逐次确认",
+        TextKey::ChatFileHint => {
+            "授权范围内无需逐次确认。授权全部目录可创建、改名和删除智能体，删除时也会清除相关计划和授权。"
+        }
+        TextKey::AutomaticAgentWrites => "无人值守文件权限",
+        TextKey::OwnAgentFiles => "自己的工作空间",
+        TextKey::AllAgentFiles => "全部智能体目录（含创建和删除）",
+        TextKey::AutomaticAgentHint => {
+            "定时任务、渠道消息、已批准的设备问答和协作子任务按执行者的权限读写文件，无需再次确认。仅向可信来源开放。"
+        }
+        TextKey::BasicFiles => {
+            "标准协作默认可在自己的工作空间列出、读取、创建、写入、编辑、删除、移动和搜索文件。读取的内容会发给当前模型。"
+        }
+        TextKey::FileRoots => "授权外部目录（每行一个）",
+        TextKey::FileRootsHint => {
+            "填写已有目录的绝对路径或 ~/ 下的路径。授权包含子目录，可读写和删除。无人值守文件权限开启时同样生效。移除路径并保存即可撤销。"
+        }
         TextKey::DesktopActionsHint => {
             "仅在手动任务和对话中允许打开计算器、日历、访达、文本编辑，或新建纯文本草稿。保存后模型可直接调用选中的工具。"
         }
@@ -774,11 +861,11 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::WechatUser => "允许的微信用户（…@im.wechat）",
         TextKey::FeishuChatAndSender => "飞书会话与发送者（oc_…:ou_…）",
         TextKey::ChannelBotHint => {
-            "使用专属机器人。只接收连接后指定用户的文本，自动回复到原会话，不接入本机工具、记忆和历史。飞书群内回复对群成员可见。微信推送前需先私聊。"
+            "只接收连接后指定用户发来的文本，按无人值守文件权限执行并回复到原会话。群内回复对群成员可见。微信推送前需先私聊。"
         }
         TextKey::PrivateChatUserId => "允许的私聊用户 ID",
         TextKey::PrivateChatHint => {
-            "请使用专用机器人。连接后会轮询新消息，将指定用户的私聊发给当前模型并自动回复。每条消息独立处理，不使用本机记忆、工具或会话历史。"
+            "指定用户的私聊将发送给当前模型并自动回复。每条消息独立处理，可使用无人值守文件权限。"
         }
         TextKey::TaskDeliveryHint => "只有明确勾选推送的任务才会发送结果。凭据不会写入工作空间。",
         TextKey::AuthorizeConnection => "已核对接收方并授权此连接",
@@ -799,7 +886,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::CheckEvaluationFields => "请检查每行的 question、answer 字段",
         TextKey::EvaluationQuestions => "评测题（每行一个 JSON，最多 8 题）",
         TextKey::EvaluationHint => {
-            "每题向当前模型发两次请求，比较仅用工作空间角色设定和加入学习提示、相关记忆与技能后的答案。可能产生费用。标准答案只在本机作精确匹配，不执行本机工具、不记录学习。"
+            "每题向当前模型发两次请求，比较仅用工作空间角色设定和加入学习提示、相关记忆与技能后的答案。可能产生费用。标准答案只在本机比对。可选 rule 字段使用 exact 全文一致、contains 逐行包含或 json 内容一致，不执行本机工具、不记录学习。"
         }
         TextKey::Evaluating => "正在评测…",
         TextKey::StartEvaluation => "开始对照评测",
@@ -1612,8 +1699,8 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
             window,
             reserve,
         } => format!("{name} · 窗口 {window}，预留输出 {reserve} token"),
-        FormatKey::BindingSummary { enabled, bound } => {
-            format!("已启用 {enabled} 项，共绑定 {bound} 项。切换模型后保留绑定。")
+        FormatKey::ExtensionSummary { enabled, total } => {
+            format!("已启用 {enabled} 项，共 {total} 项。切换模型后保留设置。")
         }
         // center/board
         FormatKey::WriteJobCopy { path, text } => format!("写入任务副本 {path}\n{text}"),
@@ -1697,8 +1784,8 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         } => format!("{last} · 通过 {passed}/{evaluated} · 退步 {regressions} 题"),
         // forms
         FormatKey::AgentDetails(name) => format!("查看{name}的详情"),
-        FormatKey::EnabledExtensions { enabled, bound } => {
-            format!("扩展 · 已启用 {enabled}/{bound}")
+        FormatKey::EnabledExtensions { enabled, total } => {
+            format!("扩展 · 已启用 {enabled}/{total}")
         }
         FormatKey::RemoveItem {
             label,

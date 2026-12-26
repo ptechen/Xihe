@@ -44,6 +44,13 @@ impl BoundPackages for Library {
                 addon.skills = addon.index.iter().map(|i| i.name.clone()).collect();
                 Some(addon)
             })
+            .chain(
+                agent
+                    .skill_folders
+                    .iter()
+                    .filter(|f| f.enabled)
+                    .filter_map(|f| f.local.clone()),
+            )
             .collect()
     }
 }
@@ -144,7 +151,7 @@ impl Workspace {
         version: String,
         settings: BindingSettings,
     ) -> Result<()> {
-        let mut s = self.lock()?;
+        let mut s = self.skill_state()?;
         let mut data = s.saved.data.clone();
         let addon = data
             .version(&id, &version)
@@ -189,7 +196,7 @@ impl Workspace {
         id: String,
         forget: bool,
     ) -> Result<()> {
-        let mut s = self.lock()?;
+        let mut s = self.skill_state()?;
         let mut data = s.saved.data.clone();
         let a = data.agent_mut(&agent)?;
         if !a.bindings.contains_key(&id) {
@@ -213,7 +220,7 @@ impl Workspace {
         version: String,
         config: String,
     ) -> Result<()> {
-        let mut s = self.lock()?;
+        let mut s = self.skill_state()?;
         let data = &s.saved.data;
         if !data.version(&id, &version).is_some_and(|p| p.info.plugin)
             || !data
@@ -239,7 +246,7 @@ impl Workspace {
     ) -> Result<()> {
         let key = (agent.clone(), id.clone());
         let (addon, existing, config) = {
-            let s = self.lock()?;
+            let s = self.skill_state()?;
             let mut candidate = s.saved.data.clone();
             let a = candidate.agent_mut(&agent)?;
             let prior = a.bindings.get(&id).cloned();
@@ -286,7 +293,7 @@ impl Workspace {
             .into_iter()
             .map(|t| t.name)
             .collect::<Vec<_>>();
-        let mut s = self.lock()?;
+        let mut s = self.skill_state()?;
         let mut data = s.saved.data.clone();
         if s.config.get(&key) != config.as_ref()
             || data.version(&id, addon.version_id()) != Some(&addon)

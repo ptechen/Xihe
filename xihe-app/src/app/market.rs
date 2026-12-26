@@ -128,6 +128,127 @@ fn heading(item: &Listing, installed: bool) -> impl IntoView + use<> {
     }
 }
 
+enum ExtensionSource {
+    Workspace { can_toggle: bool },
+    Market { bound: bool, missing: bool },
+}
+
+struct ExtensionCard {
+    source: ExtensionSource,
+    info: Listing,
+    enabled: bool,
+    detail: String,
+    issues: Vec<String>,
+    names: Vec<String>,
+    tools: Vec<String>,
+}
+
+impl ExtensionCard {
+    fn render(
+        self,
+        ui: Ui,
+        toggle: impl Fn() + Send + Sync + 'static,
+        footer: impl IntoView + 'static,
+    ) -> AnyView {
+        let workspace = matches!(self.source, ExtensionSource::Workspace { .. });
+        // Only installed packages can request artwork from the package store.
+        let title = heading(&self.info, !workspace);
+        let description = self.info.display_description();
+        let enabled = self.enabled;
+        let unavailable = matches!(
+            self.source,
+            ExtensionSource::Workspace { can_toggle: false }
+        );
+        let blocked =
+            !enabled && matches!(self.source, ExtensionSource::Market { missing: true, .. });
+        let status = match self.source {
+            ExtensionSource::Workspace { can_toggle: false } => TextKey::Unavailable,
+            ExtensionSource::Market { bound: false, .. } => TextKey::Unbound,
+            _ if enabled => TextKey::Enabled,
+            _ => TextKey::Disabled,
+        };
+        let button = (!unavailable).then(||view!{
+            <button class="get" class:enabled=enabled disabled=move||blocked||ui.pending.get()
+                on:click=move|_|toggle()>{tr(if enabled {TextKey::Disable} else {TextKey::Enable})}</button>
+        });
+        view! {
+            <div class="item card installed" class:workspace-skill=workspace>
+                <div class="cardhead">{title}{button}</div>
+                {(!description.is_empty()).then(||view!{<p class="clamp" title=description>{description.clone()}</p>})}
+                <div class="pin"><b class:active=enabled>{tr(status)}</b>{self.detail}</div>
+                {self.issues.into_iter().map(|msg|view!{<div class="issue">{msg}</div>}).collect_view()}
+                {(!self.names.is_empty() || !self.tools.is_empty()).then(||view!{
+                    <div class="actions">
+                        <div class="grow">
+                            {(!self.names.is_empty()).then(||view!{<small>{tr(FormatKey::ListedSkills(&self.names.join("  ")))}</small>})}
+                            {(!self.tools.is_empty()).then(||view!{<small>{tr(FormatKey::ListedTools(&self.tools.join(tr(TextKey::ListSeparator))))}</small>})}
+                        </div>
+                    </div>
+                })}
+                {footer}
+            </div>
+        }.into_any()
+    }
+}
+
+pub(super) fn workspace_skill(ui: Ui, agent: &str, entry: SkillFolder) -> AnyView {
+    let owner = agent.to_owned();
+    let folder = entry.folder;
+    let enabled = entry.enabled;
+    let mut issues = Vec::new();
+    let mut names = Vec::new();
+    if !entry.issue.is_empty() {
+        issues.push(i18n::message(&entry.issue));
+    }
+    if entry.can_toggle && enabled {
+        ui.state.with(|s| {
+            if let Some(command) = s
+                .skill_menu
+                .get(agent)
+                .and_then(|menu| menu.iter().find(|c| c.name == entry.name))
+            {
+                if !command.issue.is_empty() {
+                    issues = vec![command.help()];
+                } else if command.source == folder {
+                    names.push(format!("/{}", command.name));
+                }
+            }
+        });
+    }
+    let card = ExtensionCard {
+        source: ExtensionSource::Workspace {
+            can_toggle: entry.can_toggle,
+        },
+        info: Listing {
+            name: entry.name,
+            summary: entry.description,
+            plugin: folder.starts_with("plugins/"),
+            publisher: tr(TextKey::Workspace).into(),
+            ..Default::default()
+        },
+        enabled,
+        detail: if entry.can_toggle {
+            format!("{folder}/SKILL.md")
+        } else {
+            folder.clone()
+        },
+        issues,
+        names,
+        tools: vec![],
+    };
+    card.render(
+        ui,
+        move || {
+            ui.apply(Request::ToggleWorkspaceSkill {
+                agent: owner.clone(),
+                folder: folder.clone(),
+                enable: !enabled,
+            })
+        },
+        (),
+    )
+}
+
 pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
     let id = global.id.clone();
     let binding = agent.bindings.get(&id);
@@ -139,15 +260,12 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
           <button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(id.clone()))>{tr(TextKey::RemoveBinding)}</button></div>}.into_any();
     };
     let entry = addon.clone();
-    let version = skills::version(&addon);
+    let plugin = addon.info.plugin;
+    let mut version = skills::version(&addon);
     let other = addon.version_id() != global.version_id();
-    let status = if !bound {
-        tr(TextKey::Unbound)
-    } else if enable {
-        tr(TextKey::Disabled)
-    } else {
-        tr(TextKey::Enabled)
-    };
+    if other {
+        version.push_str(tr(TextKey::NonDefaultVersionSuffix));
+    }
     let details = id.clone();
     let settings = id.clone();
     let remove = id.clone();
@@ -181,7 +299,7 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
             format!("/{}{suffix}", i.name)
         })
         .collect::<Vec<_>>();
-    let issues = addon
+    let mut issues = addon
         .index
         .iter()
         .filter(|i| !i.missing.is_empty())
@@ -193,37 +311,52 @@ pub(super) fn installed(ui: Ui, global: Addon, agent: &Agent) -> AnyView {
         })
         .collect::<Vec<_>>();
     let missing = !addon.missing.is_empty();
-    let title = heading(&addon.info, true);
-    view! {
-      <div class="item card installed">
-        <div class="cardhead">{title}
-          <button class="get" class:enabled=!enable disabled=missing&&enable on:click=move|_|{
-            if enable&&entry.info.plugin{ui.edit(Edit::Enable(entry.clone()))}
-            else if enable {ui.apply(Request::EnableVersion{agent:owner.clone(),id:entry.id.clone(),version:entry.version_id().into()})}
-            else{ui.apply(Request::Toggle{agent:owner.clone(),id:entry.id.clone(),enable:false})}
-          }>{if enable{tr(TextKey::Enable)}else{tr(TextKey::Disable)}}</button>
-        </div>
-        <p class="clamp">{addon.info.display_description()}</p>
-        <div class="pin"><b class:active=!enable>{status}</b>{version}{other.then_some(tr(TextKey::NonDefaultVersionSuffix))}</div>
-        {missing.then(||view!{<div class="issue">{tr(FormatKey::UnavailableDependencies(&addon.missing.join(tr(TextKey::ListSeparator))))}</div>})}
-        {issues.into_iter().map(|msg|view!{<div class="issue">{msg}</div>}).collect_view()}
-        <div class="actions">
-          <div class="grow">
-            {(!names.is_empty()).then(||view!{<small>{tr(FormatKey::ListedSkills(&names.join("  ")))}</small>})}
-            {(!tools.is_empty()).then(||view!{<small>{tr(FormatKey::ListedTools(&tools.join(tr(TextKey::ListSeparator))))}</small>})}
-          </div>
-        </div>
+    if missing {
+        issues.insert(
+            0,
+            tr(FormatKey::UnavailableDependencies(
+                &addon.missing.join(tr(TextKey::ListSeparator)),
+            )),
+        );
+    }
+    let card = ExtensionCard {
+        source: ExtensionSource::Market { bound, missing },
+        info: addon.info,
+        enabled: !enable,
+        detail: version,
+        issues,
+        names,
+        tools,
+    };
+    let toggle = move || {
+        if enable && entry.info.plugin {
+            ui.edit(Edit::Enable(entry.clone()))
+        } else if enable {
+            ui.apply(Request::EnableVersion {
+                agent: owner.clone(),
+                id: entry.id.clone(),
+                version: entry.version_id().into(),
+            })
+        } else {
+            ui.apply(Request::Toggle {
+                agent: owner.clone(),
+                id: entry.id.clone(),
+                enable: false,
+            })
+        }
+    };
+    let footer = view! {
         <div class="binding-actions">
           <button class="bindings" on:click=move|_|ui.edit(Edit::Binding(settings.clone()))>{if bound{tr(TextKey::BindingSettings)}else{tr(TextKey::AddBinding)}}</button>
-          {(bound&&addon.info.plugin).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Config(id.clone()))>{tr(TextKey::PluginSettings)}</button>})}
+          {(bound&&plugin).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Config(id.clone()))>{tr(TextKey::PluginSettings)}</button>})}
           {bound.then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::RemoveBinding(remove.clone()))>{tr(TextKey::RemoveBinding)}</button>})}
         </div>
         <div class="binding-actions global">
           <button class="bindings" on:click=move|_|ui.edit(Edit::Skills(details.clone()))>{tr(TextKey::SkillsAndVersions)}</button>
           {(ui.page.get_untracked()==Route::Market).then(||view!{<button class="bindings" on:click=move|_|ui.edit(Edit::Uninstall(addon.id.clone()))>{icon("delete")}{tr(TextKey::UninstallGlobally)}</button>})}
         </div>
-      </div>
-    }.into_any()
+    };
+    card.render(ui, toggle, footer)
 }
 
 fn listing(ui: Ui, item: Listing, exists: bool, catalog: Catalog) -> impl IntoView {

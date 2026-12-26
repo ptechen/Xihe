@@ -2,6 +2,8 @@
 mod evolution;
 mod extensions;
 mod learning;
+#[cfg(desktop)]
+mod paths;
 mod runtime;
 #[cfg(all(unix, desktop))]
 mod service;
@@ -180,8 +182,11 @@ pub fn run() {
             #[cfg(not(all(unix, desktop)))]
             let temp = smoke.then(tempfile::tempdir).transpose()?;
             let root = match &temp {
-                Some(dir) => dir.path().join("studio"),
-                None => app.path().app_data_dir()?.join("studio"),
+                Some(dir) => Ok(dir.path().join("studio")),
+                #[cfg(desktop)]
+                None => paths::studio(&app.path().home_dir()?, &app.path().app_data_dir()?),
+                #[cfg(mobile)]
+                None => Ok(app.path().app_data_dir()?.join("studio")),
             };
             // Report ownership errors through the normal UI without starting another scheduler.
             #[cfg(not(all(unix, desktop)))]
@@ -195,9 +200,47 @@ pub fn run() {
                 })
             };
             #[cfg(all(unix, desktop))]
-            let workspace = service::Client::attach(root).map(Backend::Service);
+            let workspace = root.and_then(service::Client::attach).map(Backend::Service);
             #[cfg(not(all(unix, desktop)))]
-            let workspace = local(root);
+            let workspace = root.and_then(local);
+            #[cfg(windows)]
+            if !smoke && let Ok(Backend::Local(host)) = &workspace {
+                use tauri::{
+                    menu::{Menu, MenuItem},
+                    tray::TrayIconBuilder,
+                };
+                let show = MenuItem::with_id(app, "show", "打开 Xihe / Open", true, None::<&str>)?;
+                let exit = MenuItem::with_id(app, "exit", "退出 / Quit", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show, &exit])?;
+                let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("Xihe");
+                if let Some(icon) = app.default_window_icon() {
+                    tray = tray.icon(icon.clone());
+                }
+                tray.on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "exit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+                if let Some(window) = app.get_webview_window("main") {
+                    let host = host.clone();
+                    let main = window.clone();
+                    window.on_window_event(move |event| {
+                        if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                            && host.keep_alive()
+                            && main.hide().is_ok()
+                        {
+                            api.prevent_close();
+                        }
+                    });
+                }
+            }
             if !smoke {
                 monitor_activity(app.handle().clone());
             }

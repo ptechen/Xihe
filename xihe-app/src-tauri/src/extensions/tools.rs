@@ -61,6 +61,8 @@ impl Host {
 #[derive(Default)]
 pub(crate) struct Toolbox {
     pub descriptors: Vec<ToolDescriptor>,
+    // Registered model-facing names to built-ins. Plugins may already own e.g. "read".
+    pub local_tools: HashMap<String, String>,
     pub(super) extras: connections::ExtraTools,
     handlers: HashMap<String, usize>,
     hosts: Vec<Host>,

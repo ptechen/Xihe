@@ -2264,7 +2264,10 @@ article {
 .skill-details .desk-buttons { margin-top: 0; }
 .skill-diff { overflow: auto; max-height: 24vh; padding-top: 6px; }
 .installed .actions .grow { min-width: 0; overflow-wrap: anywhere; }
-.installed .pin {font-size:12px; color:var(--sub); overflow-wrap:anywhere}
+@media (min-width:731px) {
+  .installed p.clamp {min-block-size:2lh}
+}
+.installed .pin {font-size:12px; color:var(--sub); overflow-wrap:anywhere; margin-top:6px}
 .installed .pin b {margin-right:10px; font-weight:500}
 .installed .pin .active {color:var(--lit)}
 .installed .binding-actions {display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-top:8px}
@@ -2310,7 +2313,7 @@ article {
   margin-left: auto;
 }
 @container (max-width: 342px) {
-  .agent-actions .bindings span { display: none; }
+  .agent-actions .bindings:has(span) i { display: none; }
   .agent-actions .bindings { gap: 4px; }
 }
 @container (max-width: 300px) {
@@ -2561,8 +2564,11 @@ nav button:nth-child(4)::after,nav button:nth-child(6)::after {
 .center .list-empty {padding:12px 0;color:var(--muted);font-size:13px}
 .center .learning {padding-top:22px}
 .center .learn-history {max-height:none}
-.center .addon-heading {margin:14px 0 16px;border-top:1px solid var(--border);border-bottom:0;padding-bottom:0}
-.center .desk-empty button {margin-top:15px}
+/* Workspace skills and marketplace extensions share the same card grid. */
+.center .addon-heading {margin:24px 0 16px;border-top:1px solid var(--border);border-bottom:0;padding-bottom:0}
+#skill-directory {margin:0 0 16px;overflow-wrap:anywhere}
+#skill-directory code {font-size:13px;color:var(--m);user-select:text;-webkit-user-select:text}
+#skill-directory p {font-size:13px;margin-top:4px}
 .task-controls {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:22px 0 0}
 .center .task-controls p {margin:0;font-size:13px}
 .task-controls .import {height:36px;font-size:13px;color:var(--lit);border-color:rgba(var(--a),.24);background:rgba(var(--a),.08)}

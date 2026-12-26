@@ -160,7 +160,7 @@ impl Workspace {
             }
             s.keys.entry(c.model).or_insert(c.secret);
         } else {
-            s.bound(&c.agent, &c.model)?;
+            s.pinned(&c.agent, &c.model)?;
             if s.channels.values().any(|v| {
                 v.info.agent == c.agent && v.info.model == c.model && v.info.service == c.service
             }) {

@@ -116,8 +116,43 @@ async function run() {
     if (text === "执行回显" && body.tools?.some(t=>t.function.name==="mcp_docs_echo"))
       message={role:"assistant",content:"",tool_calls:[{id:"echo",type:"function",
         function:{name:"mcp_docs_echo",arguments:'{"value":42}'}}]};
-    if (body.messages.at(-1).role === "tool")
-      message.content = body.messages.at(-1).tool_call_id === "echo"
+    // Reproduce eight provider rounds and eleven calls before the first successful mkdir.
+    const prior = body.messages.at(-1).tool_call_id;
+    if (text === "创建一个校稿助手" || prior?.startsWith("proof-")) {
+      const names = body.tools.map(t=>t.function.name);
+      assert.deepEqual(names.filter(n=>n.endsWith("_agent") || n.endsWith("_agents")), []);
+      const rounds = [
+        [["list",{}]],
+        [["list",{path:"agents"}]],
+        ["AGENTS.md","IDENTITY.md","SOUL.md","BOOTSTRAP.md"].map(path=>["read",{path}]),
+        [["create",{path:"agents/Proofreader",kind:"directory"}]],
+        [["list",{path:"agents"}]],
+        [["create",{path:"agents/main",kind:"directory"}]],
+        [["create",{path:"agents/proofreader"}]],
+        [["create",{path:"agents/proofreader",kind:"directory"}]],
+        [["write",{path:"agents/proofreader/agent.json",content:JSON.stringify({name:"校稿员"})}]],
+        [["write",{path:"agents/proofreader/AGENTS.md",content:"保留原意，逐条核实数字。"}]],
+        [["list",{path:"agents"}]],
+      ];
+      const step = prior ? Number(prior.split("-")[1])+1 : 0;
+      message = {role:"assistant",content:"",tool_calls:rounds[step].map(([name,args],i)=>{
+        assert(names.includes(name));
+        const id=step===rounds.length-1?"create":`proof-${step}-${i}`;
+        return {id,type:"function",function:{name,arguments:JSON.stringify(args)}};
+      })};
+    }
+    if (text === "写入一次文件")
+      message={role:"assistant",content:"",tool_calls:[{id:"confirm",type:"function",
+        function:{name:"write",arguments:JSON.stringify({path:"AGENTS.md",append:true,content:"仅一次。"})}}]};
+    if (text === "追加校稿规则" && body.tools?.some(t=>t.function.name==="write"))
+      message={role:"assistant",content:"",tool_calls:[{id:"append",type:"function",
+        function:{name:"write",arguments:JSON.stringify({path:"AGENTS.md",append:true,content:"交付前核实日期。"})}}]};
+    if (text === "读取校稿规则" && body.tools?.some(t=>t.function.name==="read"))
+      message={role:"assistant",content:"",tool_calls:[{id:"read",type:"function",
+        function:{name:"read",arguments:JSON.stringify({path:"AGENTS.md"})}}]};
+    if (body.messages.at(-1).role === "tool" && !message.tool_calls)
+      message.content = body.messages.at(-1).tool_call_id === "create" ? text :
+        body.messages.at(-1).tool_call_id === "echo"
         ? (text.includes("未批准") ? "本次操作未批准，未向服务发送请求。" : text)
         : "时钟返回 " + text;
     if (body.stream) {
@@ -650,10 +685,12 @@ async function run() {
     for (const name of ["代码助手", "分析师", "写作助手"]) {
       await click("新建智能体");
       await p.getByLabel("名称").fill(name);
+      if (name === "代码助手") await p.getByLabel("英文名（工作空间目录）").fill("Code Helper");
       assert.equal(await p.locator(".modal textarea").count(), 0);
       await click("保存智能体");
       await dialog();
     }
+    assert.equal(await p.evaluate(async () => (await window.rust({op:"load"})).Ok.data.agents.find(a=>a.name==="代码助手").english_name), "code-helper");
     const editor = p.getByLabel("文件内容");
     const fileNav = p.getByRole("tablist", {name:"工作空间文件"});
     const fileTab = async (name, file) => {
@@ -695,7 +732,72 @@ async function run() {
     await click("技能与插件");
     await p.getByRole("button",{name:"绑定设置"}).first().waitFor();
     assert.equal(await p.getByRole("button",{name:"全局卸载"}).count(),0);
+    const workspaceDir = await p.evaluate(async () => (await window.rust({op:"read_agent_file",agent:"main",file:"AGENTS.md"})).Ok.directory);
+    const folderSkill = resolve(workspaceDir, "skills", "folder-check");
+    const extensionBadge = p.locator("header .ext small");
+    const marketEnabled = Number(await extensionBadge.innerText());
+    const secondSkill = resolve(workspaceDir, "skills", "rust-testing");
+    fs.mkdirSync(folderSkill);
+    fs.mkdirSync(secondSkill);
+    fs.writeFileSync(resolve(folderSkill, "SKILL.md"), "---\nname: rust-dev\ndescription: 编写和重构 Rust 代码，检查错误处理、生命周期与并发安全。\n---\nReview all changes.");
+    fs.writeFileSync(resolve(secondSkill, "SKILL.md"), "---\nname: rust-testing\ndescription: 为 Rust 项目补充单元测试和集成测试，覆盖异常路径和边界条件。\n---\nWrite tests.");
+    await click("刷新");
+    const workspaceSkill = p.locator(".workspace-skill").filter({hasText:"rust-dev"});
+    const workspaceSummary = p.locator(".workspace-skills .addon-heading");
+    await workspaceSummary.getByText(/已启用 2 项，共 2 项/).waitFor();
+    const marketCard = p.locator(".center .card.installed:not(.workspace-skill)").first();
+    for (const card of [workspaceSkill, marketCard]) {
+      await card.locator(".cardhead .tile").waitFor();
+      await card.locator(".cardhead .identity .meta").waitFor();
+      await card.locator("p.clamp").waitFor();
+      await card.locator(".pin .active").waitFor();
+    }
+    await workspaceSkill.getByText("技能 /rust-dev", {exact:true}).waitFor();
+    assert.equal(await workspaceSkill.locator(".binding-actions").count(),0);
+    await workspaceSummary.getByRole("button",{name:"技能目录"}).click();
+    await p.locator("#skill-directory").getByText("agents/main/skills/").waitFor();
+    await workspaceSummary.getByRole("button",{name:"技能目录"}).click();
+    await p.locator("#skill-directory").waitFor({state:"hidden"});
+    assert.equal(Number(await extensionBadge.innerText()), marketEnabled + 2);
+    await workspaceSkill.getByRole("button",{name:"停用",exact:true}).click();
+    await workspaceSkill.getByText("已停用").waitFor();
+    assert(fs.existsSync(resolve(folderSkill, "disabled")));
+    assert.equal(Number(await extensionBadge.innerText()), marketEnabled + 1);
+    await workspaceSummary.getByText(/已启用 1 项，共 2 项/).waitFor();
+    await click("智能体");
+    const mainCard = p.locator(".managed .card").filter({has:p.getByRole("button",{name:"查看羲和助手的详情"})});
+    const countLink = mainCard.locator(".agent-actions .bindings").filter({hasText:"扩展"});
+    const marketBound = await p.evaluate(async () => Object.keys((await window.rust({op:"load"})).Ok.data.agents.find(a=>a.id==="main").bindings ?? {}).length);
+    assert.equal(await countLink.locator("span").innerText(), (marketEnabled+1)+"/"+(marketBound+2));
+    await countLink.click();
+    await workspaceSkill.getByRole("button",{name:"启用",exact:true}).click();
+    await workspaceSkill.getByText("已启用").waitFor();
+    assert(!fs.existsSync(resolve(folderSkill, "disabled")));
+    assert.equal(Number(await extensionBadge.innerText()), marketEnabled + 2);
+    const cardStyle = card => card.evaluate(async el => {
+      await Promise.allSettled(el.getAnimations({subtree:true}).map(animation=>animation.finished));
+      const css = getComputedStyle(el);
+      const button = getComputedStyle(el.querySelector(".cardhead .get"));
+      return [css.width, css.borderRadius, css.background, css.padding, button.color, button.height];
+    });
+    await p.mouse.move(1,1);
+    assert.deepEqual(await cardStyle(workspaceSkill),await cardStyle(marketCard));
+    await workspaceSummary.evaluate(el=>el.scrollIntoView({block:"start"}));
     await shot("agent-skills");
+    await p.setViewportSize({width:390,height:844});
+    await click("切换配色");
+    await workspaceSummary.evaluate(el=>el.scrollIntoView({block:"start"}));
+    await p.mouse.move(1,1);
+    assert.deepEqual(await cardStyle(workspaceSkill),await cardStyle(marketCard));
+    await shot("agent-skills-compact");
+    assert(await p.locator(".workspace-skills").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await click("切换配色");
+    await p.setViewportSize({width:1240,height:824});
+    fs.rmSync(folderSkill,{recursive:true});
+    fs.rmSync(secondSkill,{recursive:true});
+    await click("刷新");
+    await workspaceSkill.waitFor({state:"detached"});
+    assert.equal(Number(await extensionBadge.innerText()), marketEnabled);
     await click("工作空间");
     await editor.waitFor();
     assert.equal(await p.locator("nav .picked").innerText(),"智能体");
@@ -837,8 +939,18 @@ async function run() {
     await shot("model-menu");
     await p.locator(".popover").getByText("demo", { exact: true }).click();
     await p.locator(".route").filter({ hasText: "demo" }).waitFor();
+    // External edits are picked up when opening the menu, even without a settings refresh.
+    fs.mkdirSync(folderSkill);
+    fs.writeFileSync(resolve(folderSkill, "SKILL.md"), "---\nname: folder-check\ndescription: Check a sample\n---\nReview all totals.");
+    await p.getByLabel("消息").fill("/");
+    const folderOption = p.getByRole("button", {name:"/folder-check"});
+    await folderOption.waitFor();
+    await p.getByLabel("消息").fill("");
+    fs.writeFileSync(resolve(folderSkill, "disabled"), "");
     await click("切换语言");
     await click("Skills");
+    await folderOption.waitFor({state:"detached"});
+    fs.rmSync(folderSkill,{recursive:true});
     assert.equal(await p.getByRole("button", {name:"/review"}).locator("small").innerText(), "Proposal Review");
     await click("Switch language");
     await p.getByLabel("消息").fill("/");
@@ -1139,11 +1251,16 @@ async function run() {
     await p.getByRole("button",{name:"开启后台"}).waitFor();
     await click("新建作业");
     await p.getByLabel("交付要求").fill("整理交接记录");
+    await p.getByLabel("本地验收").selectOption("contains");
+    await p.getByLabel("预期交付内容").waitFor();
+    await p.getByLabel("本地验收").selectOption("");
     await p.getByLabel("资料副本（可选）").fill("发布计划已确定");
     if (process.env.XIHE_TEST_WORKER) {
       await click("提交作业");
       await dialog();
       await p.getByRole("button",{name:"通过验收"}).waitFor({timeout:12000});
+      await click("查看或刷新成长报告");
+      await p.getByText("最近 20 次验收", {exact:true}).waitFor();
       await shot("studio-board");
       await click("任务概览");
       await p.getByRole("button",{name:"通过验收"}).waitFor();
@@ -1200,10 +1317,25 @@ async function run() {
     await shot("task-records");
     await p.locator(".run-line").filter({hasText:"审查上线风险"}).click();
     await p.getByText("分析师 · 查看协作意见").waitFor();
+    const currentRules = async () => (await p.evaluate(()=>window.rust({op:"read_agent_file",agent:"main",file:"AGENTS.md"}))).Ok.body;
+    const beforeChanges = await currentRules();
+    for (const decision of ["允许一次","拒绝"]) {
+      await click("新对话");
+      await p.getByLabel("消息").fill("写入一次文件");
+      await click("发送");
+      await p.locator(".mcp-approval pre").filter({hasText:"仅一次。"}).waitFor();
+      await click(decision);
+      await p.locator(".feedback").waitFor();
+      assert.equal(await currentRules(),beforeChanges+"仅一次。");
+    }
     await click("智能体");
     await click("查看羲和助手的详情");
     await click("工具与权限");
     await click("配置工具");
+    assert.equal(await p.getByLabel("对话和手动任务文件权限").inputValue(), "ask");
+    await p.getByLabel("对话和手动任务文件权限").selectOption("all");
+    assert.equal(await p.getByLabel("无人值守文件权限").inputValue(), "own");
+    await p.getByLabel("授权外部目录（每行一个）").fill(skillTemp);
     await p.getByLabel("添加服务").selectOption("json");
     await p.getByLabel("服务配置").fill(JSON.stringify({mcpServers:{
       docs:{url:"http://127.0.0.1:"+demo.address().port+"/mcp", headers:{Authorization:"Bearer demo-session"}},
@@ -1249,12 +1381,39 @@ async function run() {
       if (decision==="拒绝") await shot("tool-refusal-trace");
     }
     assert.equal(mcpCalls,1);
+    await click("新对话");
+    await p.getByLabel("消息").fill("创建一个校稿助手");
+    await click("发送");
+    await p.locator(".answer").filter({hasText:"proofreader"}).waitFor();
+    assert.equal(await p.locator(".mcp-approval").count(), 0);
+    const creationTrace = p.locator(".trajectory").last();
+    await creationTrace.locator("summary").click();
+    for (const reason of ["目录名须为小写英文名","智能体目录已登记","请指定智能体目录并使用 kind=directory"])
+      await creationTrace.getByText("create · 执行失败 · "+reason,{exact:false}).waitFor();
+    assert(!(await creationTrace.textContent()).includes("agents/proofreader"));
+    const createdAgents = await p.evaluate(async () => (await window.rust({op:"load"})).Ok.data.agents.filter(a=>a.name==="校稿员"));
+    assert.equal(createdAgents.length, 1);
+    assert.equal(createdAgents[0].english_name, "proofreader");
+    const rules = await p.evaluate(agent=>window.rust({op:"read_agent_file",agent,file:"AGENTS.md"}),createdAgents[0].id);
+    assert.equal(rules.Ok.body, "保留原意，逐条核实数字。");
+    assert.match(rules.Ok.directory, /proofreader$/);
+    await click("新对话");
+    await p.getByLabel("消息").fill("追加校稿规则");
+    await click("发送");
+    await p.locator(".answer").filter({hasText:"saved"}).waitFor();
+    assert.equal(await p.locator(".mcp-approval").count(), 0);
+    await click("新对话");
+    await p.getByLabel("消息").fill("读取校稿规则");
+    await click("发送");
+    await p.locator(".answer").filter({hasText:"交付前核实日期。"}).waitFor();
+    assert.equal(await p.locator(".mcp-approval").count(),0);
     await click("智能体");
     await click("查看羲和助手的详情");
     const wasConnected = connections;
     const preview = p.locator(".capabilities");
     await preview.locator("summary").click();
     const savedConfig = await preview.innerText();
+    assert.match(savedConfig, /授权外部目录（每行一个） · 1/);
     assert.match(savedConfig, /MCP docs · 上次核对/);
     assert.match(savedConfig, /docs \/ echo · 逐次审批/);
     assert.doesNotMatch(savedConfig, /demo-session/);
@@ -1308,6 +1467,55 @@ async function run() {
     await click("Save and enable");
     await dialog();
     await p.getByText("/" + example, {exact:true}).waitFor();
+    await click("Switch language");
+    // A paused plan keeps its recipient and each peer's original model after switches.
+    const {channelId, peerLabel} = await p.evaluate(async () => {
+      const call = async request => {
+        const result = await window.rust(request);
+        if (result.Err) throw new Error(result.Err);
+        return result.Ok;
+      };
+      const {data} = await call({op:"load"});
+      const agent = data.agents.find(a => a.id === "main");
+      const model = data.models.find(m => m.name === "demo").id;
+      const other = data.models.find(m => m.name === "second-model").id;
+      const select = model => call({op:"save_agent", agent:{...agent, model}});
+      const connect = model => call({op:"channel", agent:"main", model, service:"feishu",
+        secret:"https://open.feishu.cn/open-apis/bot/v2/hook/" + model, chat:""});
+      await select(model);
+      const {channels} = await connect(model);
+      const peer = (await call({op:"save_agent", agent:{name:"计划核对员",model}})).data.agents.at(-1);
+      const desk = action => call({op:"desk", agent:"main", model, action});
+      const created = await desk({kind:"schedule", delay:60, minutes:60,
+        plan:{text:"核对计划渠道", peers:[peer.id + ":" + model], deliver:true}});
+      const plans = created.data.desks.find(d => d.agent === "main" && d.model === model).schedules;
+      await desk({kind:"manage", id:plans.at(-1).id, delete:false});
+      await call({op:"save_agent", agent:{...peer, model:other}});
+      await select(other);
+      await connect(other);
+      return {
+        channelId: channels.find(c => c.model === model && c.primary).id,
+        peerLabel: "计划核对员 · demo · " + data.models.find(m => m.id === model).base + " · #" + model.slice(0,8)
+      };
+    });
+    await p.reload();
+    await click("任务中心");
+    await click("任务计划");
+    await p.locator(".desk-top").filter({hasText:"second-model"}).waitFor();
+    await p.locator(".desk-entry").filter({hasText:peerLabel}).waitFor();
+    for (const action of ["恢复并立即补跑一次", "确认渠道并恢复"]) {
+      const prompted = p.waitForEvent("dialog");
+      const clicked = click(action);
+      const confirmation = await prompted;
+      const message = confirmation.message();
+      if (action === "确认渠道并恢复") await confirmation.accept();
+      else await confirmation.dismiss();
+      await clicked;
+      assert(message.includes("\ndemo · ") && message.includes("\nfeishu · #" + channelId.slice(0,8)), message);
+      assert(message.includes(peerLabel), message);
+      assert.doesNotMatch(message, /second-model|hook\//);
+    }
+    await p.getByRole("button", {name:"暂停计划"}).waitFor();
     assert.deepEqual(errors, []);
     console.log(
       "PASS Xihe sidebar, agent details, avatar, task overview, execution records, agent workspace, document drafts, conflict resolution, Markdown preview, learning, feedback, validation, rollback, pause, clear, themes, shortcuts, agent/model switching, skill menu, per-agent binding, pinned versions, unbinding, publication, export, reimport, update, rollback, search, marketplace, plugin invocation, mobile layout, uninstall, memory, reviewed drafts, collaboration, scheduling, desktop permissions, MCP discovery, single-call approval and channel configuration",

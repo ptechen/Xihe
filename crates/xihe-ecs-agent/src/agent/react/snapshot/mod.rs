@@ -453,6 +453,15 @@ impl RuntimeCheckpoint {
     /// 向未添加智能体的 World 恢复任务和记忆，返回新实体索引，并继续保护该 World。
     /// 自定义存储的快照恢复到内存。未执行的审批需重新确认，已开始但未写回的调用按中断处理。
     pub async fn restore(&self, world: &mut World) -> SysResult<HashMap<String, Entity>> {
+        self.restore_timed(world, false).await
+    }
+
+    // The studio has a separate, persisted expiration for parked human decisions.
+    pub(crate) async fn restore_timed(
+        &self,
+        world: &mut World,
+        park_approval: bool,
+    ) -> SysResult<HashMap<String, Entity>> {
         let mut assignments = self.slot.assignments.write().await;
         let slot = self.slot.name.clone();
         if world.query::<&ReactAgent>().next().is_some()
@@ -527,7 +536,9 @@ impl RuntimeCheckpoint {
             {
                 agent.fail_pending("unverified assignment in checkpoint", journal.as_ref());
             } else if agent.status.is_open() && agent.status != AgentStatus::Idle {
-                agent.previous_elapsed = agent.previous_elapsed.saturating_add(gap);
+                if !park_approval || agent.status != AgentStatus::AwaitingApproval {
+                    agent.previous_elapsed = agent.previous_elapsed.saturating_add(gap);
+                }
                 agent.started = Some(Instant::now());
             }
         }

@@ -11,14 +11,21 @@ const MAX: usize = 4 * 1024 * 1024;
 pub(super) struct Worker {
     id: Uuid,
     decisions: mpsc::Sender<bool>,
-    job: AbortHandle,
+    job: Option<AbortHandle>,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.job.abort();
+        if let Some(job) = self.job.take() {
+            job.abort();
+        }
     }
 }
 impl Worker {
+    // Release the slot without cancelling the exchange that is closing this child.
+    fn finish(mut self) {
+        self.job.take();
+    }
+
     pub(super) fn send(&self, pass: bool) -> Result<()> {
         self.decisions.try_send(pass)?;
         Ok(())
@@ -31,6 +38,7 @@ struct Run {
     id: Uuid,
     auto: bool,
     decisions: mpsc::Receiver<bool>,
+    pending: Option<(String, Value, bool)>,
 }
 
 impl Run {
@@ -56,10 +64,37 @@ impl Run {
             if line.last() != Some(&b'\n') {
                 return Err("missing worker response".into());
             }
-            let message = serde_json::from_slice(&line)?;
+            let message: Value = serde_json::from_slice(&line)?;
+            if let Some((state, expected, pass)) = self.pending.take() {
+                // Only answer the identical, restored prompt. Never approve a later operation.
+                if message["state"] != state
+                    || [
+                        "tool",
+                        "arguments",
+                        "network",
+                        "answer",
+                        "artifact",
+                        "clean",
+                        "assessment",
+                    ]
+                    .iter()
+                    .any(|k| message.get(*k) != expected.get(*k))
+                {
+                    return Err("restored decision mismatch".into());
+                }
+                input
+                    .write_all(if pass { b"true\n" } else { b"false\n" })
+                    .await?;
+                continue;
+            }
             let state = self.update(|host| host.receive(&self.key, self.auto, message))?;
             match state.as_str() {
                 "progress" => continue,
+                "parked" => {
+                    // A null decision closes a saved prompt without approving or rejecting it.
+                    input.write_all(b"null\n").await?;
+                    return Ok(());
+                }
                 "approval" | "review" => {
                     let approved = self.decisions.recv().await.ok_or("cancelled")?;
                     input
@@ -72,7 +107,10 @@ impl Run {
     }
     async fn run(mut self, mut child: Child, bytes: Vec<u8>) {
         let result = tokio::time::timeout(WORKER_TIMEOUT, self.exchange(&mut child, bytes)).await;
-        if !matches!(result, Ok(Ok(()))) {
+        if matches!(result, Ok(Ok(()))) {
+            // Let the worker drop its temporary workspace before kill_on_drop takes over.
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        } else {
             let _ = self.update(|host| host.interrupt(&self.key));
         }
     }
@@ -80,7 +118,15 @@ impl Run {
 
 impl Host {
     pub(super) fn launch(&mut self, key: &str, auto: bool, data: Value) -> Result<()> {
-        let mut data = data;
+        self.launch_decision(key, auto, data, None)
+    }
+    pub(super) fn launch_decision(
+        &mut self,
+        key: &str,
+        auto: bool,
+        mut data: Value,
+        pending: Option<(String, Value, bool)>,
+    ) -> Result<()> {
         if self.args[0] == "--xihe-worker" {
             data["connection"] = self.connection.clone().ok_or("locked connection")?;
         }
@@ -115,6 +161,7 @@ impl Host {
             key: key.into(),
             id,
             auto,
+            pending,
             decisions,
         };
         let job = tokio::spawn(run.run(child, bytes)).abort_handle();
@@ -123,7 +170,7 @@ impl Host {
             Worker {
                 id,
                 decisions: tx,
-                job,
+                job: Some(job),
             },
         );
         Ok(())
@@ -160,6 +207,9 @@ impl Host {
                     "UPDATE inputs SET checkpoint=? WHERE task=?",
                     params![cp.to_string(), key],
                 )?;
+                if state == "review" {
+                    quality::grade(&tx, key, &mut message)?
+                }
                 if state != "progress" {
                     Self::set(&tx, key, &state, &message)?;
                 }
@@ -193,14 +243,23 @@ impl Host {
             _ => return Err("invalid worker state".into()),
         }
         tx.commit()?;
-        if !matches!(state.as_str(), "progress" | "approval" | "review") {
-            self.workers.remove(key);
+        // Studio checkpoints include the pending tool/answer. Release the process
+        // and concurrency slot while the user is away, before any new tool runs.
+        let park =
+            self.connection.is_some() && !auto && matches!(state.as_str(), "approval" | "review");
+        if park || !matches!(state.as_str(), "progress" | "approval" | "review") {
+            if let Some(worker) = self.workers.remove(key) {
+                worker.finish();
+            }
+            return Ok(if park { "parked".into() } else { state });
         }
         if auto
             && state == "review"
             && let Some(verdict @ ("pass" | "fail")) = message["assessment"]["verdict"].as_str()
         {
-            let accept = verdict == "pass" && message["clean"] == true;
+            let accept = verdict == "pass"
+                && message["clean"] == true
+                && message["check"]["passed"] != false;
             self.task(
                 "verifier",
                 Request {

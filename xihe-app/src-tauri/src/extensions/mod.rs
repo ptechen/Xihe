@@ -87,9 +87,12 @@ impl Market {
         Self {
             mcp: Default::default(),
             root,
-            home: env::var_os("HOME").unwrap_or_default().into(),
+            home: env::var_os("HOME")
+                .or_else(|| env::var_os("USERPROFILE"))
+                .unwrap_or_default()
+                .into(),
             cli: binary("openclaw"),
-            node: binary("node"),
+            node: binary(if cfg!(windows) { "node.exe" } else { "node" }),
             icon_roots: Default::default(),
         }
     }

@@ -263,6 +263,7 @@ fn key(source: &str) -> Option<TextKey> {
         "计划时间无效" => TextKey::InvalidRunTime,
         "等待执行" => TextKey::WaitingToRun,
         "计划已移除" => TextKey::ScheduleRemoved,
+        "请确认原模型" => TextKey::ConfirmOriginalModels,
         "已暂停" => TextKey::Paused,
         "已生成草稿，请审核" => TextKey::DraftReadyForReview,
         "没有新增内容" => TextKey::NoNewContent,
@@ -294,7 +295,9 @@ fn key(source: &str) -> Option<TextKey> {
         "未启动任务，请检查模型和凭据" => TextKey::IncomingTaskFailed,
         "请先连接消息渠道" => TextKey::ConnectChannelFirst,
         "连接已失效" => TextKey::ConnectionExpired,
-        "渠道已变化，请核对接收方再恢复计划" => TextKey::ChannelChanged,
+        "渠道已变化，请核对接收方再恢复计划" | "请核对原渠道和接收方再恢复计划" => {
+            TextKey::ChannelChanged
+        }
         "连接已断开" => TextKey::ConnectionLost,
         "该机器人已绑定其他智能体" => TextKey::BotAlreadyBound,
         "最近一次已送达" => TextKey::LastDeliverySucceeded,

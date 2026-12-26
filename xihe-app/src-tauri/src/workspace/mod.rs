@@ -1,10 +1,15 @@
+pub(crate) use file_tools::{FileTools, UseFiles, allowed_name as allowed_workspace_name};
 mod automation;
 mod board;
 mod channels;
+mod conditions;
 mod devices;
+mod directories;
 mod documents;
 mod evaluation;
 mod evolution;
+mod extract;
+mod file_tools;
 mod history;
 mod jobs;
 mod knowledge;
@@ -14,7 +19,7 @@ mod ranking;
 mod remote;
 mod skills;
 mod vault;
-use skills::{BoundPackages, SkillMetrics};
+use skills::{BoundPackages, SkillFolders, SkillMetrics};
 #[cfg(test)]
 mod validation;
 use crate::extensions::skills::InstalledSkills;
@@ -27,8 +32,10 @@ use crate::{
     shared::*,
 };
 use channels::Channel;
+use directories::{AgentDirectories, SaveAgent};
 use documents::{AgentDocuments, AgentSetup, RoleDocuments};
-use jobs::Origin;
+use file_tools::WorkspaceProfiles;
+use jobs::{LegacyBindings, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub(crate) use skills::{Recall, SkillCatalog, SkillSequence};
@@ -44,6 +51,10 @@ use uuid::Uuid;
 // Keep the original library.json layout. Only this structure is written to disk.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct LibraryFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extension_grants: Option<HashMap<String, std::collections::BTreeMap<String, AddonBinding>>>,
+    #[serde(default)]
+    pinned_schedules: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     room_refs: Vec<String>,
     #[serde(flatten)]
@@ -133,7 +144,14 @@ impl Workspace {
         };
         let db = Self::open_mail(&root)?;
         saved.load_rooms(&db)?;
-        let mut migrated = false;
+        let legacy_profiles = saved
+            .data
+            .agents
+            .iter()
+            .filter(|a| a.legacy_prompt.is_some())
+            .map(|a| a.id.clone())
+            .collect::<Vec<_>>();
+        let mut migrated = saved.data.prepare_directories(&root)?;
         for agent in &mut saved.data.agents {
             migrated |= agent.initialize_workspace(&root, fresh)?;
         }
@@ -153,7 +171,6 @@ impl Workspace {
             }
         }
         let market = Market::new(root.clone());
-        migrated |= saved.data.migrate_bindings();
         for (id, mut prior) in std::mem::take(&mut saved.previous_addons) {
             prior.package = std::mem::replace(&mut prior.id, id.clone());
             saved.data.versions.entry(id).or_default().push(prior);
@@ -186,9 +203,12 @@ impl Workspace {
                 ..Default::default()
             }),
         };
+        workspace.init_folders()?;
+        migrated |= workspace.migrate_pinned_bindings()?;
         if migrated {
             workspace.store(&workspace.lock()?.saved)?
         }
+        workspace.refresh_profiles(&legacy_profiles)?;
         Ok(workspace)
     }
     fn lock(&self) -> Result<MutexGuard<'_, State>> {
@@ -209,8 +229,9 @@ impl Workspace {
     }
 
     fn store(&self, data: &LibraryFile) -> Result<()> {
-        let manifest = self.stage_rooms(data)?;
-        let data = manifest.as_ref().unwrap_or(data);
+        let mut manifest = self.stage_rooms(data)?.unwrap_or_else(|| data.clone());
+        manifest.separate_grants();
+        let data = &manifest;
         let mut file = tempfile::NamedTempFile::new_in(&self.root).map_err(|e| e.to_string())?;
         {
             let mut writer = std::io::BufWriter::new(&mut file);
@@ -227,7 +248,7 @@ impl Workspace {
         Ok(())
     }
     fn snapshot(&self) -> Result<Value> {
-        let s = self.lock()?;
+        let s = self.skill_state()?;
         let revision = self.version();
         let mut data = s.saved.data.clone();
         let mut archived = vec![];
@@ -249,16 +270,22 @@ impl Workspace {
             revision,
             remembered: self.remembered()?,
             desktop: cfg!(desktop),
-            detached: cfg!(all(desktop, unix)),
+            detached: cfg!(desktop),
+            board_commands: board::command_names(),
             identities: s
                 .saved
                 .data
                 .agents
                 .iter()
                 .filter_map(|agent| {
-                    let text = self.files(&agent.id).ok()?.introduction(&agent.name).ok()?;
+                    let text = self.files(agent).ok()?.introduction(&agent.name).ok()?;
                     (!text.is_empty()).then(|| (agent.id.clone(), text))
                 })
+                .collect(),
+            skill_folders: data
+                .agents
+                .iter()
+                .map(|a| (a.id.clone(), a.skill_folders.clone()))
                 .collect(),
             skill_menu: s.saved.skill_menu(),
             skill_stats: s.saved.data.skill_stats(),
@@ -283,11 +310,23 @@ impl Workspace {
         }))
     }
     fn change(&self, request: Request) -> Result<()> {
-        let mut s = self.lock()?;
+        let mut state = if matches!(&request, Request::Delete{kind,..} if kind=="addon") {
+            self.skill_state()?
+        } else {
+            self.lock()?
+        };
+        self.change_locked(&mut state, request)
+    }
+
+    fn change_locked(&self, s: &mut State, request: Request) -> Result<()> {
+        if let Request::SaveAgent { agent } = request {
+            return self.save_agent(s, agent).map(|_| ());
+        }
         let mut data = s.saved.data.clone();
         let mut key_change = None;
         let mut remove_package = None;
         let mut previous = None;
+        let mut archive = None;
         match request {
             Request::Background { enabled } => data.background = enabled,
             Request::RateSkill {
@@ -394,34 +433,6 @@ impl Workspace {
                     }
                 }
             }
-            Request::SaveAgent { mut agent } => {
-                agent.name = agent.name.trim().to_string();
-                if agent.name.is_empty() || agent.name.chars().count() > 40 {
-                    return Err("智能体名称不能为空，最多 40 字".into());
-                }
-                if agent.legacy_prompt.is_some() {
-                    return Err("请在智能体工作空间的 AGENTS.md 中编辑工作规则".into());
-                }
-                if !agent.model.is_empty() && !data.models.iter().any(|m| m.id == agent.model) {
-                    return Err("请选择已有模型".into());
-                }
-                if agent.id.is_empty() {
-                    agent.id = Uuid::new_v4().to_string();
-                    agent.addons.clear();
-                    agent.bindings.clear();
-                    agent.initialize_workspace(&self.root, true)?;
-                    data.agents.push(agent);
-                } else {
-                    let slot = data
-                        .agents
-                        .iter_mut()
-                        .find(|a| a.id == agent.id)
-                        .ok_or("未找到智能体")?;
-                    agent.addons = slot.addons.clone();
-                    agent.bindings = slot.bindings.clone();
-                    *slot = agent;
-                }
-            }
             Request::SaveModel { mut model, key } => {
                 model.name = model.name.trim().to_string();
                 model.base = model.base.trim().trim_end_matches('/').to_string();
@@ -479,6 +490,12 @@ impl Workspace {
                     }
                 }
                 "agent" if data.agents.len() > 1 && !data.rooms.iter().any(|r| r.agent == id) => {
+                    let agent = data
+                        .agents
+                        .iter()
+                        .find(|a| a.id == id)
+                        .ok_or("未找到智能体")?;
+                    archive = Some(directories::Archive::stage(&self.root, agent)?);
                     data.agents.retain(|a| a.id != id);
                     data.desks.retain(|d| d.agent != id);
                     previous = s.saved.learning.remove(&id).map(|p| (id, p));
@@ -542,21 +559,21 @@ impl Workspace {
             _ => return Err("无效操作".into()),
         }
         let old = std::mem::replace(&mut s.saved.data, data);
-        if let Err(e) = self.store(&s.saved) {
+        if let Err(e) = self.store_changes(&old, &s.saved) {
             s.saved.data = old;
             if let Some((id, profile)) = previous {
                 s.saved.learning.insert(id, profile);
             }
+            if let Some(moved) = archive {
+                moved.rollback()?;
+            }
             return Err(e);
         }
         self.forget_removed_credentials(&old, &s.saved.data);
-        let active: Vec<_> = s
-            .saved
-            .data
-            .agents
-            .iter()
-            .map(|a| (a.id.clone(), a.model.clone()))
-            .collect();
+        let active = |agent: &str, model: &str| {
+            s.saved.data.agents.iter().any(|a| a.id == agent)
+                && s.saved.data.models.iter().any(|m| m.id == model)
+        };
         let removed: Vec<String> = self.query(|db| {
             db.prepare("SELECT id,agent,model FROM vault WHERE agent!=''")?
                 .query_map([], |r| {
@@ -567,7 +584,7 @@ impl Workspace {
                     ))
                 })?
                 .filter_map(|r| match r {
-                    Ok((_, a, m)) if active.contains(&(a.clone(), m.clone())) => None,
+                    Ok((_, a, m)) if active(&a, &m) => None,
                     other => Some(other.map(|t| t.0)),
                 })
                 .collect()
@@ -576,8 +593,14 @@ impl Workspace {
             self.forget(&id)?;
             self.clear_channel(&id)?
         }
-        s.channels.retain(|_, c| {
-            let keep = active.contains(&c.key());
+        let retained = s
+            .channels
+            .iter()
+            .filter(|(_, c)| active(&c.info.agent, &c.info.model))
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        s.channels.retain(|id, c| {
+            let keep = retained.contains(id);
             if !keep {
                 let _ = self.clear_channel(&c.id);
                 c.cancel.send_replace(true);
@@ -595,8 +618,14 @@ impl Workspace {
                 s.keys.insert(id, key);
             }
         }
-        s.config
-            .retain(|(agent, _), _| active.iter().any(|(a, _)| a == agent));
+        let agents = s
+            .saved
+            .data
+            .agents
+            .iter()
+            .map(|a| a.id.clone())
+            .collect::<Vec<_>>();
+        s.config.retain(|(agent, _), _| agents.contains(agent));
         if let Some((id, paths)) = remove_package {
             s.staged.remove(&id);
             s.config.retain(|(_, addon), _| addon != &id);
@@ -608,6 +637,19 @@ impl Workspace {
     }
     pub async fn dispatch(self: &Arc<Self>, request: Request) -> Result<Value> {
         match request {
+            Request::TestPush { peer } => {
+                self.test_push(&peer).await?;
+                return Ok(Value::Null);
+            }
+            Request::WechatBind { code, pin } => return Channel::wechat_bind(&code, &pin).await,
+            Request::ExtractDocument { name, data } => {
+                use extract::DocumentText;
+                let text =
+                    tokio::task::spawn_blocking(move || extract::Import { name, data }.extract())
+                        .await
+                        .map_err(|_| "文档解析失败")??;
+                return Ok(json!(text));
+            }
             Request::RoomPage { ids } => {
                 if ids.len() > 50 {
                     return Err("每次最多读取 50 个会话".into());
@@ -639,7 +681,13 @@ impl Workspace {
                         .collect::<Vec<_>>()
                 ));
             }
-            Request::Changes { revision } if revision == self.version() => return Ok(Value::Null),
+            Request::Changes { revision } if revision == self.version() => {
+                // A file manager can change skills without notifying the host.
+                drop(self.skill_state()?);
+                if revision == self.version() {
+                    return Ok(Value::Null);
+                }
+            }
             Request::Changes { .. } => (),
             Request::Hook {
                 agent,
@@ -669,6 +717,11 @@ impl Workspace {
             Request::PrimaryChannel { id } => self.primary(&id)?,
             Request::DisconnectChannel { id } => self.disconnect(&id)?,
             Request::Devices { action } => return self.devices(action),
+            Request::ToggleWorkspaceSkill {
+                agent,
+                folder,
+                enable,
+            } => self.toggle_folder(&agent, &folder, enable)?,
             Request::ReadAgentFile { agent, file } => {
                 return self.read_document(&agent, &file).map(|doc| json!(doc));
             }
@@ -691,6 +744,13 @@ impl Workspace {
                 )
                 .await
                 .map_err(|_| "评测超时")?;
+            }
+            Request::Growth { model } => {
+                return self
+                    .lock()?
+                    .task_board(&self.board_root()?, &model, &self.market)?
+                    .growth()
+                    .map_err(|e| e.to_string());
             }
             Request::Board { model, action } => return self.board(&model, action),
             Request::Desk {
@@ -808,7 +868,7 @@ impl Workspace {
                 source,
                 destination,
             } => self.export_skill(source, &destination)?,
-            Request::Load => (),
+            Request::Load => self.refresh_profiles(&[])?,
             Request::Search {
                 plugin,
                 query,
@@ -943,15 +1003,18 @@ impl Workspace {
         if text.trim().is_empty() || text.len() > 64000 {
             return Err("请输入消息，单次限 64 KB".into());
         }
-        let mut s = self.lock()?;
-        let a = s
-            .saved
-            .data
-            .agents
-            .iter()
-            .find(|a| a.id == agent)
-            .ok_or("找不到智能体")?
-            .clone();
+        let mut s = self.skill_state()?;
+        let a = match &origin {
+            Origin::Scheduled(model, _) | Origin::Incoming(model, ..) => s.pinned(&agent, model)?,
+            _ => s
+                .saved
+                .data
+                .agents
+                .iter()
+                .find(|a| a.id == agent)
+                .ok_or("找不到智能体")?
+                .clone(),
+        };
         let m = s
             .saved
             .data
@@ -996,6 +1059,21 @@ impl Workspace {
         let mut peers = s.peers(&a, &plan, &origin)?;
         for peer in &mut peers {
             peer.system = self.role(&peer.agent)?;
+            if !plan.review_last
+                && a.scene == Scene::Standard
+                && let Some(files) = FileTools::bind(self, &s.saved.data, &peer.agent, false)
+            {
+                // Ordinary branches get their own file grants, never the leader's
+                // plugins. Only explicit one-off permission adds external tools.
+                let execution = peer
+                    .execution
+                    .get_or_insert_with(|| crate::runtime::PeerTools {
+                        connections: Connections::default(),
+                        packages: vec![],
+                        files: None,
+                    });
+                execution.files = Some(files);
+            }
         }
         let delivery = if plan.deliver {
             Some(s.destination(&a, &origin)?)
@@ -1030,7 +1108,7 @@ impl Workspace {
                 .learning
                 .get(&agent)
                 .is_some_and(|p| p.summary().paused);
-            self.files(&agent)?
+            self.files(&a)?
                 .attach_personal(&mut system, &mut desk, memory)?;
         }
         let bootstrap = if !isolated
@@ -1038,7 +1116,7 @@ impl Workspace {
             && !text.trim_start().starts_with('/')
             && !s.bootstrapping.contains(&agent)
         {
-            self.files(&agent)?.first_turn(&mut system)?
+            self.files(&a)?.first_turn(&mut system)?
         } else {
             None
         };
@@ -1080,7 +1158,7 @@ impl Workspace {
             }
         }
         if !incoming {
-            s.saved.check_command(&a, &desk, &packages, &text)?
+            s.saved.check_command(&a, &desk, &packages, &plan)?
         }
         if fresh {
             let mut data = s.saved.data.clone();
@@ -1089,9 +1167,7 @@ impl Workspace {
                     .desk_mut(&agent, model)
                     .schedules
                     .iter_mut()
-                    .find(|t| {
-                        t.id == *token && t.enabled && t.plan == plan && t.next <= jobs::now()
-                    })
+                    .find(|t| t.id == *token && t.plan == plan && t.due(jobs::now()))
                     .ok_or("计划已变更")?;
                 entry.claim(&room, jobs::now())?;
             }
@@ -1115,7 +1191,11 @@ impl Workspace {
                     turns: vec![],
                 },
             );
-            if !incoming && let Some(c) = &delivery {
+            // An interrupted review must not leave a recoverable delivery behind.
+            if !incoming
+                && !plan.review_last
+                && let Some(c) = &delivery
+            {
                 self.prepare_delivery(c, &room)?;
             }
             if let Err(error) = self.commit(&mut s, data) {
@@ -1136,6 +1216,8 @@ impl Workspace {
                 })?;
             }
         }
+        let interactive = matches!(origin, Origin::Manual(_) | Origin::Retry(..) | Origin::Chat);
+        let file_tools = FileTools::bind(self, &s.saved.data, &a, interactive);
         let (session, mut job) = Session::create(
             a,
             m.clone(),
@@ -1146,6 +1228,7 @@ impl Workspace {
             self.market.clone(),
         );
         if !incoming
+            && !matches!(origin, Origin::Scheduled(..))
             && let Ok(other) = s.model(&m.fallback)
             && (!other.needs_key || s.keys.contains_key(&other.id))
             && !other.gateway()
@@ -1167,8 +1250,10 @@ impl Workspace {
         if let Some((index, branches)) = reuse {
             job.resume_team(index, branches);
         }
+        job.set_review(plan.review_last);
         job.peers = peers;
-        job.interactive = matches!(origin, Origin::Manual(_) | Origin::Retry(..) | Origin::Chat);
+        job.interactive = interactive;
+        job.file_tools = file_tools;
         job.evolution = worker.map(|w| (w, room.clone()));
         if !incoming && !isolated {
             job.learning = s.saved.learning.entry(agent.clone()).or_default().begin();
@@ -1183,6 +1268,24 @@ impl Workspace {
             let mut turn = job.run().await;
             let mut send = None;
             if let Ok(mut s) = host.lock() {
+                let mut delivery = delivery;
+                if turn.review_last
+                    && let Some(c) = &delivery
+                {
+                    // Only a PASS completes the last branch. Reserve under the same
+                    // lock as disconnect so a cancelled channel cannot be recreated.
+                    if *c.cancel.borrow()
+                        || turn
+                            .consulted
+                            .last()
+                            .is_none_or(|b| b.status != BranchStatus::Completed)
+                    {
+                        delivery = None;
+                    } else if let Err(error) = host.prepare_delivery(c, &id) {
+                        turn.error = error;
+                        delivery = None;
+                    }
+                }
                 if let Origin::Scheduled(ref model, ref token) = origin
                     && let Some(t) = s
                         .saved

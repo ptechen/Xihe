@@ -83,6 +83,63 @@ async fn json_response(request: reqwest::RequestBuilder) -> Result<Value> {
 }
 
 impl Channel {
+    // Owner-initiated iLink binding only. Tokens go to the local confirmation form.
+    pub(in crate::workspace) async fn wechat_bind(code: &str, pin: &str) -> Result<Value> {
+        if code.len() > 4096 || pin.len() > 12 || !pin.bytes().all(|c| c.is_ascii_digit()) {
+            return Err("微信验证码无效".into());
+        }
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(35))
+            .build()
+            .map_err(|_| "消息客户端不可用")?;
+        if code.is_empty() {
+            let reply = json_response(
+                client
+                    .post(format!("{WEIXIN}/get_bot_qrcode?bot_type=3"))
+                    .json(&json!({"local_token_list":[]})),
+            )
+            .await?;
+            let qr = reply["qrcode"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 4096)
+                .ok_or("无法获取绑定码")?;
+            let content = reply["qrcode_img_content"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 2048)
+                .ok_or("无法显示绑定码")?;
+            return Ok(json!({"code":qr,"content":content}));
+        }
+        let mut poll = client
+            .get(format!("{WEIXIN}/get_qrcode_status"))
+            .query(&[("qrcode", code)]);
+        if !pin.is_empty() {
+            poll = poll.query(&[("verify_code", pin)])
+        }
+        Self::binding_status(json_response(poll).await?)
+    }
+    fn binding_status(reply: Value) -> Result<Value> {
+        match reply["status"].as_str().unwrap_or("") {
+            "wait" | "scaned" => Ok(json!({"waiting":true})),
+            s if s.contains("need_verifycode") => Ok(json!({"pin":true})),
+            "confirmed" => {
+                if reply["baseurl"]
+                    .as_str()
+                    .is_some_and(|url| url.trim_end_matches('/') != "https://ilinkai.weixin.qq.com")
+                {
+                    return Err("该账号需要其他服务地址，请手动连接".into());
+                }
+                let user = reply["ilink_user_id"].as_str().unwrap_or_default();
+                let secret = reply["bot_token"].as_str().unwrap_or_default();
+                if !valid("weixin", secret, user) || secret.len() > 2048 {
+                    return Err("绑定信息无效".into());
+                }
+                Ok(json!({"user":user,"token":secret}))
+            }
+            _ => Err("绑定已失效或需要其他验证，请重新扫码或手动连接".into()),
+        }
+    }
     fn endpoint(&self, base: &'static str) -> &str {
         #[cfg(test)]
         if let Some(url) = self.session.endpoint.as_deref() {
@@ -146,13 +203,20 @@ impl Channel {
             {
                 return None;
             }
-            let message = item["item_list"]
-                .as_array()?
-                .iter()
-                .find(|v| v["type"] == 1)?;
+            let items = item["item_list"].as_array()?;
+            let body = if let Some(m) = items.iter().find(|v| v["type"] == 1) {
+                m["text_item"]["text"].as_str()?.trim().to_owned()
+            } else {
+                let voice = items.iter().find(|v| v["type"] == 3)?;
+                let transcript = voice["voice_item"]["text"].as_str()?.trim();
+                if transcript.is_empty() {
+                    return None;
+                }
+                format!("[语音] {transcript}")
+            };
             Text {
                 id: item["message_id"].as_u64()?.to_string(),
-                body: message["text_item"]["text"].as_str()?.trim().to_owned(),
+                body,
                 topic: String::new(),
                 context: item["context_token"].as_str()?.to_owned(),
             }
@@ -161,7 +225,7 @@ impl Channel {
             if item["chat_id"] != chat
                 || item["sender"]["id"] != user
                 || item["sender"]["sender_type"] != "user"
-                || item["msg_type"] != "text"
+                || !matches!(item["msg_type"].as_str(), Some("text" | "post"))
                 || item["deleted"] == true
                 || item["create_time"].as_str()?.parse::<u64>().ok()? < after
             {
@@ -170,7 +234,11 @@ impl Channel {
             let body: Value = serde_json::from_str(item["body"]["content"].as_str()?).ok()?;
             Text {
                 id: item["message_id"].as_str()?.to_owned(),
-                body: body["text"].as_str()?.trim().to_owned(),
+                body: if item["msg_type"] == "text" {
+                    body["text"].as_str()?.trim().to_owned()
+                } else {
+                    Self::post_text(&body)?
+                },
                 topic: item["thread_id"].as_str().unwrap_or_default().into(),
                 context: String::new(),
             }
@@ -180,6 +248,93 @@ impl Channel {
             && !msg.id.is_empty()
             && msg.id.len() < 256)
             .then_some(msg)
+    }
+    fn post_text(body: &Value) -> Option<String> {
+        let post = body
+            .get("zh_cn")
+            .or_else(|| body.get("en_us"))
+            .unwrap_or(body);
+        let mut text = post["title"].as_str().unwrap_or("").to_owned();
+        for line in post["content"].as_array()? {
+            text.push('\n');
+            for part in line.as_array()? {
+                if matches!(part["tag"].as_str(), Some("text" | "a" | "md")) {
+                    text.push_str(part["text"].as_str().unwrap_or_default());
+                }
+            }
+        }
+        // Formatting, link labels and transcriptions cannot become approval commands.
+        (!text.trim().is_empty()).then(|| format!("[飞书] {}", text.trim()))
+    }
+    // Only the sender's own attachment in the quoted message can supply source data.
+    async fn file_task(&self, item: &Value, command: &str) -> Result<String> {
+        let invalid = "请回复同一会话内本人发送的 UTF-8 文本文件";
+        let safe = |s: &str| {
+            !s.is_empty()
+                && s.len() < 256
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        };
+        let id = item["parent_id"]
+            .as_str()
+            .filter(|s| safe(s))
+            .ok_or(invalid)?;
+        let question = command.strip_prefix("/file").unwrap_or("").trim();
+        if question.is_empty() || question.len() > 8192 || question.contains(['\r', '\n']) {
+            return Err(invalid.into());
+        }
+        let token = self.tenant().await?;
+        let url = format!("{}/im/v1/messages/{id}", self.endpoint(FEISHU));
+        let data = json_response(self.http.get(&url).bearer_auth(&token)).await?;
+        let file = &data["data"]["items"][0];
+        let (chat, user) = self.address.split_once(':').ok_or(invalid)?;
+        if file["message_id"] != id
+            || file["chat_id"] != chat
+            || file["sender"]["id"] != user
+            || file["sender"]["sender_type"] != "user"
+            || file["deleted"] == true
+            || file["msg_type"] != "file"
+            || file["thread_id"].as_str().unwrap_or_default()
+                != item["thread_id"].as_str().unwrap_or_default()
+        {
+            return Err(invalid.into());
+        }
+        let body: Value = serde_json::from_str(file["body"]["content"].as_str().ok_or(invalid)?)
+            .map_err(|_| invalid)?;
+        let key = body["file_key"]
+            .as_str()
+            .filter(|s| safe(s))
+            .ok_or(invalid)?;
+        let name = body["file_name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !matches!(
+            name.rsplit_once('.').map(|p| p.1),
+            Some("txt" | "md" | "json" | "csv" | "tsv" | "log")
+        ) {
+            return Err(invalid.into());
+        }
+        let mut r = self
+            .http
+            .get(format!("{url}/resources/{key}?type=file"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|_| invalid)?;
+        let mut buf = Vec::new();
+        while let Some(chunk) = r.chunk().await.map_err(|_| invalid)? {
+            if buf.len() + chunk.len() > 65536 {
+                return Err(invalid.into());
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        let source = std::str::from_utf8(&buf).map_err(|_| invalid)?;
+        if source.trim().is_empty() || source.contains('\0') {
+            return Err(invalid.into());
+        }
+        Ok(format!("/task {question}\n{source}"))
     }
     async fn fetch(&self, cursor: &mut String, after: u64) -> Result<Vec<Value>> {
         if self.info.service == "weixin" {
@@ -312,7 +467,31 @@ impl Channel {
                         if wx && let Ok(mut context) = self.session.context.lock() {
                             *context = msg.context;
                         }
-                        if host.receive(&self, &msg.id, &msg.body, &msg.topic).is_err() {
+                        let received = if !wx && msg.body.split_whitespace().next() == Some("/file")
+                        {
+                            use rusqlite::OptionalExtension;
+                            let grant=host.query(|db|db.query_row("SELECT token FROM grants WHERE route=?1 AND NOT EXISTS(SELECT 1 FROM inbound WHERE route=?1 AND event=?2)",rusqlite::params![self.id,msg.id],|r|r.get::<_,String>(0)).optional());
+                            match grant {
+                                Ok(Some(token)) => {
+                                    let body = self
+                                        .file_task(&item, &msg.body)
+                                        .await
+                                        .unwrap_or_else(|_| "/file".into());
+                                    host.receive_bound(
+                                        &self,
+                                        &msg.id,
+                                        &body,
+                                        &msg.topic,
+                                        Some(&token),
+                                    )
+                                }
+                                Ok(None) => host.receive(&self, &msg.id, "/file", &msg.topic),
+                                Err(e) => Err(e),
+                            }
+                        } else {
+                            host.receive(&self, &msg.id, &msg.body, &msg.topic)
+                        };
+                        if received.is_err() {
                             committed = false;
                             break;
                         }
@@ -391,6 +570,8 @@ async fn local_protocol_round_trip() {
                 "create_time":"42","msg_type":"text","body":{"content":"{\"text\":\"ping\"}"}}]}}),
             json!({"code":0,"data":{"message_id":"success"}}),
             json!({"code":0,"data":{"message_id":"thread-reply"}}),
+            json!({"code":0,"data":{"items":[{"message_id":"om_file","chat_id":"oc_chat","sender":{"id":"ou_user","sender_type":"user"},"msg_type":"file","body":{"content":"{\"file_name\":\"data.csv\",\"file_key\":\"file_mock\"}"}}]}}),
+            json!([1, 2]),
         ] {
             let (socket, _) = mock.accept().await.unwrap();
             let mut reader = BufReader::new(socket);
@@ -413,7 +594,7 @@ async fn local_protocol_round_trip() {
                 lines,
                 serde_json::from_slice::<Value>(&data).unwrap_or_default(),
             ));
-            let payload = reply.to_string();
+            let payload = format!("{reply}\t \r\n");
             reader.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",payload.len(),payload).as_bytes()).await.unwrap();
         }
         captured
@@ -449,6 +630,17 @@ async fn local_protocol_round_trip() {
             c.send_text("thread".into(), "stable", Some("om_test"))
                 .await
                 .unwrap();
+            assert_eq!(
+                c.file_task(&json!({"parent_id":"om_file"}), "/file 核对")
+                    .await
+                    .unwrap(),
+                "/task 核对\n[1,2]\t \r\n"
+            );
+            assert!(
+                c.file_task(&json!({"parent_id":"../invalid"}), "/file 核对")
+                    .await
+                    .is_err()
+            );
         }
     }
     let data = job.await.unwrap();
@@ -468,4 +660,22 @@ async fn local_protocol_round_trip() {
     assert!(data[5].0.starts_with("POST /im/v1/messages/om_test/reply "));
     assert_eq!(data[5].1["reply_in_thread"], true);
     assert_eq!(data[5].1["uuid"], "stable");
+    assert!(
+        data[7]
+            .0
+            .starts_with("GET /im/v1/messages/om_file/resources/file_mock?type=file ")
+    );
+}
+
+#[test]
+fn binding_and_rich_messages_keep_authority_separate() {
+    assert!(Channel::binding_status(json!({"status":"confirmed","ilink_user_id":"u@im.wechat","bot_token":"secret-test-123","baseurl":"https://other.example"})).is_err());
+    assert_eq!(
+        Channel::binding_status(json!({"status":"confirmed_but_need_verifycode"})).unwrap()["pin"],
+        true
+    );
+    let post =
+        Channel::post_text(&json!({"zh_cn":{"content":[[{"tag":"text","text":"/approve id 1"}]]}}))
+            .unwrap();
+    assert_eq!(post, "[飞书] /approve id 1");
 }

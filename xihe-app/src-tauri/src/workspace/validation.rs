@@ -157,10 +157,12 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
     let plan = Plan {
         text: "检查项目".into(),
         peers: vec!["peer:m".into()],
+        review_last: false,
         execute_peers: false,
         deliver: false,
     };
     host.dispatch(desk(DeskAction::Schedule {
+        watch: None,
         plan,
         delay: 1,
         calendar: None,
@@ -171,6 +173,12 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
     {
         let mut s = host.lock().unwrap();
         s.saved.data.desks[0].schedules[0].next = 0;
+        let mut other = s.saved.data.models[0].clone();
+        other.id = "other".into();
+        other.name = "wrong".into();
+        s.saved.data.models.push(other);
+        s.saved.data.agents[0].model = "other".into();
+        s.saved.data.agents[1].model = "other".into();
         host.store(&s.saved).unwrap();
     }
     drop(host);
@@ -195,6 +203,7 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
     let run = snap.data.rooms[0].task.as_ref().unwrap();
     assert!(run.scheduled);
     assert_eq!(run.model, "m");
+    assert_eq!(calls[0]["model"], "demo");
     assert!(run.started > 0);
     let turn = &snap.data.rooms[0].turns[0];
     assert_eq!(turn.consulted[0].assignment, "检查交付物");
@@ -217,6 +226,117 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
 }
 
 #[tokio::test]
+async fn legacy_pins_do_not_reactivate_switched_peers_or_device_grants() {
+    let (dir, _) = fixture(vec![]).await;
+    let host = open(&dir);
+    for peers in [vec!["peer:m".into()], vec![]] {
+        host.dispatch(desk(DeskAction::Schedule {
+            plan: Plan {
+                text: "核对".into(),
+                peers,
+                ..Default::default()
+            },
+            watch: None,
+            calendar: None,
+            delay: 1,
+            minutes: 10,
+        }))
+        .await
+        .unwrap();
+    }
+    {
+        let mut s = host.lock().unwrap();
+        s.saved.pinned_schedules = false;
+        let data = &mut s.saved.data;
+        let mut other = data.models[0].clone();
+        other.id = "other".into();
+        data.models.push(other);
+        data.agents[1].model = "other".into();
+        let mut orphan = data.desks[0].schedules[1].clone();
+        orphan.id = Uuid::new_v4().to_string();
+        data.desk_mut("peer", "m").schedules.push(orphan);
+        host.store(&s.saved).unwrap();
+    }
+    host.query(|db| db.execute_batch(
+        "INSERT INTO grants VALUES ('device:old','old','peer','m'),('device:keep','keep','main','m');
+         INSERT INTO permissions VALUES ('old','default','default');"
+    )).unwrap();
+    drop(host);
+
+    let host = open(&dir);
+    assert_eq!(host.mail_snapshot().unwrap().0.len(), 1);
+    assert_eq!(host.mail_snapshot().unwrap().0[0].route, "device:keep");
+    assert_eq!(
+        host.query(
+            |db| db.query_row("SELECT count(*) FROM permissions", [], |r| r
+                .get::<_, i64>(0))
+        )
+        .unwrap(),
+        0
+    );
+    {
+        let mut s = host.lock().unwrap();
+        assert!(s.saved.pinned_schedules);
+        let data = &mut s.saved.data;
+        let plans = &data.desk("main", "m").unwrap().schedules;
+        assert!(!plans[0].enabled && plans[0].status.starts_with("已暂停"));
+        assert!(plans[1].enabled);
+        assert!(!data.desk("peer", "m").unwrap().schedules[0].enabled);
+        data.agents[0].model = "other".into();
+        host.store(&s.saved).unwrap();
+    }
+    drop(host);
+
+    // Switching chat models after migration leaves intentional pins intact.
+    let host = open(&dir);
+    assert!(
+        host.lock()
+            .unwrap()
+            .saved
+            .data
+            .desk("main", "m")
+            .unwrap()
+            .schedules[1]
+            .enabled
+    );
+    assert_eq!(host.mail_snapshot().unwrap().0[0].route, "device:keep");
+}
+
+#[test]
+fn catch_up_distinguishes_paused_repeats_from_claimed_one_shots() {
+    let mut d = Desk::default();
+    d.apply(DeskAction::Schedule {
+        plan: Plan::default(),
+        watch: None,
+        calendar: None,
+        delay: 1,
+        minutes: 10,
+    })
+    .unwrap();
+    let id = d.schedules[0].id.clone();
+    let manage = |run_now| DeskAction::Manage {
+        id: id.clone(),
+        delete: false,
+        run_now,
+        confirmed_destination: None,
+    };
+    d.schedules[0].status = "已完成".into();
+    d.apply(manage(false)).unwrap();
+    assert!(d.schedules[0].can_run_now());
+    d.schedules[0].status = "已完成".into(); // Older paused repeat.
+    d.apply(manage(true)).unwrap();
+    assert!(d.schedules[0].enabled && d.schedules[0].next <= jobs::now());
+    assert!(d.apply(manage(true)).is_err());
+    d.schedules[0].minutes = 0;
+    d.schedules[0].claim("room", jobs::now()).unwrap();
+    assert!(d.apply(manage(true)).is_err());
+    d.schedules[0].status = "已完成".into();
+    assert!(d.apply(manage(true)).is_err());
+    d.schedules[0].status = "执行失败".into();
+    assert!(d.schedules[0].can_run_now());
+}
+
+#[tokio::test]
 async fn channel_secrets_are_ephemeral_and_new_recipient_requires_approval() {
     let (dir, _) = fixture(vec![]).await;
     let host = open(&dir);
@@ -231,6 +351,7 @@ async fn channel_secrets_are_ephemeral_and_new_recipient_requires_approval() {
     let info = host.dispatch(connect(secret)).await.unwrap();
     assert!(!info.to_string().contains("example-token"));
     host.dispatch(desk(DeskAction::Schedule {
+        watch: None,
         plan: Plan {
             text: "消息测试".into(),
             deliver: true,
@@ -243,12 +364,62 @@ async fn channel_secrets_are_ephemeral_and_new_recipient_requires_approval() {
     .await
     .unwrap();
     host.dispatch(connect(&format!("{secret}2"))).await.unwrap();
-    {
-        let s = host.lock().unwrap();
+    let (id, original, replacement) = {
+        let mut s = host.lock().unwrap();
         let saved = &s.saved.data;
         let task = &saved.desks[0].schedules[0];
         let origin = Origin::Scheduled("m".into(), task.id.clone());
         assert!(s.destination(&saved.agents[0], &origin).is_err());
+        let ids = (
+            task.id.clone(),
+            task.destination.clone(),
+            s.channels.keys().next().unwrap().clone(),
+        );
+        let mut other = saved.models[0].clone();
+        other.id = "other".into();
+        s.saved.data.models.push(other);
+        s.saved.data.agents[0].model = "other".into();
+        ids
+    };
+    host.dispatch(Request::Channel {
+        agent: "main".into(),
+        model: "other".into(),
+        service: "feishu".into(),
+        secret: format!("{secret}3"),
+        chat: String::new(),
+    })
+    .await
+    .unwrap();
+    let other = host
+        .lock()
+        .unwrap()
+        .channels
+        .values()
+        .find(|c| c.info.model == "other")
+        .unwrap()
+        .id
+        .clone();
+    let manage = |confirmed_destination, run_now| {
+        desk(DeskAction::Manage {
+            id: id.clone(),
+            delete: false,
+            run_now,
+            confirmed_destination,
+        })
+    };
+    for run_now in [false, true] {
+        host.dispatch(manage(None, false)).await.unwrap();
+        for target in [None, Some(original.clone()), Some(other.clone())] {
+            assert!(host.dispatch(manage(target, run_now)).await.is_err());
+            assert!(!host.lock().unwrap().saved.data.desks[0].schedules[0].enabled);
+        }
+        host.dispatch(manage(Some(replacement.clone()), run_now))
+            .await
+            .unwrap();
+        let s = host.lock().unwrap();
+        let task = &s.saved.data.desks[0].schedules[0];
+        assert!(task.enabled);
+        assert_eq!(task.destination, replacement);
     }
     assert!(
         !fs::read_to_string(dir.path().join("library.json"))
@@ -415,6 +586,7 @@ async fn paired_evaluation_excludes_labels_and_does_not_train() {
             agent: "main".into(),
             model: "m".into(),
             items: vec![Case {
+                rule: "exact".into(),
                 question: "代号".into(),
                 answer: "正确".into(),
             }],
@@ -459,7 +631,13 @@ async fn mcp_unavailable_service_does_not_stop_chat_or_leak_headers() {
     let room = send_and_wait(&host, "main", "你好").await;
     let requests = requests.await.unwrap();
     assert!(!requests[0].to_string().contains("test-credential"));
-    assert!(requests[0]["tools"].is_null() || requests[0]["tools"] == json!([]));
+    let tools = requests[0]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 8);
+    assert!(
+        !tools
+            .iter()
+            .any(|t| t["function"]["name"].as_str().unwrap().starts_with("mcp_"))
+    );
     let snapshot: Snapshot = serde_json::from_value(host.snapshot().unwrap()).unwrap();
     let turn = &snapshot
         .data
@@ -585,6 +763,7 @@ async fn new_agents_get_an_editable_workspace_without_a_model() {
         .dispatch(Request::SaveAgent {
             agent: Agent {
                 name: "小助手".into(),
+                english_name: "Little Helper".into(),
                 ..Default::default()
             },
         })
@@ -595,13 +774,13 @@ async fn new_agents_get_an_editable_workspace_without_a_model() {
         agent: agent.into(),
         file: file.into(),
     };
-    for agent in ["main", id] {
+    for (agent, folder) in [("main", "main"), (id, "little-helper")] {
         let doc = host.dispatch(read(agent, "BOOTSTRAP.md")).await.unwrap();
         assert!(!doc["body"].as_str().unwrap().is_empty());
         assert!(
             dir.path()
                 .join("agents")
-                .join(agent)
+                .join(folder)
                 .join("memory")
                 .is_dir()
         );
@@ -721,7 +900,9 @@ async fn incoming_and_peer_roles_exclude_private_documents() {
 fn journal_recall_is_bounded_and_a_new_bootstrap_survives_an_inflight_reply() {
     let dir = tempfile::tempdir().unwrap();
     let host = open(&dir);
-    let files = host.files("main").unwrap();
+    let files = host
+        .files(&host.lock().unwrap().saved.data.agents[0])
+        .unwrap();
     let mut prompt = String::new();
     let today = chrono::Local::now().date_naive();
     for age in [0, 13, 14, 365] {
@@ -1085,4 +1266,448 @@ async fn image_chat_isolated_and_retained() {
     assert_eq!(turn.media[0].mime, "image/png");
     assert_eq!(turn.answer, "seen");
     assert!(turn.experience.is_none());
+}
+
+#[tokio::test]
+async fn watched_file_matches_once_survives_restart_and_pauses_on_failure() {
+    let (dir, server) = fixture(vec!["已处理"]).await;
+    let path = dir.path().join("source.txt");
+    let host = open(&dir);
+    host.dispatch(desk(DeskAction::Schedule {
+        watch: Some(Watch {
+            source: path.to_string_lossy().into(),
+            contains: "READY".into(),
+            ready: true,
+            ..Default::default()
+        }),
+        plan: Plan {
+            text: "提醒我".into(),
+            ..Default::default()
+        },
+        calendar: None,
+        delay: 1,
+        minutes: 1,
+    }))
+    .await
+    .unwrap();
+    let due = |host: &Workspace| host.lock().unwrap().saved.data.desks[0].schedules[0].next = 0;
+    for value in ["READY", "READY", "not yet"] {
+        fs::write(&path, value).unwrap();
+        due(&host);
+        host.tick().unwrap();
+        host.observe_due().await.unwrap();
+        host.tick().unwrap();
+        assert!(host.lock().unwrap().saved.data.rooms.is_empty());
+    }
+    fs::write(&path, "READY private-marker").unwrap();
+    due(&host);
+    host.observe_due().await.unwrap();
+    host.lock().unwrap().saved.data.models[0].needs_key = true;
+    host.tick().unwrap();
+    let id = {
+        let s = host.lock().unwrap();
+        let task = &s.saved.data.desks[0].schedules[0];
+        assert!(!task.enabled && task.watch.as_ref().unwrap().ready);
+        task.id.clone()
+    };
+    drop(host);
+    let host = open(&dir);
+    host.lock()
+        .unwrap()
+        .keys
+        .insert("m".into(), "fixture".into());
+    host.dispatch(desk(DeskAction::Manage {
+        id,
+        delete: false,
+        run_now: false,
+        confirmed_destination: None,
+    }))
+    .await
+    .unwrap();
+    host.observe_due().await.unwrap();
+    host.tick().unwrap();
+    host.tick().unwrap();
+    let room = host.lock().unwrap().saved.data.desks[0].schedules[0]
+        .last_room
+        .clone();
+    assert_eq!(wait_for_room(&host, &room).await.answer, "已处理");
+    assert!(
+        !server.await.unwrap()[0]
+            .to_string()
+            .contains("private-marker")
+    );
+    due(&host);
+    host.observe_due().await.unwrap();
+    host.tick().unwrap();
+    assert_eq!(host.lock().unwrap().saved.data.rooms.len(), 1);
+    fs::remove_file(&path).unwrap();
+    for _ in 0..3 {
+        due(&host);
+        host.observe_due().await.unwrap()
+    }
+    let s = host.lock().unwrap();
+    let task = &s.saved.data.desks[0].schedules[0];
+    assert!(!task.enabled && task.status.starts_with("已暂停"));
+}
+
+#[tokio::test]
+async fn event_trigger_is_scoped_and_deduplicated() {
+    let (dir, server) = fixture(vec!["完成"]).await;
+    let host = open(&dir);
+    host.dispatch(desk(DeskAction::Schedule {
+        watch: Some(Watch {
+            source: "event:build".into(),
+            ..Default::default()
+        }),
+        plan: Plan {
+            text: "检查状态".into(),
+            ..Default::default()
+        },
+        calendar: None,
+        delay: 1,
+        minutes: 1,
+    }))
+    .await
+    .unwrap();
+    host.tick().unwrap();
+    assert!(host.lock().unwrap().saved.data.rooms.is_empty());
+    host.hook("main".into(), "m".into(), true).await.unwrap();
+    let route: String = host
+        .query(|db| {
+            db.query_row(
+                "SELECT route FROM grants WHERE route LIKE 'hook:%'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert!(host.trigger(&route, "one", "wrong").is_err());
+    host.trigger(&route, "one", "build").unwrap();
+    assert!(host.trigger(&route, "two", "build").is_err());
+    let task = || host.lock().unwrap().saved.data.desks[0].schedules[0].clone();
+    let toggle = desk(DeskAction::Manage {
+        id: task().id,
+        delete: false,
+        run_now: false,
+        confirmed_destination: None,
+    });
+    host.dispatch(toggle.clone()).await.unwrap();
+    host.dispatch(toggle.clone()).await.unwrap();
+    assert!(task().due(jobs::now()));
+    host.tick().unwrap();
+    assert!(
+        host.trigger(&route, "one", "build")
+            .unwrap()
+            .contains("重复")
+    );
+    let deadline = task().next;
+    assert!(!task().watch.unwrap().ready);
+    host.trigger(&route, "two", "build").unwrap();
+    host.dispatch(toggle.clone()).await.unwrap();
+    host.dispatch(toggle).await.unwrap();
+    let pending = task();
+    assert_eq!(pending.next, deadline);
+    assert!(!pending.due(deadline - 1) && pending.due(deadline));
+    host.hook("main".into(), "m".into(), false).await.unwrap();
+    assert!(host.trigger(&route, "three", "build").is_err());
+    let room = host.lock().unwrap().saved.data.desks[0].schedules[0]
+        .last_room
+        .clone();
+    assert_eq!(wait_for_room(&host, &room).await.answer, "完成");
+    assert_eq!(server.await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn only_passed_reviews_leave_a_delivery_to_send_or_recover() {
+    let (dir, server) = fixture(vec![
+        r#"["收集"]"#,
+        "资料",
+        "证据不足",
+        r#"["收集"]"#,
+        "资料",
+        "PASS\n已核实",
+        "汇总完成",
+    ])
+    .await;
+    let host = open(&dir);
+    let channel = Channel::new(
+        "main".into(),
+        "m".into(),
+        "webhook".into(),
+        "https://receiver.invalid/results".into(),
+        String::new(),
+    )
+    .unwrap();
+    host.lock()
+        .unwrap()
+        .channels
+        .insert(channel.id.clone(), channel);
+    let saved = host
+        .dispatch(Request::SaveAgent {
+            agent: Agent {
+                name: "复核乙".into(),
+                model: "m".into(),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    let reviewer = format!("{}:m", saved["data"]["agents"][2]["id"].as_str().unwrap());
+    for passed in [false, true] {
+        let room = host
+            .dispatch(Request::RunTask {
+                agent: "main".into(),
+                model: "m".into(),
+                plan: Plan {
+                    text: "核对后投递".into(),
+                    peers: vec!["peer:m".into(), reviewer.clone()],
+                    review_last: true,
+                    deliver: true,
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        let room = room.as_str().unwrap();
+        let turn = wait_for_room(&host, room).await;
+        assert_eq!(turn.error.is_empty(), passed);
+        let deliveries = host.mail_snapshot().unwrap().1;
+        if passed {
+            assert_eq!(deliveries.len(), 1);
+            assert_eq!(deliveries[0].task, room);
+            assert_eq!(deliveries[0].status, "queued");
+        } else {
+            assert_eq!(turn.consulted.last().unwrap().status, BranchStatus::Failed);
+            assert!(deliveries.is_empty());
+        }
+    }
+    assert_eq!(server.await.unwrap().len(), 7);
+    drop(host);
+    let deliveries = open(&dir).mail_snapshot().unwrap().1;
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].status, "queued");
+}
+
+#[tokio::test]
+async fn required_review_receives_evidence_and_blocks_until_passed() {
+    let (dir, server) = fixture(vec![
+        r#"["搜集全部材料"]"#,
+        "branch-one-data",
+        "证据不足",
+        "PASS\n依据完整",
+        "汇总完成",
+    ])
+    .await;
+    let host = open(&dir);
+    let saved = host
+        .dispatch(Request::SaveAgent {
+            agent: Agent {
+                name: "复核乙".into(),
+                model: "m".into(),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    let key = format!("{}:m", saved["data"]["agents"][2]["id"].as_str().unwrap());
+    let room = host
+        .dispatch(Request::RunTask {
+            agent: "main".into(),
+            model: "m".into(),
+            plan: Plan {
+                text: "核对交付".into(),
+                peers: vec!["peer:m".into(), key],
+                review_last: true,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = wait_for_room(&host, &room).await;
+    assert!(first.review_last && first.retry_team && first.answer.is_empty());
+    assert_eq!(first.consulted[1].status, BranchStatus::Failed);
+    drop(host);
+    let host = open(&dir);
+    host.dispatch(Request::RetryTeam {
+        room: room.clone(),
+        index: 0,
+    })
+    .await
+    .unwrap();
+    let last = wait_for_room(&host, &room).await;
+    assert_eq!(last.answer, "汇总完成");
+    let requests = server.await.unwrap();
+    let planning: Value =
+        serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(planning["agents"], json!(["复核员"]));
+    assert!(requests[1].to_string().contains("搜集全部材料"));
+    assert!(requests[2].to_string().contains("branch-one-data"));
+    assert!(requests[3].to_string().contains("branch-one-data"));
+    assert!(requests[4].to_string().contains("依据完整"));
+}
+
+#[tokio::test]
+async fn missing_pinned_key_only_pauses_its_schedule() {
+    let (dir, server) = fixture(vec!["乙完成", "甲补跑"]).await;
+    let host = open(&dir);
+    host.dispatch(desk(DeskAction::Schedule {
+        watch: None,
+        plan: Plan {
+            text: "甲".into(),
+            ..Default::default()
+        },
+        calendar: None,
+        delay: 1,
+        minutes: 0,
+    }))
+    .await
+    .unwrap();
+    let id = {
+        let mut s = host.lock().unwrap();
+        let data = &mut s.saved.data;
+        let mut b = data.models[0].clone();
+        b.id = "other".into();
+        b.name = "second".into();
+        data.models.push(b);
+        data.models[0].needs_key = true;
+        data.agents[0].model = "other".into();
+        let mut t = data.desks[0].schedules[0].clone();
+        t.id = Uuid::new_v4().to_string();
+        t.plan.text = "乙".into();
+        t.next = 0;
+        data.desk_mut("main", "other").schedules.push(t);
+        data.desks[0].schedules[0].next = 0;
+        data.desks[0].schedules[0].id.clone()
+    };
+    host.tick().unwrap();
+    let room = {
+        let s = host.lock().unwrap();
+        let schedules = &s.saved.data.desks;
+        assert!(!schedules[0].schedules[0].enabled);
+        assert!(schedules[0].schedules[0].status.starts_with("已暂停"));
+        schedules[1].schedules[0].last_room.clone()
+    };
+    assert_eq!(wait_for_room(&host, &room).await.answer, "乙完成");
+    host.lock()
+        .unwrap()
+        .keys
+        .insert("m".into(), "fixture".into());
+    host.dispatch(desk(DeskAction::Manage {
+        id,
+        delete: false,
+        run_now: true,
+        confirmed_destination: None,
+    }))
+    .await
+    .unwrap();
+    host.tick().unwrap();
+    let room = host.lock().unwrap().saved.data.desks[0].schedules[0]
+        .last_room
+        .clone();
+    assert_eq!(wait_for_room(&host, &room).await.answer, "甲补跑");
+    let calls = server.await.unwrap();
+    assert_eq!(calls[0]["model"], "second");
+    assert_eq!(calls[1]["model"], "demo");
+}
+
+#[test]
+fn english_folders_preserve_legacy_documents_and_recover_interrupted_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders = dir.path().join("agents");
+    let id = Uuid::new_v4().to_string();
+    let legacy = folders.join(&id);
+    fs::create_dir_all(legacy.join("memory")).unwrap();
+    fs::write(legacy.join("memory/2025-03-01.md"), "旧日志").unwrap();
+    fs::create_dir_all(folders.join("content-editor")).unwrap();
+    fs::write(folders.join("content-editor/AGENTS.md"), "保留原目录").unwrap();
+    let path = dir.path().join("library.json");
+    let old = json!({"agents":[{"id":"main","name":"羲和助手"},{"id":id,"name":"Content Editor"}],
+        "rooms":[{"agent":id,"id":"old-room","title":"会话","turns":[]}]})
+    .to_string();
+    // Repeat with a stale manifest as if the app stopped right after rename.
+    for _ in 0..2 {
+        fs::write(&path, &old).unwrap();
+        let host = open(&dir);
+        let doc = host.read_document(&id, "memory/2025-03-01.md").unwrap();
+        assert!(doc.directory.ends_with("content-editor-2"));
+        assert_eq!(doc.body, "旧日志");
+        assert!(!legacy.exists());
+        assert_eq!(host.lock().unwrap().saved.data.rooms[0].agent, id);
+        assert_eq!(
+            fs::read_to_string(folders.join("content-editor/AGENTS.md")).unwrap(),
+            "保留原目录"
+        );
+    }
+    let host = open(&dir);
+    let mut agent = host.lock().unwrap().saved.data.agents[1].clone();
+    agent.name = "内容编辑".into();
+    agent.english_name.clear(); // A client that only edits the display name.
+    host.change(Request::SaveAgent {
+        agent: agent.clone(),
+    })
+    .unwrap();
+    assert!(folders.join("content-editor-2").is_dir());
+    for bad in ["main", "../outside", "a/b", "LPT1", "content-editor"] {
+        agent.english_name = bad.into();
+        assert!(
+            host.change(Request::SaveAgent {
+                agent: agent.clone()
+            })
+            .is_err()
+        );
+    }
+    agent.english_name = "News Editor".into();
+    host.change(Request::SaveAgent { agent }).unwrap();
+    assert!(!folders.join("content-editor-2").exists());
+    drop(host);
+    let host = open(&dir);
+    let doc = host.read_document(&id, "memory/2025-03-01.md").unwrap();
+    assert!(doc.directory.ends_with("news-editor"));
+    assert_eq!(doc.body, "旧日志");
+    assert_eq!(doc.name, "内容编辑");
+    assert_eq!(host.lock().unwrap().saved.data.rooms[0].agent, id);
+}
+
+#[test]
+fn duplicate_english_names_and_swapped_directories_never_share_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(&dir);
+    let add = |name: &str, english: &str| {
+        host.change(Request::SaveAgent {
+            agent: Agent {
+                name: name.into(),
+                english_name: english.into(),
+                ..Default::default()
+            },
+        })
+    };
+    add("校稿", "Proofreader").unwrap();
+    assert!(add("校对", "proofreader").is_err());
+    add("Proofreader", "").unwrap();
+    let agents = host.lock().unwrap().saved.data.agents.clone();
+    assert_eq!(agents[2].english_name, "proofreader-2");
+    host.save_document(&agents[1].id, "MEMORY.md", "", "专属记忆")
+        .unwrap();
+    let folders = dir.path().join("agents");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = fs::metadata(folders.join("proofreader"))
+            .unwrap()
+            .permissions();
+        assert_eq!(permissions.mode() & 0o077, 0);
+    }
+    fs::rename(folders.join("proofreader-2"), folders.join("backup")).unwrap();
+    fs::rename(folders.join("proofreader"), folders.join("proofreader-2")).unwrap();
+    assert!(host.read_document(&agents[2].id, "MEMORY.md").is_err());
+    assert!(
+        host.save_document(&agents[1].id, "MEMORY.md", "", "误写")
+            .is_err()
+    );
+    assert!(!folders.join("proofreader").exists());
+    drop(host);
+    assert!(Workspace::open(dir.path().into()).is_err());
 }

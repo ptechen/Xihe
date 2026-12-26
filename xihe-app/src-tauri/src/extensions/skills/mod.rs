@@ -1,5 +1,6 @@
 //! Installation pins and read-only access to the selected skill.
 mod execution;
+mod local;
 mod scripts;
 mod workflow;
 use super::*;
@@ -218,6 +219,9 @@ impl Market {
     }
 
     fn selected(&self, addon: &Addon, info: &SkillInfo) -> Result<Resources> {
+        if let Some(dir) = &addon.workspace_dir {
+            return self.local_resources(dir, addon, info);
+        }
         let root = self.package_root(addon.version_id())?;
         let dir = inside(&root, &info.folder)?;
         let files = self

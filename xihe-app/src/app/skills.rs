@@ -1,5 +1,38 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ExtensionCount {
+    pub enabled: usize,
+    pub total: usize,
+}
+
+pub(super) trait AgentExtensions {
+    fn workspace_count(&self, agent: &str) -> ExtensionCount;
+    fn extension_count(&self, agent: &Agent) -> ExtensionCount;
+}
+
+impl AgentExtensions for Snapshot {
+    fn workspace_count(&self, agent: &str) -> ExtensionCount {
+        let mut count = ExtensionCount::default();
+        // References are already counted in bindings. Invalid directories only carry diagnostics.
+        for skill in self.skill_folders.get(agent).into_iter().flatten() {
+            if skill.reference.is_none() && skill.can_toggle {
+                count.total += 1;
+                count.enabled += usize::from(skill.enabled);
+            }
+        }
+        count
+    }
+
+    fn extension_count(&self, agent: &Agent) -> ExtensionCount {
+        let local = self.workspace_count(&agent.id);
+        ExtensionCount {
+            enabled: agent.addons.len() + local.enabled,
+            total: agent.bindings.len() + local.total,
+        }
+    }
+}
+
 pub(super) fn version(addon: &Addon) -> String {
     let tag = if addon.info.version.is_empty() {
         tr(TextKey::LocalSnapshot)
@@ -406,4 +439,67 @@ pub(super) fn remove(ui: Ui, id: String, global: bool) -> AnyView {
     view!{<form on:submit=move|ev|{ev.prevent_default();ui.apply(request.clone())}>
         <p>{message}</p><button class="primary save" disabled=move||ui.pending.get()>{button}</button>
     </form>}.into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_counts_combine_bindings_and_local_skills_once_per_agent() {
+        let agent = Agent {
+            id: "rustcoder".into(),
+            addons: vec!["creator".into()],
+            bindings: [("creator".into(), AddonBinding::default())].into(),
+            ..Default::default()
+        };
+        let local = SkillFolder {
+            enabled: true,
+            can_toggle: true,
+            ..Default::default()
+        };
+        let mut snapshot = Snapshot::default();
+        snapshot.skill_folders.insert(
+            agent.id.clone(),
+            vec![
+                local.clone(),
+                local,
+                SkillFolder {
+                    enabled: true,
+                    reference: Some("creator".into()),
+                    ..Default::default()
+                },
+                SkillFolder {
+                    issue: "缺少 SKILL.md".into(),
+                    ..Default::default()
+                },
+            ],
+        );
+        assert_eq!(
+            snapshot.extension_count(&agent),
+            ExtensionCount {
+                enabled: 3,
+                total: 3
+            }
+        );
+        snapshot.skill_folders.get_mut(&agent.id).unwrap()[0].enabled = false;
+        assert_eq!(
+            snapshot.workspace_count(&agent.id),
+            ExtensionCount {
+                enabled: 1,
+                total: 2
+            }
+        );
+        assert_eq!(
+            snapshot.extension_count(&agent),
+            ExtensionCount {
+                enabled: 2,
+                total: 3
+            }
+        );
+        assert_eq!(
+            snapshot.extension_count(&Agent::default()),
+            ExtensionCount::default()
+        );
+    }
 }

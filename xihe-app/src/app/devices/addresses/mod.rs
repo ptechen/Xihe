@@ -266,6 +266,11 @@ impl Link {
                 <details class="mesh-network">
                     <summary>{tr(MeshNetwork)}</summary>
                     {self.diagnostics()}
+                    <button type="button" on:click=move|_|{
+                        let destination=self.endpoints.with_untracked(|rows|rows.iter().find(|r|matches!(r.scope,Scope::PublicV4|Scope::PublicV6|Scope::Relay)&&r.primary().is_some()).map(Endpoint::key));
+                        if let Some(key)=destination{choice.set(key);self.ui.error.set(String::new())}
+                        else{self.ui.error.set(tr(NoCrossNet).into())}
+                    }>{tr(CrossNet)}</button>
                 {self.hosting()}
                 <form on:submit=move|e|{e.prevent_default();self.request(Action::Relay{address:relay.get_untracked().trim().into()})}>
                     <code>{move||self.state.with(|s|s.relay.clone())}</code>

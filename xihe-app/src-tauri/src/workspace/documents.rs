@@ -13,10 +13,11 @@ pub(super) trait AgentSetup {
 
 impl AgentSetup for Agent {
     fn initialize_workspace(&mut self, root: &Path, fresh: bool) -> Result<bool> {
-        let files = AgentWorkspace::open(root, &self.id).map_err(|e| e.to_string())?;
+        let files = AgentWorkspace::open(root, &self.english_name).map_err(|e| e.to_string())?;
         files
             .initialize(fresh)
             .map_err(|e| format!("无法初始化智能体工作空间，{e}"))?;
+        directories::ensure_work_folder(files.path())?;
         let Some(legacy) = &self.legacy_prompt else {
             return Ok(false);
         };
@@ -139,15 +140,16 @@ impl FirstTurn {
 }
 
 pub(super) trait AgentDocuments {
-    fn files(&self, id: &str) -> Result<AgentWorkspace>;
+    fn files(&self, agent: &Agent) -> Result<AgentWorkspace>;
     fn read_document(&self, id: &str, file: &str) -> Result<AgentDocument>;
     fn save_document(&self, id: &str, file: &str, previous: &str, body: &str) -> Result<()>;
     fn role(&self, agent: &Agent) -> Result<String>;
 }
 
 impl AgentDocuments for Workspace {
-    fn files(&self, id: &str) -> Result<AgentWorkspace> {
-        AgentWorkspace::open(&self.root, id).map_err(|e| e.to_string())
+    fn files(&self, agent: &Agent) -> Result<AgentWorkspace> {
+        directories::check_owner(&self.root, agent)?;
+        AgentWorkspace::open(&self.root, &agent.english_name).map_err(|e| e.to_string())
     }
 
     fn read_document(&self, id: &str, file: &str) -> Result<AgentDocument> {
@@ -159,7 +161,7 @@ impl AgentDocuments for Workspace {
             .iter()
             .find(|a| a.id == id)
             .ok_or("智能体已移除")?;
-        let files = self.files(id)?;
+        let files = self.files(agent)?;
         let today = Local::now().date_naive();
         let file = if file == "today" {
             WorkspaceFile::Daily(today)
@@ -179,17 +181,21 @@ impl AgentDocuments for Workspace {
 
     fn save_document(&self, id: &str, file: &str, previous: &str, body: &str) -> Result<()> {
         let s = self.lock()?;
-        if !s.saved.data.agents.iter().any(|a| a.id == id) {
-            return Err("智能体已移除".into());
-        }
+        let agent = s
+            .saved
+            .data
+            .agents
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or("智能体已移除")?;
         let file = file.parse::<WorkspaceFile>().map_err(|e| e.to_string())?;
-        self.files(id)?
+        self.files(agent)?
             .save(file, previous, body)
             .map_err(|e| e.to_string())
     }
 
     fn role(&self, agent: &Agent) -> Result<String> {
-        self.files(&agent.id)?
+        self.files(agent)?
             .role(&agent.name)
             .map_err(|e| e.to_string())
     }

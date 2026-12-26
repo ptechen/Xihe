@@ -46,7 +46,7 @@ The build script also creates `target/Xihe-macOS.zip`. On first launch, add a mo
 
 - Each [agent workspace](xihe-app/README.md#智能体工作空间) keeps editable Markdown files for identity, personality, instructions, user preferences, long-term memory and daily notes. The files stay with the agent across model changes.
 - [Devices](xihe-app/README.md#设备互联) supports mobile QR pairing with desktop approval, cross-device tasks and content sharing. The [xihe-p2p crate](crates/xihe-p2p) supports direct routes, VPN addresses and optional desktop relays.
-- The [Task Center](xihe-app/README.md#任务中心) manages background jobs, task recovery and collaboration. [Agent settings](xihe-app/README.md#智能体连接设置) cover tool permissions, WeChat iLink, Feishu and SSH devices.
+- The [Task Center](xihe-app/README.md#任务中心) supports model-pinned schedules, cross-model approvals, change monitors, sequential review and [local grading](xihe-app/README.md#本地验收与成长报告). [Agent settings](xihe-app/README.md#智能体连接设置) cover tool permissions, WeChat iLink, Feishu and SSH devices.
 - [Memory and Learning](xihe-app/README.md#记忆与学习) separates shared and model-specific memories and supports draft review, hybrid search and paired evaluations.
 - The [shared skill library](xihe-app/README.md#技能调用与版本管理) lets you import Hermes skills, bind, disable or remove skills per agent, and choose versions and tool permissions. Skills load on demand. Fixed scripts require approval for each run. You can publish skills from an agent’s Skills and Plugins tab, export them and roll back versions.
 

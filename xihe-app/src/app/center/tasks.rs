@@ -1,30 +1,118 @@
 use super::*;
 
-pub(super) fn schedules(ui: Ui, d: Desk) -> impl IntoView {
+trait ScheduleBindings {
+    fn model_label(&self, id: &str) -> String;
+    fn peer_label(&self, binding: &str) -> String;
+}
+
+impl ScheduleBindings for Library {
+    fn model_label(&self, id: &str) -> String {
+        self.models
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| format!("{} · {} · #{:.8}", m.name, m.base, m.id))
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn peer_label(&self, binding: &str) -> String {
+        let Some((agent, model)) = binding.split_once(':') else {
+            return binding.to_owned();
+        };
+        let name = self
+            .agents
+            .iter()
+            .find(|a| a.id == agent)
+            .map(Agent::display_name)
+            .unwrap_or_else(|| agent.to_owned());
+        format!("{name} · {}", self.model_label(model))
+    }
+}
+
+fn confirm_recipient(ui: Ui, owner: &str, model: &str, name: &str) -> Option<String> {
+    let Some(channel) = ui
+        .state
+        .with_untracked(|s| primary_channel(s, owner, model))
+    else {
+        ui.error
+            .set(format!("{name} · {}", tr(TextKey::ConnectChannelFirst)));
+        return None;
+    };
+    let prompt = format!(
+        "{}\n{name}\n{}",
+        tr(TextKey::ConfirmRecipient),
+        channel_label(&channel)
+    );
+    window()
+        .confirm_with_message(&prompt)
+        .unwrap_or(false)
+        .then_some(channel.id)
+}
+
+pub(super) fn schedules(ui: Ui) -> impl IntoView {
+    let a = ui.current();
+    let plans = ui.state.with(|s| {
+        s.data
+            .desks
+            .iter()
+            .filter(|d| d.agent == a.id)
+            .flat_map(|d| {
+                d.schedules.iter().cloned().map(|t| {
+                    let name = s.data.model_label(&d.model);
+                    let peers = t
+                        .plan
+                        .peers
+                        .iter()
+                        .enumerate()
+                        .map(|(i, binding)| {
+                            let role = if t.plan.review_last && i + 1 == t.plan.peers.len() {
+                                TextKey::Reviewer
+                            } else {
+                                TextKey::Collaborator
+                            };
+                            format!("{} · {}", tr(role), s.data.peer_label(binding))
+                        })
+                        .collect::<Vec<_>>();
+                    (d.model.clone(), name, peers, t)
+                })
+            })
+            .collect::<Vec<_>>()
+    });
     view! {
         <div class="desk-line"><div><h3>{icon("clock")}{tr(TextKey::TaskSchedules)}</h3>
             <p>{tr(TextKey::ScheduleScopeHint)}</p></div>
             </div>
-        {d.schedules.is_empty().then(||view!{<div class="desk-empty">{icon("bolt")}<h3>{tr(TextKey::NoSchedules)}</h3>
+        {plans.is_empty().then(||view!{<div class="desk-empty">{icon("bolt")}<h3>{tr(TextKey::NoSchedules)}</h3>
             <p>{tr(TextKey::CollaboratorHint)}</p></div>})}
-        {d.schedules.into_iter().map(|t|{
+        {plans.into_iter().map(|(model,name,peers,t)|{
+            let owner=a.id.clone(); let remove_model=model.clone();
             let id=t.id.clone();
             let room=t.last_room.clone();
             let next=if t.enabled {tr(FormatKey::NextRunSuffix(&i18n::local_time(t.next)))}else if t.repeats() && !t.is_paused() {tr(TextKey::SchedulingStoppedSuffix).into()}else{String::new()};
+            let catch_up=t.can_run_now();
+            let confirm=!t.enabled && t.plan.deliver;
+            let label=std::iter::once(&name).chain(&peers).map(String::as_str).collect::<Vec<_>>().join("\n");
+            let manage=move|run_now|{
+                let confirmed_destination=if confirm {
+                    let Some(target)=confirm_recipient(ui,&owner,&model,&label) else {return};
+                    Some(target)
+                } else {None};
+                ui.apply(Request::Desk{agent:owner.clone(),model:model.clone(),action:DeskAction::Manage{id:id.clone(),delete:false,run_now,confirmed_destination}})
+            };
+            let resume_now=manage.clone();
             let del=t.id;
             let repeat=if let Some(rule)=t.calendar{if rule.cron.is_empty(){format!("{} {:02}:{:02} {}",tr(if rule.weekdays{TextKey::CalendarWeekdays}else{TextKey::CalendarDaily}),rule.hour,rule.minute,rule.timezone)}else{format!("Cron · {} {}",rule.cron,rule.timezone)}}else if t.minutes>0{tr(FormatKey::EveryMinutes(t.minutes))}else{tr(TextKey::Once).into()};
-            view!{<section class="desk-entry"><small>{format!("{} · {}{}",repeat,i18n::message(&t.status),next)}</small>
+            view!{<section class="desk-entry"><small>{format!("{} · {} · {}{}",name,repeat,i18n::message(&t.status),next)}</small>
                 <p>{t.plan.text}</p>
+                {t.watch.map(|w|view!{<small>{format!("{} · {} {}",tr(TextKey::WatchSource),w.source,w.contains)}</small>})}
+                {t.plan.review_last.then(||view!{<small>{tr(TextKey::ReviewLast)}</small>})}
                 <small>{tr(FormatKey::Collaborators { count: t.plan.peers.len(), delivery: if t.plan.deliver{tr(TextKey::DeliverResultsSuffix)}else{""} })}</small>
+                {peers.into_iter().map(|peer|view!{<small>{peer}</small>}).collect_view()}
                 <div class="desk-buttons">
                     {(!room.is_empty()).then(||view!{<button on:click=move|_|ui.open(room.clone(),ui.agent.get_untracked())>{tr(TextKey::ViewChat)}</button>})}
-                    <button on:click=move|_|{
-                        if t.enabled || !t.plan.deliver || window().confirm_with_message(tr(TextKey::ConfirmRecipient)).unwrap_or(false){
-                            ui.desk(DeskAction::Manage{id:id.clone(),delete:false})
-                        }
-                    }>
+                    <button on:click=move|_|manage(false)>
                         {if t.enabled{tr(TextKey::PauseSchedule)}else if t.plan.deliver{tr(TextKey::ResumeWithDelivery)}else{tr(TextKey::ResumeSchedule)}}</button>
-                    <button on:click=move|_|ui.panel(Panel::Remove(del.clone()))>{tr(TextKey::DeleteSchedule)}</button></div></section>}
+                    {catch_up.then(||view!{<button on:click=move|_|resume_now(true)>{tr(TextKey::RunOnResume)}</button>})}
+                    <button on:click=move|_|ui.panel(Panel::Remove(del.clone(),remove_model.clone()))>{tr(TextKey::DeleteSchedule)}</button></div></section>}
         }).collect_view()}
     }
 }
@@ -148,6 +236,31 @@ pub(super) fn session(ui: Ui, run: Run) -> impl IntoView {
 mod tests {
     use super::*;
     #[test]
+    fn schedule_uses_the_saved_peer_connection_after_a_switch() {
+        let data = Library {
+            agents: vec![Agent {
+                id: "peer".into(),
+                name: "核对员".into(),
+                model: "new".into(),
+                ..Default::default()
+            }],
+            models: ["new", "old"]
+                .map(|id| Model {
+                    id: id.into(),
+                    name: "demo".into(),
+                    base: format!("https://{id}.example/v1"),
+                    ..Default::default()
+                })
+                .to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(
+            data.peer_label("peer:old"),
+            "核对员 · demo · https://old.example/v1 · #old"
+        );
+    }
+
+    #[test]
     fn old_sessions_require_a_matching_plan() {
         let agent = Agent {
             id: "main".into(),
@@ -161,6 +274,7 @@ mod tests {
             ..Default::default()
         });
         let plan = Schedule {
+            watch: None,
             id: "schedule".into(),
             plan: Plan::default(),
             destination: String::new(),

@@ -158,7 +158,11 @@ impl Skill {
     }
 
     pub fn parse(root: &Path) -> Result<Self> {
-        let raw = read(root, "SKILL.md")?.replace("\r\n", "\n");
+        Self::parse_text(root, &read(root, "SKILL.md")?)
+    }
+
+    pub(super) fn parse_text(root: &Path, text: &str) -> Result<Self> {
+        let raw = text.replace("\r\n", "\n");
         let (doc, body) = Self::frontmatter(&raw)?;
         let ext = Self::metadata(&doc);
         let name = doc["name"]

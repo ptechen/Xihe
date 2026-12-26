@@ -9,6 +9,19 @@ pub(super) struct Notice {
     body: Value,
 }
 
+impl Workspace {
+    pub(in crate::workspace) async fn test_push(&self, peer: &str) -> Result<()> {
+        let notice = {
+            let hub = self.devices.lock().map_err(|_| "设备互联已停止")?;
+            let db = hub.node.db()?;
+            if !hub.active() || !db.peers()?.iter().any(|p| p.id == peer) {
+                return Err("请先连接已配对设备".into());
+            }
+            Notice::new(db, json!({"type":"wake","target":peer}))?
+        };
+        notice.send().await
+    }
+}
 impl Notice {
     pub(super) fn configured() -> Option<reqwest::Url> {
         let url = std::env::var("XIHE_PUSH_URL")

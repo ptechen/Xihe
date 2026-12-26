@@ -8,6 +8,17 @@ mod stats;
 mod tasks;
 use forms::*;
 
+fn primary_channel(s: &Snapshot, agent: &str, model: &str) -> Option<ChannelInfo> {
+    s.channels
+        .iter()
+        .find(|c| c.agent == agent && c.model == model && c.primary)
+        .cloned()
+}
+
+fn channel_label(c: &ChannelInfo) -> String {
+    format!("{} · #{:.8}", c.service, c.id)
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) enum Panel {
     Card {
@@ -24,7 +35,7 @@ pub(super) enum Panel {
     Forget(String),
     Connect,
     Channel,
-    Remove(String),
+    Remove(String, String),
 }
 
 impl Ui {
@@ -40,27 +51,32 @@ impl Ui {
         self.edit(Edit::Center(panel));
     }
     pub(super) fn grant_button(self, route: String) -> impl IntoView {
+        let choice = RwSignal::new("default".to_string());
         move || {
-            let enabled = self
+            let grant = self
                 .state
-                .with(|s| s.grants.iter().any(|g| g.route == route));
+                .with(|s| s.grants.iter().find(|g| g.route == route).cloned());
+            let enabled = grant.is_some();
+            let selected = grant
+                .map(|g| g.profile)
+                .unwrap_or_else(|| choice.get_untracked());
             let id = route.clone();
-            view! {<button type="button" class:on=enabled disabled=move||self.pending.get() on:click=move|_|{
-                let a=self.current();
-                if enabled || window().confirm_with_message(tr(TextKey::RemoteWarning)).unwrap_or(false){
-                    self.apply(Request::Grant{target:RemoteGrant{route:id.clone(),agent:a.id,model:a.model},enabled:!enabled})
-                }
-            }>{tr(if enabled{TextKey::RemoteRevoke}else{TextKey::RemoteGrant})}</button>}
+            view! {
+                <select aria-label=tr(TextKey::RemoteScope) disabled=enabled on:change=move|e|choice.set(event_target_value(&e))>
+                    {profile_options(self,&selected)}
+                </select>
+                <button type="button" class:on=enabled disabled=move||self.pending.get() on:click=move|_|{
+                    let a=self.current();
+                    if enabled || window().confirm_with_message(tr(TextKey::RemoteWarning)).unwrap_or(false) {
+                        self.apply(Request::Grant{target:RemoteGrant{route:id.clone(),agent:a.id,model:a.model,profile:choice.get_untracked()},enabled:!enabled})
+                    }
+                }>{tr(if enabled{TextKey::RemoteRevoke}else{TextKey::RemoteGrant})}</button>
+            }
         }
     }
     fn connection(self) -> Option<ChannelInfo> {
         let a = self.current();
-        self.state.with(|s| {
-            s.channels
-                .iter()
-                .find(|c| c.agent == a.id && c.model == a.model && c.primary)
-                .cloned()
-        })
+        self.state.with(|s| primary_channel(s, &a.id, &a.model))
     }
     pub(super) fn board(self) -> Desk {
         let a = self.current();
@@ -116,7 +132,7 @@ pub(super) fn editor(ui: Ui, panel: Panel) -> (&'static str, AnyView) {
             <button class="primary save">{tr(TextKey::ConfirmDelete)}</button></form>}.into_any()),
         Panel::Connect=>(tr(TextKey::ConfigureTools),connect(ui).into_any()),
         Panel::Channel=>(tr(TextKey::ConnectMessagingChannel),channel(ui).into_any()),
-        Panel::Remove(id)=>(tr(TextKey::DeleteSchedule),view!{<form on:submit=move|ev|{ev.prevent_default();ui.desk(DeskAction::Manage{id:id.clone(),delete:true})}>
+        Panel::Remove(id,model)=>(tr(TextKey::DeleteSchedule),view!{<form on:submit=move|ev|{ev.prevent_default();ui.apply(Request::Desk{agent:ui.agent.get_untracked(),model:model.clone(),action:DeskAction::Manage{id:id.clone(),delete:true,run_now:false,confirmed_destination:None}})}>
             <p>{tr(TextKey::DeleteScheduleWarning)}</p>
             <button class="primary save">{tr(TextKey::ConfirmDelete)}</button></form>}.into_any())
     }
@@ -176,7 +192,7 @@ impl Ui {
 #[component]
 pub(super) fn Center(ui: Ui, page: Route) -> impl IntoView {
     let section = page.section();
-    if section == Route::Overview || page == Route::Channels {
+    if section == Route::Overview || matches!(page, Route::Channels | Route::Skills) {
         ui.monitor(page);
     }
     let scope = Memo::new(move |_| (ui.current().id, ui.model().map(|m| m.id)));
@@ -244,4 +260,24 @@ pub(super) fn Center(ui: Ui, page: Route) -> impl IntoView {
             }}
         </div></section>
     }
+}
+
+fn profile_options(ui: Ui, selected: &str) -> impl IntoView + use<> {
+    let commands = ui.state.with_untracked(|s| s.board_commands.clone());
+    [
+        ("default", TextKey::SourceCopyOnly),
+        ("clock", TextKey::AllowUtcTime),
+        ("count_lines", TextKey::AllowLineCount),
+        ("sort_lines", TextKey::AllowSort),
+        ("system", TextKey::AllowSystemQuery),
+        ("search", TextKey::SearchTask),
+        ("browser", TextKey::BrowseTask),
+    ]
+    .into_iter()
+    .filter_map(|(id,key)|{
+        let supported=matches!(id,"default"|"search"|"browser")||commands.iter().any(|cmd|cmd==id);
+        // Keep a revoked platform capability visible only for an existing grant.
+        (supported||selected==id).then(||view!{<option value=id disabled=!supported selected=selected==id>{tr(key)}</option>})
+    })
+    .collect_view()
 }

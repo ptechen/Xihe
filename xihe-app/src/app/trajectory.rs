@@ -38,6 +38,22 @@ impl ToolState {
     }
 }
 
+impl FileIssue {
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::NameOccupied => TextKey::FileIssueNameOccupied,
+            Self::Registered => TextKey::FileIssueRegistered,
+            Self::InvalidName => TextKey::FileIssueInvalidName,
+            Self::DirectoryRequired => TextKey::FileIssueDirectoryRequired,
+            Self::InvalidArguments => TextKey::FileIssueInvalidArguments,
+            Self::AlreadyExists => TextKey::FileIssueAlreadyExists,
+            Self::NotFound => TextKey::FileIssueNotFound,
+            Self::PermissionDenied => TextKey::FileIssuePermissionDenied,
+            Self::InvalidPath => TextKey::FileIssueInvalidPath,
+        })
+    }
+}
+
 impl RunEvent {
     pub(super) fn describe(&self, turn: &Turn) -> (&'static str, String) {
         match self {
@@ -122,8 +138,13 @@ impl RunEvent {
                     }
                 ),
             ),
-            Self::Tool { name, state } => {
-                (tr(TextKey::Tools), format!("{name} · {}", state.label()))
+            Self::Tool { name, state, issue } => {
+                let mut detail = format!("{name} · {}", state.label());
+                if let Some(reason) = issue {
+                    detail.push_str(" · ");
+                    detail.push_str(reason.label());
+                }
+                (tr(TextKey::Tools), detail)
             }
             Self::Workflow { count } => (
                 tr(TextKey::ReadOnlyWorkflow),

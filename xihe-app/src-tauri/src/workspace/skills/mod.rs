@@ -1,5 +1,7 @@
 //! One invocation namespace for the model's desk and the agent's extensions.
 mod bindings;
+mod folders;
+pub(super) use folders::{SkillFolders, pause_restored};
 mod matching;
 mod sequence;
 pub(crate) use sequence::SkillSequence;
@@ -365,15 +367,27 @@ impl LibraryFile {
         agent: &Agent,
         desk: &Desk,
         packages: &[(Addon, Value)],
-        text: &str,
+        plan: &Plan,
     ) -> Result<()> {
-        let sequence = SkillSequence::parse(text)?;
+        let sequence = SkillSequence::parse(&plan.text)?;
         for query in &sequence.queries {
             if let Some(name) = query
                 .split_whitespace()
                 .next()
                 .and_then(|s| s.strip_prefix('/'))
             {
+                // Direct dispatch returns before team consultation. Reject it before
+                // claiming a schedule, creating a room or preparing delivery.
+                if plan.review_last
+                    && packages.iter().any(|(addon, _)| {
+                        addon
+                            .index
+                            .iter()
+                            .any(|skill| skill.name == name && skill.dispatch.is_some())
+                    })
+                {
+                    return Err(format!("顺序复核不能使用直调工具的技能 /{name}"));
+                }
                 self.check_name(agent, desk, packages, name, sequence.queries.len() > 1)?;
             }
         }
@@ -401,13 +415,17 @@ impl LibraryFile {
         {
             return Ok(());
         }
+        let in_folder = agent
+            .skill_folders
+            .iter()
+            .any(|f| f.name == name && f.reference.is_none());
         let known = self
             .data
             .addons
             .iter()
             .chain(self.data.versions.values().flatten())
             .any(|p| p.skills.iter().any(|n| n == name));
-        if chained || known || local.is_some() {
+        if chained || known || in_folder || local.is_some() {
             return Err(format!(
                 "当前智能体未启用 /{name}，请检查「智能体 → 技能与插件」"
             ));

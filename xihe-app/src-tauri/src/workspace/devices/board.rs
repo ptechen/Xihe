@@ -1,21 +1,27 @@
 use super::*;
 
 impl Hub {
-    pub(in crate::workspace) fn stop_notices(&mut self, id: &str) -> Result<()> {
+    pub(in crate::workspace) fn stop_notices(&self, id: &str) -> Result<()> {
+        self.stop_notices_matching(|peer| peer == id)
+    }
+    pub(super) fn stop_notices_matching(&self, revoked: impl Fn(&str) -> bool) -> Result<()> {
         if !self.node.is_open() {
             return Ok(());
         }
         let db = self.node.db()?;
-        for mut item in db
-            .list()?
-            .into_iter()
-            .filter(|v| v.peer == id && !v.incoming && v.pending && v.content.kind == Kind::Notice)
-        {
+        let mut changed = false;
+        for mut item in db.list()?.into_iter().filter(|v| {
+            !v.incoming && v.pending && v.content.kind == Kind::Notice && revoked(&v.peer)
+        }) {
             item.pending = false;
             item.phase = Phase::Interrupted;
             db.save(&item)?;
+            changed = true;
         }
-        self.node.changed()
+        if changed {
+            self.node.changed()?;
+        }
+        Ok(())
     }
     pub(in crate::workspace) fn accepts(&self, id: &str) -> Result<bool> {
         Ok(self.active()

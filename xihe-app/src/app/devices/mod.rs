@@ -11,6 +11,7 @@ use crate::shared::Request;
 use TextKey::*;
 use device::{Action, Content, Devices, Item, Kind, PairStatus, Phase};
 use manage::PairForm;
+pub(super) use pairing::render_qr;
 use wasm_bindgen_futures::JsFuture;
 use xihe_p2p::{address::Scope, endpoints::Endpoint};
 

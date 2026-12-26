@@ -26,16 +26,19 @@ impl Workspace {
             CREATE TABLE IF NOT EXISTS history(digest TEXT PRIMARY KEY, data BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS vault(id TEXT PRIMARY KEY,slot TEXT UNIQUE,model TEXT,agent TEXT,preferred INTEGER);
             CREATE TABLE IF NOT EXISTS grants(route TEXT PRIMARY KEY, token TEXT UNIQUE, agent TEXT, model TEXT);
+            CREATE TABLE IF NOT EXISTS permissions(token TEXT PRIMARY KEY,kind TEXT,profile TEXT);
             CREATE TABLE IF NOT EXISTS inbound(route TEXT, event TEXT, body TEXT, state TEXT, room TEXT, PRIMARY KEY(route,event));
             CREATE TABLE IF NOT EXISTS context(route TEXT,event TEXT,topic TEXT,authority TEXT,PRIMARY KEY(route,event));
             CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY,reply TEXT,receipt TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS followups(route TEXT,topic TEXT,question TEXT,answer TEXT,PRIMARY KEY(route,topic));
             CREATE TABLE IF NOT EXISTS origins(task TEXT PRIMARY KEY,route TEXT,event TEXT,topic TEXT);
+            CREATE INDEX IF NOT EXISTS origin_topic ON origins(route,topic);
             CREATE INDEX IF NOT EXISTS incoming ON inbound(route,state);
             CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, route TEXT, task TEXT, service TEXT, body TEXT, status TEXT, created INTEGER, attempts INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS outgoing ON outbox(route,status);
             CREATE TABLE IF NOT EXISTS cursors(route TEXT PRIMARY KEY, since INTEGER);
             DELETE FROM grants WHERE route LIKE 'hook:%';
+            DELETE FROM permissions WHERE token NOT IN (SELECT token FROM grants);
             UPDATE outbox SET status='recover' WHERE status='preparing';
             UPDATE outbox SET status='unknown' WHERE status='sending';
             UPDATE inbound SET state='interrupted' WHERE state='started';
@@ -55,9 +58,10 @@ impl Workspace {
     pub(super) fn mail_snapshot(&self) -> Result<(Vec<RemoteGrant>, Vec<Delivery>)> {
         self.query(|db| {
             let grants = db
-                .prepare("SELECT route,agent,model FROM grants")?
+                .prepare("SELECT route,agent,model,coalesce(kind,'default') FROM grants LEFT JOIN permissions USING(token)")?
                 .query_map([], |r| {
                     Ok(RemoteGrant {
+                        profile:r.get(3)?,
                         route: r.get(0)?,
                         agent: r.get(1)?,
                         model: r.get(2)?,
@@ -149,11 +153,31 @@ impl Workspace {
         })
     }
     pub(super) fn receive(&self, c: &Channel, event: &str, text: &str, topic: &str) -> Result<()> {
+        self.receive_bound(c, event, text, topic, None)
+    }
+    pub(super) fn receive_bound(
+        &self,
+        c: &Channel,
+        event: &str,
+        text: &str,
+        topic: &str,
+        grant: Option<&str>,
+    ) -> Result<()> {
         if *c.cancel.borrow() {
             return Err("连接已断开".into());
         }
         let added = self.query(|db| {
             let tx = db.unchecked_transaction()?;
+            let text = if let Some(expected) = grant
+                && !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM grants WHERE route=? AND token=?)",
+                    params![c.id, expected],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                "/file"
+            } else {
+                text
+            };
             let n = tx.execute(
                 "INSERT OR IGNORE INTO inbound VALUES(?,?,?,'new','')",
                 params![c.id, event, text],
@@ -517,6 +541,7 @@ async fn delayed_commands_do_not_inherit_a_new_grant() {
     ws.receive(&c, "a", "/task queued", "").unwrap();
     ws.allow_route(
         RemoteGrant {
+            profile: String::new(),
             route: c.id.clone(),
             agent: "main".into(),
             model: "m".into(),
@@ -558,6 +583,7 @@ async fn chat_board_flow() {
         .insert(channel.id.clone(), channel.clone());
     ws.allow_route(
         RemoteGrant {
+            profile: String::new(),
             route: channel.id.clone(),
             agent: "main".into(),
             model: model.clone(),

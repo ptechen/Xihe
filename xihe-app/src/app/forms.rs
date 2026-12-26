@@ -104,6 +104,7 @@ pub(super) fn Manage(ui: Ui) -> impl IntoView {
                     let details=a.id.clone();
                     let identity=a.id.clone();
                     let intro=ui.state.with(|s|s.identities.get(&a.id).cloned());
+                    let count=ui.state.with(|s|s.extension_count(&a));
                     let paused=ui.state.with(|s|s.learning.get(&a.id).is_some_and(|p|p.paused));
                     view!{<div class="item card">
                       <div class="cardhead">
@@ -120,11 +121,13 @@ pub(super) fn Manage(ui: Ui) -> impl IntoView {
                       }}</p>
                       <div class="actions agent-actions">
                         <button class="bindings" disabled=move||ui.pending.get() on:click=move|_|ui.detail(files.clone(),Route::Workspace)>{icon("folder")}{tr(TextKey::Workspace)}</button>
-                        <button class="bindings" title=tr(FormatKey::EnabledExtensions { enabled: a.addons.len(), bound: a.bindings.len() }) on:click=move|_|ui.detail(ext.clone(),Route::Skills)>{icon("pack")}{tr(TextKey::Extensions)}<span>{format!("{}/{}",a.addons.len(),a.bindings.len())}</span></button>
+                        <button class="bindings" title=tr(FormatKey::EnabledExtensions { enabled: count.enabled, total: count.total }) on:click=move|_|ui.detail(ext.clone(),Route::Skills)>
+                            {icon("pack")}{tr(TextKey::Extensions)}<span>{format!("{}/{}",count.enabled,count.total)}</span>
+                        </button>
                         <button class="bindings learn-link" class:paused=paused on:click=move|_|ui.detail(profile.clone(),Route::Learning)>{icon("brain")}{if paused{tr(TextKey::LearningPaused)}else{tr(TextKey::SelfLearning)}}</button>
                         <div class="agent-management">
                           <button class="icon" title=tr(TextKey::EditAgent) aria-label=tr(TextKey::EditAgent) on:click=move|_|ui.edit(Edit::Agent(edit.clone()))>{icon("pen")}</button>
-                          <button class="icon destructive" title=tr(TextKey::DeleteAgent) aria-label=tr(TextKey::DeleteAgent) on:click=move|_|ui.edit(Edit::Delete("agent".into(),del.id.clone(),del.display_name()))>{icon("delete")}</button>
+                          <button class="icon destructive" disabled={del.id=="main"} title=tr(TextKey::DeleteAgent) aria-label=tr(TextKey::DeleteAgent) on:click=move|_|ui.edit(Edit::Delete("agent".into(),del.id.clone(),del.display_name()))>{icon("delete")}</button>
                         </div>
                       </div>
                     </div>}
@@ -171,7 +174,11 @@ fn agent_form(ui: Ui, a: Agent) -> impl IntoView {
     let scene = RwSignal::new(a.scene);
     let avatar = RwSignal::new(a.avatar);
     let name = RwSignal::new(a.name);
+    let english = RwSignal::new(a.english_name);
+    let main = a.id == "main";
     let id = a.id;
+    let editing_current = !id.is_empty() && id == ui.agent.get_untracked();
+    let initial = a.model.clone();
     let models = ui.state.get_untracked().data.models;
     let model = RwSignal::new(if a.model.is_empty() {
         models.first().map(|m| m.id.clone()).unwrap_or_default()
@@ -179,8 +186,10 @@ fn agent_form(ui: Ui, a: Agent) -> impl IntoView {
         a.model
     });
     view! {
-        <form on:submit=move|e|{e.prevent_default();ui.apply(Request::SaveAgent{agent:Agent{id:id.clone(),scene:scene.get_untracked(),avatar:avatar.get_untracked(),name:name.get_untracked(),model:model.get_untracked(),..Default::default()}})}>
+        <form on:submit=move|e|{e.prevent_default();ui.apply(Request::SaveAgent{agent:Agent{id:id.clone(),english_name:english.get_untracked(),scene:scene.get_untracked(),avatar:avatar.get_untracked(),name:name.get_untracked(),model:model.get_untracked(),..Default::default()}})}>
           <label>{tr(TextKey::Name)}<input required maxlength="40" placeholder=tr(TextKey::AgentNameExample) prop:value=name.get_untracked() on:input=move|e|name.set(event_target_value(&e))/></label>
+          <label>{tr(TextKey::AgentEnglishName)}<input readonly=main maxlength="64" placeholder="product-researcher" prop:value=english.get_untracked() on:input=move|e|english.set(event_target_value(&e))/></label>
+          {(!main).then(||view!{<small>{tr(TextKey::AgentEnglishHint)}</small>})}
           <div class="avatar-options" role="group" aria-label=tr(TextKey::Avatar)>
             {[(None,"bot",tr(TextKey::Auto)),(Some(Avatar::Bot),"bot",tr(TextKey::Assistant)),(Some(Avatar::Code),"code",tr(TextKey::Developer)),(Some(Avatar::Research),"trend",tr(TextKey::Researcher)),(Some(Avatar::Writing),"pen",tr(TextKey::Writer))].into_iter().map(|(value,glyph,title)|view!{
                 <button type="button" title=title aria-label=title aria-pressed=move||(avatar.get()==value).to_string()
@@ -191,6 +200,7 @@ fn agent_form(ui: Ui, a: Agent) -> impl IntoView {
               {models.is_empty().then(||view!{<option value="">{tr(TextKey::AddModelFirst)}</option>})}
               {models.into_iter().map(|m|view!{<option value=m.id.clone() selected=model.get_untracked()==m.id>{format!("{} · {}",m.name,m.base)}</option>}).collect_view()}
           </select></label>
+          {move||(editing_current&&model.get()!=initial).then(||ui.switch_impact())}
           <label>{tr(TextKey::AgentMode)}<select on:change=move|e|scene.set(match event_target_value(&e).as_str(){
               "knowledge"=>Scene::Knowledge, "isolated"=>Scene::Isolated, _=>Scene::Standard
           })>

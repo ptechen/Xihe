@@ -55,6 +55,9 @@ impl Link {
             {move||peers.get().into_iter().map(|peer|{
                 let id=peer.id.clone();
                 let edit=peer.clone();
+                let target=id.clone();
+                let status=RwSignal::new(String::new());
+                let testing=RwSignal::new(false);
                 let route=format!("device:{}",peer.id);
                 let grant=peer.tasks.then(||self.ui.grant_button(route));
                 view!{
@@ -70,6 +73,15 @@ impl Link {
                                 <code>{peer.id}</code>
                             </div>
                             {grant}
+                            <button type="button" disabled=move||testing.get() on:click=move|_|{
+                                let peer=target.clone(); testing.set(true);status.set(String::new());
+                                spawn_local(async move{
+                                    let result=call::<()>(Request::TestPush{peer}).await;
+                                    status.try_set(result.map(|_|tr(PushSent).to_owned()).unwrap_or_else(|e|i18n::message(&e)));
+                                    testing.try_set(false);
+                                })
+                            }>{tr(TestPush)}</button>
+                            <small>{move||status.get()}</small>
                             <button type="button" on:click=move|_|form.fill(edit.clone(),true)>{tr(MeshEditPeer)}</button>
                             <button type="button" class="remove-peer" on:click=move|_|{
                                 if window().confirm_with_message(tr(MeshConfirm)).unwrap_or(false){

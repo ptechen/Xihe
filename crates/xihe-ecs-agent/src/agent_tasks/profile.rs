@@ -98,6 +98,17 @@ impl Default for TaskProfile {
 }
 
 impl TaskProfile {
+    // Approval metadata comes from the exact tool binding, never from model arguments.
+    #[cfg(feature = "openai")]
+    pub(super) fn network_target(&self, tool: &str) -> Option<serde_json::Value> {
+        match self.external.get(tool)? {
+            Entry::Search { endpoint, .. } => Some(serde_json::json!({"url":endpoint})),
+            Entry::Page { url, .. } => Some(serde_json::json!({"url":url})),
+            Entry::Browser { recipe, .. } => Some(recipe.approval_target()),
+            _ => None,
+        }
+    }
+
     /// 创建完整的工具注册表。调用者仍须使用返回的执行权限。
     pub async fn prepare(
         &self,

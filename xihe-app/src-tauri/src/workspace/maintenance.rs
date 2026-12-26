@@ -85,6 +85,7 @@ fn transfer(source: &Path, target: &Path, restore: bool) -> Outcome<()> {
         for agent in &mut data.agents {
             agent.addons.clear()
         }
+        skills::pause_restored(out)?;
         for config in data.evolution.values_mut() {
             config.enabled = false
         }
@@ -101,16 +102,28 @@ fn transfer(source: &Path, target: &Path, restore: bool) -> Outcome<()> {
     for file in files.keys().filter(|p| {
         p.parent() == Some(Path::new("boards")) && p.extension().is_some_and(|v| v == "sqlite")
     }) {
-        let board = rusqlite::Connection::open(out.join(file))?;
+        let mut board = rusqlite::Connection::open(out.join(file))?;
         let state: String = board.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if state != "ok" {
             return Err("看板校验失败".into());
         }
         if restore {
-            board.execute_batch(
+            let tx = board.transaction()?;
+            tx.execute_batch(
                 "UPDATE goals SET paused=1;
                 UPDATE tasks SET state='blocked',revision=revision+1 WHERE state='waiting';",
             )?;
+            // Older backups predate private acceptance criteria. Do not require a
+            // model credential or a later board open to discard blocked answers.
+            let has_quality: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='quality')",
+                [],
+                |r| r.get(0),
+            )?;
+            if has_quality {
+                tx.execute("DELETE FROM quality WHERE task IN (SELECT id FROM tasks WHERE state='blocked')",[])?;
+            }
+            tx.commit()?;
         }
     }
     fs::write(out.join(name), serde_json::to_vec(&snapshot)?)?;
@@ -159,4 +172,42 @@ fn verifies_history_and_excludes_identity() {
     assert!(!restored.lock().unwrap().saved.data.background);
     fs::write(backup.join("library.json"), "{}").unwrap();
     assert!(transfer(&backup, &dir.path().join("invalid"), true).is_err());
+}
+
+#[test]
+fn restored_blocked_tasks_drop_references_before_the_board_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    drop(Workspace::open(source.clone()).unwrap());
+    let boards = source.join("boards");
+    fs::create_dir_all(&boards).unwrap();
+    for name in ["old.sqlite", "new.sqlite"] {
+        let db = rusqlite::Connection::open(boards.join(name)).unwrap();
+        db.execute_batch(
+            "CREATE TABLE goals(paused INTEGER);
+            CREATE TABLE tasks(id TEXT,state TEXT,revision INTEGER);
+            INSERT INTO tasks VALUES ('child','waiting',1),('parent','suspended',2);",
+        )
+        .unwrap();
+        if name == "new.sqlite" {
+            db.execute_batch(
+                "CREATE TABLE quality(task TEXT,answer TEXT);
+                INSERT INTO quality VALUES ('child','secret'),('parent','needed');",
+            )
+            .unwrap();
+        }
+    }
+    let backup = dir.path().join("backup");
+    let dest = dir.path().join("dest");
+    transfer(&source, &backup, false).unwrap();
+    transfer(&backup, &dest, true).unwrap();
+    let db = rusqlite::Connection::open(dest.join("boards/new.sqlite")).unwrap();
+    let state: String = db
+        .query_row("SELECT state FROM tasks WHERE id='child'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(state, "blocked");
+    let remaining: String = db
+        .query_row("SELECT group_concat(answer) FROM quality", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, "needed");
 }

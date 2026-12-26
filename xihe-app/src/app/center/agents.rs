@@ -1,6 +1,26 @@
 use super::*;
 use crate::app::forms::CardIcon;
 
+impl ChatFileScope {
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::Ask => TextKey::AskBeforeChanges,
+            Self::Own => TextKey::OwnAgentFiles,
+            Self::All => TextKey::AllAgentFiles,
+        })
+    }
+}
+
+impl AgentWriteScope {
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::Off => TextKey::Off,
+            Self::Own => TextKey::OwnAgentFiles,
+            Self::All => TextKey::AllAgentFiles,
+        })
+    }
+}
+
 pub(super) fn tools(ui: Ui, c: Connections) -> impl IntoView {
     let servers = c.mcp_servers();
     let status = if servers.is_empty() {
@@ -25,6 +45,9 @@ pub(super) fn tools(ui: Ui, c: Connections) -> impl IntoView {
         <div class="desk-line"><div><h3>{icon("plug")}{tr(TextKey::ToolPermissions)}</h3><p>{tr(TextKey::ToolPermissionsHint)}</p></div>
         <button class="on" on:click=move|_|ui.panel(Panel::Connect)>{tr(TextKey::ConfigureTools)}</button></div>
         {[
+            ("bot",tr(TextKey::ChatFileAccess),c.chat_files.label().into()),
+            ("bot",tr(TextKey::AutomaticAgentWrites),c.agent_writes.label().into()),
+            ("code",tr(TextKey::FileRoots),if c.file_roots.is_empty(){tr(TextKey::Unauthorized).into()}else{c.file_roots.join(tr(TextKey::ListSeparator))}),
             ("code",tr(TextKey::McpServices),status),
             ("cloud",tr(TextKey::Browser),if c.page.is_empty(){tr(TextKey::NoAllowedPages).into()}else{c.page}),
             ("computer",tr(TextKey::DeviceNodes),if c.nodes.is_empty(){tr(TextKey::Unauthorized).into()}else{c.nodes.join(tr(TextKey::ListSeparator))}),
@@ -77,7 +100,7 @@ pub(super) fn messages(ui: Ui) -> impl IntoView {
             let id=c.id.clone();
             let primary=id.clone();
             let control=matches!(c.service.as_str(),"weixin"|"telegram"|"feishu_app").then(||ui.grant_button(id.clone()));
-            view!{<section class="desk-entry"><h3>{c.service.clone()}</h3><p>{i18n::message(&c.status)}</p>
+            view!{<section class="desk-entry"><h3>{channel_label(c)}</h3><p>{i18n::message(&c.status)}</p>
                 <div class="desk-buttons">
                 {control}{ui.remember_button(id.clone())}
                 <button disabled=c.primary on:click=move|_|ui.apply(Request::PrimaryChannel{id:primary.clone()})>{tr(if c.primary{TextKey::CurrentTarget}else{TextKey::PrimaryTarget})}</button>
@@ -103,6 +126,9 @@ fn capabilities(ui: Ui, agent: &Agent) -> impl IntoView + use<> {
         if agent.scene == Scene::Isolated {
             rows.push(tr(TextKey::IsolatedModeSummary).to_string());
             return rows;
+        }
+        if agent.scene == Scene::Standard {
+            rows.push(tr(TextKey::BasicFiles).to_owned());
         }
         let checked = |timestamp: Option<u64>| {
             timestamp
@@ -152,6 +178,27 @@ fn capabilities(ui: Ui, agent: &Agent) -> impl IntoView + use<> {
             rows.push(tr(TextKey::KnowledgeModeSummary).into());
         } else if let Some(desk) = s.data.desk(&agent.id, &agent.model) {
             let c = &desk.connections;
+            if !c.file_roots.is_empty() {
+                rows.push(format!(
+                    "{} · {}",
+                    tr(TextKey::FileRoots),
+                    c.file_roots.len()
+                ));
+            }
+            if c.chat_files != ChatFileScope::Ask {
+                rows.push(format!(
+                    "{} · {}",
+                    tr(TextKey::ChatFileAccess),
+                    c.chat_files.label()
+                ));
+            }
+            if c.agent_writes != AgentWriteScope::Off {
+                rows.push(format!(
+                    "{} · {}",
+                    tr(TextKey::AutomaticAgentWrites),
+                    c.agent_writes.label()
+                ));
+            }
             if c.desktop {
                 rows.push(tr(TextKey::InteractiveDesktop).into());
             }
@@ -241,29 +288,77 @@ pub(super) fn profile(ui: Ui) -> impl IntoView {
     }
 }
 
+fn extension_heading(
+    glyph: &'static str,
+    title: TextKey,
+    count: skills::ExtensionCount,
+    actions: impl IntoView,
+) -> impl IntoView {
+    let summary = tr(FormatKey::ExtensionSummary {
+        enabled: count.enabled,
+        total: count.total,
+    });
+    view! {
+        <div class="desk-line addon-heading">
+            <div><h3>{icon(glyph)}{tr(title)}</h3><p>{summary}</p></div>
+            <div class="recall-actions">{actions}</div>
+        </div>
+    }
+}
+
+fn workspace_skills(ui: Ui, agent: &Agent) -> impl IntoView + use<> {
+    let directory = format!("agents/{}/skills/", agent.english_name);
+    let (count, folders) = ui.state.with(|s| {
+        (
+            s.workspace_count(&agent.id),
+            s.skill_folders.get(&agent.id).cloned().unwrap_or_default(),
+        )
+    });
+    let entries = folders
+        .into_iter()
+        .filter(|f| f.reference.is_none() || !f.issue.is_empty())
+        .map(|f| market::workspace_skill(ui, &agent.id, f))
+        .collect_view();
+    let show_path = RwSignal::new(count.total == 0);
+    let actions = view! {
+        <button aria-expanded=move||show_path.get().to_string() aria-controls="skill-directory"
+            on:click=move|_|show_path.update(|open| *open = !*open)>
+            {icon("folder")}{tr(TextKey::SkillDirectory)}
+        </button>
+    };
+    view! {
+        <div class="workspace-skills">
+            {extension_heading("skill",TextKey::WorkspaceSkills,count,actions)}
+            <div id="skill-directory" hidden=move||!show_path.get()>
+                <code>{directory}</code><p>{tr(TextKey::WorkspaceSkillsHint)}</p>
+            </div>
+            <div class="cards">{entries}</div>
+        </div>
+    }
+}
+
 pub(super) fn skills(ui: Ui, search: RwSignal<String>, connected: bool) -> impl IntoView {
     let agent = ui.current();
     let all = RwSignal::new(false);
     let mut addons = ui.state.with(|s| s.data.addons.clone());
     addons.sort_by_key(|a| !agent.bindings.contains_key(&a.id));
     let unbound = addons.iter().any(|a| !agent.bindings.contains_key(&a.id));
-    let counts = tr(FormatKey::BindingSummary {
+    let count = skills::ExtensionCount {
         enabled: agent.addons.len(),
-        bound: agent.bindings.len(),
-    });
+        total: agent.bindings.len(),
+    };
+    let actions = view! {
+        {unbound.then(||view!{<button on:click=move|_|all.update(|a|*a = !*a)>{move||if all.get(){tr(TextKey::CurrentBindingsOnly)}else{tr(TextKey::AddFromInstalled)}}</button>})}
+        <button on:click=move|_|ui.goto(Route::Market)>{icon("store")}{tr(TextKey::BrowseMarketplace)}</button>
+    };
     view! {
         <div class="desk-line">
             <div><h3>{icon("skill")}{tr(TextKey::PrivateSkill)}</h3><p>{tr(TextKey::PrivateSkillHint)}</p></div>
             <button on:click=move|_|ui.goto(Route::Evaluation)>{tr(TextKey::SkillPerformance)}{icon("right")}</button>
         </div>
         {if connected{knowledge::entries(ui,Route::Skills,search).into_any()}else{no_model(ui).into_any()}}
-        <div class="desk-line addon-heading">
-            <div><h3>{icon("pack")}{tr(TextKey::ExtensionBindings)}</h3><p>{counts}</p></div>
-            <div class="recall-actions">
-                {unbound.then(||view!{<button on:click=move|_|all.update(|a|*a = !*a)>{move||if all.get(){tr(TextKey::CurrentBindingsOnly)}else{tr(TextKey::AddFromInstalled)}}</button>})}
-                <button on:click=move|_|ui.goto(Route::Market)>{icon("store")}{tr(TextKey::BrowseMarketplace)}</button>
-            </div>
-        </div>
+        {workspace_skills(ui,&agent)}
+        {extension_heading("pack",TextKey::ExtensionBindings,count,actions)}
         <div class="cards">
             {move||{
                 let show_all=all.get();

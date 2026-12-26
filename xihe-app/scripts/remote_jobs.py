@@ -94,8 +94,11 @@ def test(root, port):
         assert "版本" in send(f"/approve {task} {version}")
         assert "执行中" in send(f"/accept {task} {review['title'].split()[2]}")
         assert "board-result" in notice("accepted")["text"]
+        assert task in send("/jobs")
+        assert "board-result" in send(f"/result {task} 1")
         assert len(requests)==2
-        second=send("make a report again")
+        source = "  fixture\t \r\n\r\n"
+        second=send("make a report again\n" + source)
         second_id=second.split("/status ")[1].split()[0]
         def find_second():
             return next((row for row in host("board",model=model,action={"kind":"list"})["tasks"]
@@ -105,6 +108,8 @@ def test(root, port):
         host("grant",target=target,enabled=False)
         host("grant",target=target,enabled=True)
         assert "不可用" in send(f"/status {task}")
+        assert task not in send("/jobs")
+        assert "不可用" in send(f"/result {task}")
         assert len(requests)==3
         assert "SQLite ok" in host("diagnose")
         hook = host("hook",agent="main",model=model,enabled=True).splitlines()
@@ -128,12 +133,29 @@ def test(root, port):
         assert len(requests)==4
         host("board", model=model, action={"kind":"decide","id":job["id"],"revision":job["revision"],"decision":"cancel"})
         host("hook",agent="main",model=model,enabled=False)
+        host("grant", target=target, enabled=False)
+        host("grant", target={**target, "profile":"clock"}, enabled=True)
+        clock_id = send("check time").split("/status ")[1].split()[0]
+
+        def clock_state(state):
+            return until(lambda: next((r for r in rows() if r["state"] == state
+                                      and r["id"] == clock_id), None))
+
+        clock = clock_state("approval")
+        assert clock["detail"]["tool"] == "clock" and clock["profile"] == "clock"
+        assert "执行中" in send(f"/approve {clock_id} {clock['revision']}")
+        clock = clock_state("review")
+        assert clock["detail"]["clean"]
+        assert "finished" in send(f"/result {clock_id}")
+        assert "执行中" in send(f"/accept {clock_id} {clock['revision']}")
+        clock_state("accepted")
     with sqlite3.connect(root/"computer"/"boards"/f"{model}.sqlite") as db:
         assert db.execute("SELECT count(*) FROM training WHERE task=?", (task,)).fetchone()==(1,)
         def history(key):
             row = db.execute("SELECT history FROM inputs WHERE task=?", (key,)).fetchone()
             return json.loads(row[0])["history"]
         assert len(history(second_id))==1
+        assert db.execute("SELECT source FROM inputs WHERE task=?", (second_id,)).fetchone() == (source,)
         assert not history(job["id"])
         assert db.execute("SELECT action FROM decisions WHERE task=? ORDER BY revision",(task,)).fetchall()==[("approve",),("accept",)]
     subprocess.run([BINARY,"--xihe-backup",root/"computer",root/"backup"],check=True)

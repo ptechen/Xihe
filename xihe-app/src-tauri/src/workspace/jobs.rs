@@ -11,6 +11,59 @@ pub(super) enum Origin {
     Incoming(String, String, String),
 }
 
+pub(super) trait LegacyBindings {
+    fn migrate_pinned_bindings(&self) -> Result<bool>;
+}
+
+impl LegacyBindings for Workspace {
+    fn migrate_pinned_bindings(&self) -> Result<bool> {
+        let mut s = self.lock()?;
+        let saved = &mut s.saved;
+        if saved.pinned_schedules {
+            return Ok(false);
+        }
+        // Only preserve work that could run under the old model selection rules.
+        let agents = &saved.data.agents;
+        let bound = |id: &str, model: &str| {
+            !model.is_empty() && agents.iter().any(|a| a.id == id && a.model == model)
+        };
+        for desk in &mut saved.data.desks {
+            let owner_bound = bound(&desk.agent, &desk.model);
+            for task in desk.schedules.iter_mut().filter(|t| t.enabled) {
+                if !owner_bound
+                    || !task.plan.peers.iter().all(|peer| {
+                        peer.split_once(':')
+                            .is_some_and(|(id, model)| bound(id, model))
+                    })
+                {
+                    task.enabled = false;
+                    task.status = "已暂停 · 请确认原模型".into();
+                }
+            }
+        }
+        let devices = self.query(|db| {
+            db.prepare("SELECT route,agent,model FROM grants WHERE route LIKE 'device:%'")?
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        // Run before the device network starts. Revocation is idempotent if saving
+        // the migration marker fails and the studio is opened again.
+        for (route, agent, model) in devices {
+            if !bound(&agent, &model) {
+                self.revoke_route(&route)?;
+            }
+        }
+        saved.pinned_schedules = true;
+        Ok(true)
+    }
+}
+
 pub(super) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -113,11 +166,14 @@ fn calendar_uses_wall_time_and_skips_weekends() {
 
 impl Schedule {
     pub(super) fn claim(&mut self, room: &str, time: u64) -> Result<()> {
-        self.enabled = self.repeats();
         self.next = match &self.calendar {
             Some(rule) => rule.after(time)?,
             None => time + 60 * u64::from(self.minutes),
         };
+        self.enabled = self.repeats();
+        if let Some(w) = &mut self.watch {
+            w.ready = false;
+        }
         self.last_room = room.into();
         self.status = "执行中".into();
         Ok(())
@@ -125,6 +181,20 @@ impl Schedule {
 }
 
 impl State {
+    // A plan or channel owns a fixed model binding, independent of the chat picker.
+    pub(super) fn pinned(&self, id: &str, model: &str) -> Result<Agent> {
+        self.model(model)?;
+        let mut agent = self
+            .saved
+            .data
+            .agents
+            .iter()
+            .find(|a| a.id == id)
+            .cloned()
+            .ok_or("找不到智能体")?;
+        agent.model = model.to_owned();
+        Ok(agent)
+    }
     pub(super) fn bound(&self, id: &str, model: &str) -> Result<&Agent> {
         self.saved
             .data
@@ -134,7 +204,11 @@ impl State {
             .ok_or_else(|| "请先选择模型，智能体或模型可能已切换".into())
     }
     pub(super) fn advisor(&self, id: &str, model: &str) -> Result<Advisor> {
-        let agent = self.bound(id, model)?.clone();
+        self.bound(id, model)?;
+        self.pinned_advisor(id, model)
+    }
+    fn pinned_advisor(&self, id: &str, model: &str) -> Result<Advisor> {
+        let agent = self.pinned(id, model)?;
         let model = self.model(model)?.clone();
         let key = self.keys.get(&model.id).cloned();
         if model.needs_key && key.is_none() {
@@ -151,11 +225,13 @@ impl State {
     pub(super) fn peers(&self, a: &Agent, plan: &Plan, origin: &Origin) -> Result<Vec<Advisor>> {
         match origin {
             Origin::Chat | Origin::Vision(_) => return Ok(vec![]),
-            Origin::Manual(model)
-            | Origin::Retry(model, _)
-            | Origin::Scheduled(model, _)
-            | Origin::Incoming(model, ..) => {
+            Origin::Manual(model) | Origin::Retry(model, _) => {
                 self.bound(&a.id, model)?;
+            }
+            Origin::Scheduled(model, _) | Origin::Incoming(model, ..) => {
+                if a.model != *model {
+                    return Err("计划或渠道的模型已变更".into());
+                }
             }
         }
         if plan.peers.len() > 4 || plan.text.trim().is_empty() || plan.text.len() > 16000 {
@@ -164,13 +240,20 @@ impl State {
         if a.scene == Scene::Isolated && !plan.peers.is_empty() {
             return Err("独立问答不允许协作，请切换场景".into());
         }
+        if plan.review_last && (plan.peers.len() < 2 || plan.execute_peers) {
+            return Err("顺序复核需要至少两位协作者且不能使用子任务工具".into());
+        }
         let mut peers = vec![];
         for (i, key) in plan.peers.iter().enumerate() {
             let (id, model) = key.split_once(':').ok_or("协作者无效")?;
             if id == a.id || plan.peers[..i].contains(key) {
                 return Err("协作者不能重复或包含自己".into());
             }
-            let mut peer = self.advisor(id, model)?;
+            let mut peer = if matches!(origin, Origin::Scheduled(..)) {
+                self.pinned_advisor(id, model)?
+            } else {
+                self.advisor(id, model)?
+            };
             if peer.agent.scene == Scene::Isolated {
                 return Err("协作者处于独立问答场景".into());
             }
@@ -190,7 +273,11 @@ impl State {
                 connections.desktop = false;
                 connections.nodes.clear();
                 let packages = self.packages(&peer.agent);
-                peer.execution = Some((connections, packages));
+                peer.execution = Some(crate::runtime::PeerTools {
+                    connections,
+                    packages,
+                    files: None,
+                });
             }
             peers.push(peer);
         }
@@ -215,6 +302,7 @@ impl Workspace {
                 .filter(|t| t.retry_team && !t.error.is_empty())
                 .ok_or("本轮没有可重试的分支")?;
             let plan = Plan {
+                review_last: turn.review_last,
                 text: turn.question.clone(),
                 peers: turn.consulted.iter().map(|c| c.peer.clone()).collect(),
                 ..Default::default()
@@ -226,7 +314,7 @@ impl Workspace {
 
     pub(super) fn commit(&self, s: &mut State, data: Library) -> Result<()> {
         let old = std::mem::replace(&mut s.saved.data, data);
-        if let Err(e) = self.store(&s.saved) {
+        if let Err(e) = self.store_changes(&old, &s.saved) {
             s.saved.data = old;
             return Err(e);
         }
@@ -238,36 +326,51 @@ impl Workspace {
         &self,
         agent: &str,
         model: &str,
-        action: DeskAction,
+        mut action: DeskAction,
     ) -> Result<()> {
-        self.lock()?.bound(agent, model)?;
-        if let DeskAction::Connect { connections } = &action {
+        let manage = matches!(action, DeskAction::Manage { .. });
+        if !manage {
+            self.lock()?.bound(agent, model)?;
+        }
+        if let DeskAction::Connect { connections } = &mut action {
+            file_tools::validate_grants(&self.root, &mut connections.file_roots)?;
             if connections.steps.len() > 8192
                 || connections.entry.len() > 4096
                 || json!(connections).to_string().len() > 512000
             {
                 return Err("工具配置过大".into());
             }
+            if !connections.search.is_empty() {
+                self.market.research_entry("search", connections)?;
+            }
             connections.validate_mcp()?;
             Toolbox::default().connect_other(&self.market, connections, true)?;
         }
-        let mut s = self.lock()?;
-        let a = s.bound(agent, model)?;
+        let mut s = self.skill_state()?;
+        let pinned;
+        let a = if manage {
+            pinned = s.pinned(agent, model)?;
+            &pinned
+        } else {
+            s.bound(agent, model)?
+        };
         if let DeskAction::Schedule { plan, .. } = &action {
             if plan.execute_peers {
                 return Err("计划任务不能继承一次性子任务授权".into());
             }
             let origin = Origin::Manual(model.into());
             s.peers(a, plan, &origin)?;
-            if plan.deliver {
-                s.destination(a, &origin)?;
-            }
         }
         let mut data = s.saved.data.clone();
         let desk = data.desk_mut(agent, model);
         let update = match &action {
-            DeskAction::Schedule { plan, .. } if plan.deliver => Some(String::new()),
-            DeskAction::Manage { id, delete: false } => Some(id.clone()),
+            DeskAction::Schedule { plan, .. } if plan.deliver => Some((None, None)),
+            DeskAction::Manage {
+                id,
+                delete: false,
+                confirmed_destination,
+                ..
+            } => Some((Some(id.clone()), confirmed_destination.clone())),
             _ => None,
         };
         let needs_check = matches!(
@@ -279,16 +382,20 @@ impl Workspace {
                 }
         ) || matches!(&action,DeskAction::Update{id,action:Change::Toggle} if desk.entries.iter().any(|e|e.id==*id && e.skill && !e.active));
         desk.apply(action)?;
-        if let Some(id) = update
+        if let Some((id, confirmed)) = update
             && let Some(t) = desk
                 .schedules
                 .iter_mut()
                 .rev()
-                .find(|t| id.is_empty() || t.id == id)
+                .find(|t| id.as_ref().is_none_or(|id| t.id == *id))
             && t.enabled
             && t.plan.deliver
         {
-            t.destination = s.destination(a, &Origin::Manual(model.into()))?.id;
+            let target = s.destination(a, &Origin::Manual(model.into()))?.id;
+            if id.is_some() && confirmed.as_deref() != Some(target.as_str()) {
+                return Err("渠道已变化，请核对接收方再恢复计划".into());
+            }
+            t.destination = target;
         }
         if needs_check {
             data.check_conflicts(agent)?
@@ -300,6 +407,7 @@ impl Workspace {
         self.restore_credentials();
         self.resume_devices();
         self.start_mail();
+        self.start_watches();
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut timer = tokio::time::interval(Duration::from_secs(10));
@@ -324,13 +432,10 @@ impl Workspace {
                 .data
                 .desks
                 .iter()
-                .filter(|d| s.bound(&d.agent, &d.model).is_ok())
                 .flat_map(|d| {
                     d.schedules
                         .iter()
-                        .filter(|t| {
-                            t.enabled && t.next <= now() && !s.running.contains_key(&t.last_room)
-                        })
+                        .filter(|t| t.due(now()) && !s.running.contains_key(&t.last_room))
                         .map(move |t| (d.agent.clone(), d.model.clone(), t.clone()))
                 })
                 .take(4usize.saturating_sub(s.running.len()))

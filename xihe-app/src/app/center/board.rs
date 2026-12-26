@@ -9,6 +9,9 @@ struct Board {
 }
 impl Board {
     fn request(self, action: BoardAction) {
+        self.request_on(action, String::new())
+    }
+    fn request_on(self, action: BoardAction, origin: String) {
         if self.waiting.try_get_untracked() != Some(false) {
             return;
         }
@@ -21,17 +24,42 @@ impl Board {
                 .unwrap_or_default()
         });
         self.waiting.set(true);
+        let overview = self.ui.page.get_untracked() == Route::Overview;
         spawn_local(async move {
             let creating = matches!(action, BoardAction::Create { .. });
             let updating = !matches!(action, BoardAction::List);
-            let result = call::<BoardSnapshot>(Request::Board { model, action }).await;
+            let load = || {
+                call::<BoardSnapshot>(Request::Board {
+                    model: model.clone(),
+                    action: BoardAction::Inbox,
+                })
+            };
+            let result = if overview && !updating {
+                load().await
+            } else {
+                let target = if origin.is_empty() {
+                    model.clone()
+                } else {
+                    origin
+                };
+                match call::<BoardSnapshot>(Request::Board {
+                    model: target,
+                    action,
+                })
+                .await
+                {
+                    Ok(_) if overview && !creating => load().await,
+                    result => result,
+                }
+            };
             if self.waiting.try_set(false).is_some() {
                 return;
             }
             match result {
                 Ok(board) => {
-                    if !self.issue.with_untracked(String::is_empty) {
-                        self.issue.set(String::new());
+                    let issue = board.unavailable.join(" · ");
+                    if self.issue.with_untracked(|old| *old != issue) {
+                        self.issue.set(issue)
                     }
                     if self.rows.with_untracked(|rows| *rows != board.tasks) {
                         self.rows.set(board.tasks)
@@ -128,6 +156,7 @@ pub(super) fn show(ui: Ui, page: Route) -> impl IntoView {
         {match page{
             Route::Board=>view!{
                 {move||background(ui)}
+                {growth(ui)}
                 {move||graph(board.rows.get())}
                 {move||{
                     let rows=board.rows.get();
@@ -137,7 +166,7 @@ pub(super) fn show(ui: Ui, page: Route) -> impl IntoView {
                     (0..3).map(|i|group(board,&rows,i)).collect_view().into_any()
                 }}
             }.into_any(),
-            Route::Plans=>(move||tasks::schedules(ui,ui.board())).into_any(),
+            Route::Plans=>(move||tasks::schedules(ui)).into_any(),
             _=>(move||activity(board,page)).into_any()
         }}
     }
@@ -218,7 +247,14 @@ fn activity(board: Board, page: Route) -> AnyView {
     let pending = count(0);
     let running = count(1) + runs.iter().filter(|r| r.running()).count();
     let finished = count(2) + runs.iter().filter(|r| !r.running()).count();
-    let mut plans = ui.board().schedules;
+    let mut plans = ui.state.with(|s| {
+        s.data
+            .desks
+            .iter()
+            .filter(|d| d.agent == agent.id)
+            .flat_map(|d| d.schedules.clone())
+            .collect::<Vec<_>>()
+    });
     let paused = plans
         .iter()
         .filter(|t| !t.enabled && (t.status.starts_with("已暂停 ·") || t.status == "上次运行中断"))
@@ -290,7 +326,8 @@ fn row(board: Board, r: BoardRow) -> impl IntoView {
     let decide = |decision: &'static str, label: &'static str| {
         let id = r.id.clone();
         let revision = r.revision;
-        view! {<button disabled=move||board.waiting.get() on:click=move|_|board.request(BoardAction::Decide{id:id.clone(),revision,decision:decision.into()})>{label}</button>}
+        let origin = r.origin_model.clone();
+        view! {<button disabled=move||board.waiting.get() on:click=move|_|board.request_on(BoardAction::Decide{id:id.clone(),revision,decision:decision.into()},origin.clone())>{label}</button>}
     };
     let status = stage(&r.state);
     let mut actions = Vec::new();
@@ -300,7 +337,7 @@ fn row(board: Board, r: BoardRow) -> impl IntoView {
             actions.push(decide("deny", tr(TextKey::Deny)))
         }
         "review" => {
-            if r.detail["clean"] == true {
+            if r.detail["clean"] == true && r.detail["check"]["passed"] != false {
                 actions.push(decide("accept", tr(TextKey::AcceptJob)))
             }
             actions.push(decide("reject", tr(TextKey::ReturnJob)))
@@ -315,6 +352,23 @@ fn row(board: Board, r: BoardRow) -> impl IntoView {
     let original = r.question.split_once('】').map_or(&*r.question, |p| p.1);
     let retry = original.split("\n\n").next().unwrap_or_default().to_owned();
     let mut summary = Vec::new();
+    if let Some(ok) = r.detail["check"]["passed"].as_bool() {
+        let rule = r.detail["check"]["rule"].as_str().unwrap_or("");
+        summary.push(format!(
+            "{} · {rule}",
+            tr(if ok {
+                TextKey::CheckPassed
+            } else {
+                TextKey::CheckFailed
+            })
+        ));
+    }
+    if r.detail["suggestions_paused"] == true {
+        summary.push(tr(TextKey::SuggestionsPaused).into())
+    }
+    if let Some(target) = r.network_summary() {
+        summary.push(target);
+    }
     if let Some(tool) = r.detail["tool"].as_str() {
         let args = &r.detail["arguments"];
         let body = if tool == "write_file" {
@@ -355,21 +409,36 @@ fn row(board: Board, r: BoardRow) -> impl IntoView {
             "clock" => tr(TextKey::UtcTime),
             "count_lines" => tr(TextKey::CountNewlines),
             "sort_lines" => tr(TextKey::SortUnique),
+            name if name.starts_with("search_") => tr(TextKey::SearchTask),
+            name if name.starts_with("browser_") => tr(TextKey::BrowseTask),
             _ => tr(TextKey::FileCopy),
         },
         r.id.chars().take(8).collect::<String>()
     );
+    let other = !r.origin_model.is_empty() && r.origin_model != board.ui.current().model;
+    let owner = board.ui.state.with_untracked(|s| {
+        s.data
+            .models
+            .iter()
+            .find(|m| m.id == r.origin_model)
+            .map(|m| format!("{} · ", m.name))
+            .unwrap_or_default()
+    });
     let detail = serde_json::to_string_pretty(&r.detail).unwrap_or_default();
     let has_detail = detail != "{}";
     let title = r.question.lines().next().unwrap_or_default().to_owned();
     view! {
         <article class="desk-entry board-row" class:needs=move||status.0==0>
-            <small>{label}{if r.channel.starts_with("remote/"){format!(" · {} #{}",tr(TextKey::RemoteSource),r.channel[7..].chars().take(8).collect::<String>())}else{String::new()}}</small><h3>{title}</h3>
+            <small>{owner}{label}{if r.channel.starts_with("remote/"){format!(" · {} #{}",tr(TextKey::RemoteSource),r.channel[7..].chars().take(8).collect::<String>())}else{String::new()}}</small><h3>{title}</h3>
+            {r.detail["artifact"].as_str().filter(|_|matches!(r.state.as_str(),"review"|"accepted")).map(|text|{
+                let href=format!("data:text/markdown;charset=utf-8,{}",js_sys::encode_uri_component(text));
+                view!{<a download="result.md" href=href>{tr(TextKey::ExportArtifact)}</a>}
+            })}
             {summary.into_iter().map(|text|view!{<p class="board-output">{text}</p>}).collect_view()}
             <details><summary>{tr(TextKey::TaskRole)}</summary><p>{r.question}</p></details>
             <div class="desk-buttons">
                 {actions}
-                {(r.channel=="web"&&(status.0<2||r.state=="accepted")).then(||view!{<button on:click=move|_|board.create(false,String::new(),id.clone())>{tr(TextKey::AddFollowUpJob)}</button>})}
+                {(!other&&r.channel=="web"&&(status.0<2||r.state=="accepted")).then(||view!{<button on:click=move|_|board.create(false,String::new(),id.clone())>{tr(TextKey::AddFollowUpJob)}</button>})}
                 {(status.0==2&&r.state!="accepted").then(||view!{<button on:click=move|_|board.create(false,retry.clone(),String::new())>{tr(TextKey::RetryWithEdits)}</button>})}
             </div>
             {has_detail.then(||view!{<details><summary>{tr(TextKey::RunHistory)}</summary><pre>{detail}</pre></details>})}
@@ -409,6 +478,8 @@ pub(super) fn editor(ui: Ui, panel: Panel) -> AnyView {
     let parent = RwSignal::new(after);
     let text = RwSignal::new(question);
     let source = RwSignal::new(String::new());
+    let rule = RwSignal::new(String::new());
+    let expected = RwSignal::new(String::new());
     let plan_mode = RwSignal::new(start_with_plan);
     view!{
         {start_with_plan.then(||view!{
@@ -419,27 +490,86 @@ pub(super) fn editor(ui: Ui, panel: Panel) -> AnyView {
             <div hidden=move||!plan_mode.get()>{plan(ui)}</div>
         })}
         <div hidden=move||plan_mode.get()>
-        <form on:submit=move|e|{e.prevent_default();board.request(BoardAction::Create{agent:owner.get_untracked(),question:text.get_untracked(),source:source.get_untracked(),profile:profile.get_untracked(),after:parent.get_untracked()})}>
+        <form on:submit=move|e|{e.prevent_default();board.request(BoardAction::Create{agent:owner.get_untracked(),question:text.get_untracked(),source:source.get_untracked(),profile:profile.get_untracked(),after:parent.get_untracked(),rule:rule.get_untracked(),expected:if rule.get_untracked().is_empty(){String::new()}else{expected.get_untracked()}})}>
         <label>{tr(TextKey::Assignee)}<select on:change=move|e|owner.set(event_target_value(&e))>
         {actors.into_iter().map(|a|view!{<option selected=a.id==owner.get_untracked() value=a.id.clone()>{a.display_name()}</option>}).collect_view()}</select></label>
         <label>{tr(TextKey::Deliverables)}<textarea rows=3 required prop:value=text.get_untracked() on:input=move|e|text.set(event_target_value(&e))></textarea></label>
-        <label>{tr(TextKey::OptionalSourceCopy)}<textarea rows=3 on:input=move|e|source.set(event_target_value(&e))></textarea></label>
+        {attachments::import_files(ui,source)}
+        <label>{tr(TextKey::OptionalSourceCopy)}<textarea prop:value=move||source.get() rows=3 on:input=move|e|source.set(event_target_value(&e))></textarea></label>
+        <label>{tr(TextKey::LocalCheck)}<select on:change=move|e|rule.set(event_target_value(&e))>
+            <option value="">{tr(TextKey::HumanOnly)}</option>
+            <option value="exact">{tr(TextKey::MatchExactly)}</option>
+            <option value="contains">{tr(TextKey::MatchLines)}</option>
+            <option value="json">{tr(TextKey::MatchJson)}</option>
+        </select></label>
+        <Show when=move||!rule.get().is_empty()>
+            <label>{tr(TextKey::ExpectedCopy)}<textarea rows=2 required maxlength=4096 prop:value=move||expected.get() on:input=move|e|expected.set(event_target_value(&e))></textarea></label>
+            <small>{tr(TextKey::CheckHint)}</small>
+        </Show>
         <label>{tr(TextKey::Prerequisite)}<select on:change=move|e|parent.set(event_target_value(&e))>
             <option value="">{tr(TextKey::QueueNow)}</option>
-            {rows.get_untracked().into_iter().filter(|r|stage(&r.state).0<2||r.state=="accepted").map(|r|view!{
+            {rows.get_untracked().into_iter().filter(|r|r.channel=="web"&&(r.origin_model.is_empty()||r.origin_model==current.model)&&(stage(&r.state).0<2||r.state=="accepted")).map(|r|view!{
                 <option selected=r.id==parent.get_untracked() value=r.id.clone()>{r.question.chars().take(48).collect::<String>()}</option>
             }).collect_view()}
         </select></label>
         <label>{tr(TextKey::ExecutionPermissions)}<select on:change=move|e|profile.set(event_target_value(&e))>
-            <option value="default">{tr(TextKey::SourceCopyOnly)}</option>
-            <option value="sort_lines">{tr(TextKey::AllowSort)}</option>
-            <option value="count_lines">{tr(TextKey::AllowLineCount)}</option>
-            <option value="system">{tr(TextKey::AllowSystemQuery)}</option>
-            <option value="clock">{tr(TextKey::AllowUtcTime)}</option>
+            {profile_options(ui,"default")}
         </select></label>
         <small>{tr(TextKey::JobExecutionHint)}</small>
         <button class="primary save" disabled=move||waiting.get()>{tr(TextKey::SubmitJob)}</button>
         </form>
         </div>
     }.into_any()
+}
+
+#[derive(Clone, serde::Deserialize)]
+struct Stats {
+    reviewed: u64,
+    accepted: u64,
+    tokens: u64,
+    checked: u64,
+    matched: u64,
+    paused: u64,
+}
+#[derive(Clone, serde::Deserialize)]
+struct Report {
+    groups: [Stats; 2],
+    windows: [Stats; 2],
+    unresolved: u64,
+}
+
+fn growth(ui: Ui) -> impl IntoView {
+    let result = RwSignal::new(None::<(String, Report)>);
+    let loading = RwSignal::new(false);
+    view! {
+        <section class="desk-entry">
+        <button disabled=move||loading.get() on:click=move|_|{
+            let model=ui.current().model;
+            loading.set(true);
+            spawn_local(async move{
+                let response=call::<Report>(Request::Growth{model:model.clone()}).await;
+                if loading.try_set(false).is_some(){return}
+                match response{
+                    Ok(report)=>result.set(Some((model,report))),
+                    Err(e)=>{result.set(None);ui.error.set(e)}
+                }
+            })
+        }>{tr(TextKey::GrowthReport)}</button>
+        {move||result.get().filter(|(m,_)|ui.state.with(|s|s.data.agents.iter().any(|a|a.id==ui.agent.get()&&a.model==*m))).map(|(_,report)|{
+            let labels=[TextKey::NoAdvice,TextKey::HasAdvice,TextKey::Recent20,TextKey::Earlier20];
+            let groups=report.groups.into_iter().chain(report.windows).zip(labels);
+            view!{
+                {groups.map(|(s,key)|{
+                    let ratio=s.accepted.saturating_mul(100).checked_div(s.reviewed).map(|v|format!("{v}%")).unwrap_or_else(||"—".into());
+                    let cost=s.tokens.checked_div(s.accepted).map(|v|v.to_string()).unwrap_or_else(||"—".into());
+                    view!{<p><strong>{tr(key)}</strong>
+                        {format!(" · ✓ {}/{} ({ratio}) · {cost} tokens/✓ · {} {}/{} · {} {}",s.accepted,s.reviewed,tr(TextKey::LocalCheck),s.matched,s.checked,tr(TextKey::PausedCount),s.paused)}
+                        {(s.reviewed<5).then(||view!{<small>{tr(TextKey::TooFewSamples)}</small>})}
+                    </p>}
+                }).collect_view()}
+                <small>{format!("{} {} · {}",tr(TextKey::UnresolvedJobs),report.unresolved,tr(TextKey::GrowthHint))}</small>
+            }
+        })}
+        </section>
+    }
 }

@@ -195,6 +195,7 @@ impl Desk {
                 }
             }
             DeskAction::Schedule {
+                watch,
                 calendar,
                 plan,
                 delay,
@@ -210,38 +211,87 @@ impl Desk {
                     Some(_) => return Err("计划时间无效".into()),
                     None => now + u64::from(delay) * 60,
                 };
+                let watch = watch.map(Watch::validated).transpose()?;
+                let event = watch.as_ref().is_some_and(Watch::event);
+                if watch.is_some() && calendar.is_none() && minutes == 0 {
+                    return Err("条件监控需要重复间隔或日历计划".into());
+                }
+                if event
+                    && (calendar.is_some()
+                        || self.schedules.iter().any(|t| {
+                            t.watch.as_ref().is_some_and(|w| {
+                                Some(&w.source) == watch.as_ref().map(|r| &r.source)
+                            })
+                        }))
+                {
+                    return Err("事件名称需唯一，使用间隔计划设置冷却时间".into());
+                }
                 self.schedules.push(Schedule {
+                    watch,
                     calendar,
                     destination: String::new(),
                     id: Uuid::new_v4().to_string(),
                     plan,
                     minutes,
-                    next,
+                    next: if event { now } else { next },
                     enabled: true,
                     last_room: String::new(),
-                    status: "等待执行".into(),
+                    status: if event {
+                        "等待事件"
+                    } else {
+                        "等待执行"
+                    }
+                    .into(),
                 })
             }
-            DeskAction::Manage { id, delete } => {
+            DeskAction::Manage {
+                id,
+                delete,
+                run_now,
+                confirmed_destination,
+            } => {
                 let task = self
                     .schedules
                     .iter_mut()
                     .find(|t| t.id == id)
                     .ok_or("计划已移除")?;
+                if (run_now && (delete || !task.can_run_now()))
+                    || (confirmed_destination.is_some()
+                        && (delete || task.enabled || !task.plan.deliver))
+                {
+                    return Err("计划已变更".into());
+                }
                 if delete {
                     self.schedules.retain(|t| t.id != id);
                 } else {
                     task.enabled = !task.enabled;
                     if task.enabled {
                         let now = super::jobs::now();
-                        task.next = match &task.calendar {
-                            Some(rule) => rule.after(now)?,
-                            None => now + u64::from(task.minutes.max(1)) * 60,
-                        };
-                        if task.status != "执行中" {
-                            task.status = "等待执行".into();
+                        // A matched change is already in the digest / deduplication
+                        // history. Only claim consumes it. Events also keep their cooldown.
+                        let event = task.watch.as_ref().is_some_and(Watch::event);
+                        let pending = task.watch.as_ref().is_some_and(|w| w.ready);
+                        if run_now {
+                            task.next = now;
+                        } else if !event && !pending {
+                            task.next = match &task.calendar {
+                                Some(rule) => rule.after(now)?,
+                                None => now + u64::from(task.minutes.max(1)) * 60,
+                            };
                         }
-                    } else if task.status == "等待执行" {
+                        if let Some(w) = &mut task.watch {
+                            w.failures = 0;
+                        }
+                        if task.status != "执行中" {
+                            task.status = if event && !pending {
+                                "等待事件"
+                            } else {
+                                "等待执行"
+                            }
+                            .into();
+                        }
+                    } else if matches!(task.status.as_str(), "等待执行" | "已完成" | "等待事件")
+                    {
                         task.status = "已暂停".into();
                     }
                 }

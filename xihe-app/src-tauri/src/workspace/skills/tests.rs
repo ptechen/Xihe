@@ -875,6 +875,33 @@ async fn direct_dispatch_uses_only_the_callers_plugin_config_and_grants() {
             json!({"tag":tag,"args":{"command":"原文  空格\n换行","commandName":"echo","skillName":"echo"}})
         );
     }
+    let saved = host
+        .dispatch(Request::SaveAgent {
+            agent: Agent {
+                name: "复核".into(),
+                model: "m".into(),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    let reviewer = saved["data"]["agents"][2]["id"].as_str().unwrap();
+    let before = host.lock().unwrap().saved.data.rooms.len();
+    let error = host
+        .dispatch(Request::RunTask {
+            agent: "main".into(),
+            model: "m".into(),
+            plan: Plan {
+                review_last: true,
+                peers: vec![format!("{other}:m"), format!("{reviewer}:m")],
+                text: "/echo 待复核".into(),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap_err();
+    assert!(error.contains("顺序复核不能使用直调工具"), "{error}");
+    assert_eq!(host.lock().unwrap().saved.data.rooms.len(), before);
     let mut settings = BindingSettings::default();
     settings
         .skills

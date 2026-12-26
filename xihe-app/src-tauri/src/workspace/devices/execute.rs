@@ -1,10 +1,11 @@
 use super::*;
-use crate::runtime::Advisor;
+use crate::runtime::{Advisor, Job};
 use std::time::Duration;
 use xihe_ecs_agent::agent_llm::ToolCall;
 
 pub(super) enum Work {
     Ask(Box<Advisor>),
+    Managed(Box<(Session, Job)>),
     Tool(Box<Toolbox>, ToolCall),
 }
 
@@ -19,6 +20,14 @@ impl Execute for Work {
                 a.ask(&a.system, content.text.clone()).await
             }
             Self::Ask(a) => a.vision(content).await,
+            Self::Managed(mut run) => {
+                let turn = run.1.run().await;
+                if turn.error.is_empty() {
+                    Ok(turn.answer)
+                } else {
+                    Err(turn.error)
+                }
+            }
             Self::Tool(tools, call) => tools.execute_approved(&call).await.map(|mut v| {
                 if call.name == "read_page"
                     && let Some(obj) = v.as_object_mut()
@@ -79,7 +88,8 @@ impl Advisor {
 
 impl Workspace {
     pub(super) fn check_model(&self, agent: &str, model: &str) -> Result<Advisor> {
-        let mut a = self.lock()?.advisor(agent, model)?;
+        let state = self.lock()?;
+        let mut a = state.advisor(agent, model)?;
         let name = a.model.name.to_lowercase();
         if name.starts_with("openclaw:")
             || name.starts_with("openclaw/")
@@ -90,12 +100,38 @@ impl Workspace {
         a.system = self.role(&a.agent)?;
         Ok(a)
     }
-    pub(super) fn prepare(&self, content: &Content, agent: &str, model: &str) -> Result<Work> {
+    pub(super) fn prepare(
+        self: &Arc<Self>,
+        content: &Content,
+        agent: &str,
+        model: &str,
+    ) -> Result<Work> {
         match content.kind {
             Kind::Review | Kind::Ask => {
                 let a = self.check_model(agent, model)?;
                 if !content.image.is_empty() && a.model.anthropic {
                     return Err("图片需使用支持视觉的 OpenAI 兼容模型".into());
+                }
+                // The recipient approves the text request first. Never add local
+                // plugins, conversation history or tools to released review requests.
+                if content.kind == Kind::Ask
+                    && content.image.is_empty()
+                    && let Some(manager) =
+                        FileTools::bind(self, &self.lock()?.saved.data, &a.agent, false)
+                {
+                    let (session, mut job) = Session::create(
+                        a.agent,
+                        a.model,
+                        a.key,
+                        vec![],
+                        History::default(),
+                        content.text.clone(),
+                        self.market.clone(),
+                    );
+                    job.system = a.system;
+                    job.interactive = false;
+                    job.file_tools = Some(manager);
+                    return Ok(Work::Managed(Box::new((session, job))));
                 }
                 Ok(Work::Ask(Box::new(a)))
             }
@@ -219,4 +255,55 @@ impl Workspace {
         hub.running.insert(id, handle);
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn approved_device_text_uses_the_recipient_scope_but_reviews_remain_read_only() {
+    let (dir, server) = validation::fixture(vec!["done"]).await;
+    let host = Arc::new(Workspace::open(dir.path().into()).unwrap());
+    let mut content = Content {
+        kind: Kind::Ask,
+        text: "hello".into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        host.prepare(&content, "main", "m").unwrap(),
+        Work::Managed(_)
+    ));
+    host.lock()
+        .unwrap()
+        .saved
+        .data
+        .desk_mut("main", "m")
+        .connections
+        .agent_writes = AgentWriteScope::Own;
+    let work = host.prepare(&content, "main", "m").unwrap();
+    assert_eq!(work.execute(&content).await.unwrap(), "done");
+    let requests = server.await.unwrap();
+    let tools = requests[0]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 8);
+    assert!(tools.iter().any(|t| t["function"]["name"] == "write"));
+    host.lock()
+        .unwrap()
+        .saved
+        .data
+        .desk_mut("main", "m")
+        .connections
+        .agent_writes = AgentWriteScope::Off;
+    assert!(matches!(
+        host.prepare(&content, "main", "m").unwrap(),
+        Work::Ask(_)
+    ));
+    host.lock()
+        .unwrap()
+        .saved
+        .data
+        .desk_mut("main", "m")
+        .connections
+        .agent_writes = AgentWriteScope::All;
+    content.kind = Kind::Review;
+    assert!(matches!(
+        host.prepare(&content, "main", "m").unwrap(),
+        Work::Ask(_)
+    ));
 }

@@ -27,6 +27,7 @@ use market::Market;
 use navigation::{Navigate, Route};
 use serde::{Serialize, de::DeserializeOwned};
 use shell::{Appearance, Header, Sidebar};
+use skills::AgentExtensions;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]

@@ -55,54 +55,9 @@ pub(super) fn controls(ui: Ui) -> impl IntoView {
             ui.current().model,
         )
     };
-    let attach = move |e| {
-        let input = event_target::<web_sys::HtmlInputElement>(&e);
-        let Some(file) = input.files().and_then(|files| files.get(0)) else {
-            return;
-        };
-        input.set_value("");
-        let mime = file.type_();
-        let image = matches!(mime.as_str(), "image/png" | "image/jpeg");
-        let name = file.name();
-        let text = name.rsplit_once('.').is_some_and(|(_, suffix)| {
-            matches!(
-                suffix.to_ascii_lowercase().as_str(),
-                "txt" | "md" | "csv" | "json" | "log" | "tsv"
-            )
-        });
-        if file.size() == 0.
-            || (!image && !text)
-            || file.size() > if image { 384. * 1024. } else { 48. * 1024. }
-        {
-            ui.error.set(tr(TextKey::AttachmentLimit).into());
-            return;
-        }
-        let here = scope();
-        spawn_local(async move {
-            let buffer = JsFuture::from(file.array_buffer()).await;
-            if scope() != here {
-                return;
-            }
-            if let Ok(buffer) = buffer {
-                let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-                if image {
-                    ui.image
-                        .set(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
-                    return;
-                }
-                if let Ok(value) = String::from_utf8(bytes)
-                    && !value.contains('\0')
-                {
-                    ui.draft
-                        .update(|v| v.push_str(&format!("\n【{name}】\n{value}\n【/】\n")));
-                    return;
-                }
-            }
-            ui.error.set(tr(TextKey::AttachmentLimit).into());
-        });
-    };
+    let attach = move |e| select_files(ui, ui.draft, e, true);
     view! {
-        <label class="attach" title=tr(TextKey::AttachmentLimit)>"＋"<input type="file" aria-label=tr(TextKey::AttachFile) accept=".md,.csv,.tsv,.json,.txt,.log,image/png,image/jpeg" on:change=attach/></label>
+        <label class="attach" title=tr(TextKey::AttachmentLimit)>"＋"<input type="file" aria-label=tr(TextKey::AttachFile) multiple accept=".pdf,.docx,.xlsx,.pptx,.md,.csv,.tsv,.json,.txt,.log,image/png,image/jpeg" on:change=attach/></label>
         <button class="dictate" disabled=move||listening.get() on:click=move|_|{
             if !window().confirm_with_message(tr(TextKey::DictateInfo)).unwrap_or(false){return}
             listening.set(true);let here=scope();
@@ -114,4 +69,76 @@ pub(super) fn controls(ui: Ui) -> impl IntoView {
             })
         }>{move||if listening.get(){"…"}else{tr(TextKey::Dictation)}}</button>
     }
+}
+
+pub(super) fn import_files(ui: Ui, target: RwSignal<String>) -> impl IntoView {
+    view! {<label>{tr(TextKey::ImportSource)}
+    <input type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.json,.csv,.tsv,.log"
+        on:change=move|e|select_files(ui,target,e,false)/></label>}
+}
+
+fn select_files(ui: Ui, target: RwSignal<String>, e: web_sys::Event, chat: bool) {
+    let input = event_target::<web_sys::HtmlInputElement>(&e);
+    let Some(list) = input.files() else { return };
+    let files = (0..list.length())
+        .filter_map(|i| list.get(i))
+        .collect::<Vec<_>>();
+    input.set_value("");
+    let scope = move || {
+        (
+            ui.room.get_untracked(),
+            ui.agent.get_untracked(),
+            ui.current().model,
+        )
+    };
+    let here = scope();
+    spawn_local(async move {
+        let issue = || ui.error.set(tr(TextKey::AttachmentLimit).into());
+        if files.len() > 8 {
+            return issue();
+        }
+        let mut text = String::new();
+        let mut image = None;
+        for file in files {
+            let mime = file.type_();
+            let picture = chat && matches!(mime.as_str(), "image/png" | "image/jpeg");
+            let limit = if picture { 384 * 1024 } else { 6 * 1024 * 1024 };
+            if file.size() == 0. || file.size() > limit as f64 || (picture && image.is_some()) {
+                return issue();
+            }
+            let Ok(buffer) = JsFuture::from(file.array_buffer()).await else {
+                return issue();
+            };
+            let data = STANDARD.encode(js_sys::Uint8Array::new(&buffer).to_vec());
+            if picture {
+                image = Some(format!("data:{mime};base64,{data}"));
+                continue;
+            }
+            let name = file.name();
+            match call::<String>(Request::ExtractDocument {
+                name: name.clone(),
+                data,
+            })
+            .await
+            {
+                Ok(value) => text.push_str(&format!("\n【{name}】\n{value}\n【/】\n")),
+                Err(e) => {
+                    ui.error.set(e);
+                    return;
+                }
+            }
+        }
+        if scope() != here {
+            return;
+        }
+        if let Some(size) = target.try_with_untracked(String::len) {
+            if size + text.len() > 64000 {
+                return issue();
+            }
+            if let Some(value) = image {
+                ui.image.set(value)
+            }
+            target.update(|v| v.push_str(&text));
+        }
+    });
 }

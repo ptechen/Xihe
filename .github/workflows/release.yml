@@ -49,6 +49,7 @@ jobs:
     needs: source
     if: needs.source.outputs.version != ''
     env:
+      XIHE_PUSH_URL: ${{ vars.XIHE_PUSH_URL }}
       VERSION_CONFIG: '{"version":"${{ needs.source.outputs.version }}"}'
     strategy:
       fail-fast: false
@@ -91,6 +92,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Configure optional mobile notifications
+        if: env.XIHE_PUSH_URL != '' && (matrix.platform == 'Android' || matrix.platform == 'iOS')
+        env:
+          GOOGLE_CONFIG: ${{ matrix.platform == 'Android' && secrets.ANDROID_GOOGLE_SERVICES_BASE64 || '' }}
+        run: |
+          python3 scripts/mobile_push.py "${{ matrix.platform }}"
+          echo "XIHE_PUSH_FEATURES=--features mobile-push" >> "$GITHUB_ENV"
       - name: Build the Android APK
         if: matrix.platform == 'Android'
         working-directory: xihe-app
@@ -100,7 +108,7 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
           fi
-          cargo tauri android build --ci --target aarch64 --apk --config "$VERSION_CONFIG" -- --locked
+          cargo tauri android build ${XIHE_PUSH_FEATURES:-} --ci --target aarch64 --apk --config "$VERSION_CONFIG" -- --locked
       - name: Sign and verify the APK
         if: matrix.platform == 'Android'
         env:
@@ -122,11 +130,11 @@ jobs:
           rustup target add aarch64-apple-ios
           if [[ -z "$IOS_CERTIFICATE$IOS_CERTIFICATE_PASSWORD$IOS_MOBILE_PROVISION" ]]; then
             unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION
-            cargo tauri ios build --ci --target aarch64 --config "$VERSION_CONFIG" --no-sign -- --locked
+            cargo tauri ios build ${XIHE_PUSH_FEATURES:-} --ci --target aarch64 --config "$VERSION_CONFIG" --no-sign -- --locked
             asset=Xihe-iOS-arm64-unsigned.ipa
           else
             : "${IOS_CERTIFICATE:?}" "${IOS_CERTIFICATE_PASSWORD:?}" "${IOS_MOBILE_PROVISION:?}"
-            cargo tauri ios build --ci --target aarch64 --config "$VERSION_CONFIG" --export-method release-testing -- --locked
+            cargo tauri ios build ${XIHE_PUSH_FEATURES:-} --ci --target aarch64 --config "$VERSION_CONFIG" --export-method release-testing -- --locked
             asset=Xihe-iOS-arm64.ipa
           fi
           cp src-tauri/gen/apple/build/arm64/*.ipa "../target/release-assets/$asset"

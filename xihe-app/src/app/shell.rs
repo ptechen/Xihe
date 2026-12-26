@@ -129,6 +129,10 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
 #[component]
 pub(super) fn Header(ui: Ui) -> impl IntoView {
     let opened = move || ui.menu.get() == Menu::Agents;
+    let extensions = Memo::new(move |_| {
+        let agent = ui.current();
+        ui.state.with(|s| s.extension_count(&agent))
+    });
     view! {
       <header>
         <button aria-label=tr(TextKey::OpenNavigation) class="unfold" on:click=move|_|{ui.compact.set(false);ui.mobile.set(true)}>{icon("panel")}</button>
@@ -154,7 +158,9 @@ pub(super) fn Header(ui: Ui) -> impl IntoView {
           <b></b>{move||ui.state.with(|s|if s.data.agents.is_empty(){tr(TextKey::NotReady)}else if s.busy.is_empty(){tr(TextKey::EngineReady)}else{tr(TextKey::Running)})}
         </div>
         <span class="sep"></span>
-        <button class="ext" aria-label=tr(TextKey::Extensions) title=tr(TextKey::ManageCurrentAgentExtensions) on:click=move|_|ui.goto(Route::Skills)>{icon("pack")}<span>{tr(TextKey::Extensions)}</span><small>{move||ui.current().addons.len()}</small></button>
+        <button class="ext" aria-label=tr(TextKey::Extensions) title=tr(TextKey::ManageCurrentAgentExtensions) on:click=move|_|ui.goto(Route::Skills)>
+            {icon("pack")}<span>{tr(TextKey::Extensions)}</span><small>{move||extensions.get().enabled}</small>
+        </button>
         <button class="language" disabled=move||ui.dialog.get()!=Edit::Closed title=tr(TextKey::SwitchLanguage) aria-label=tr(TextKey::SwitchLanguage)
           on:click=move|_|{ui.menu.set(Menu::Closed);window().toggle_language()}>
           {{

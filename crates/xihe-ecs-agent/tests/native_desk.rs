@@ -42,6 +42,54 @@ fn decision(row: &Value, action: &str) -> Value {
     json!({"action":action,"key":row["id"],"revision":row["revision"],"event":format!("{}-{}-{}",row["id"],row["revision"],action)})
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn parked_studio_workers_remove_their_private_copies() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir()?;
+    let temp = root.path().join("scratch");
+    std::fs::create_dir(&temp)?;
+    // Run the real worker with an offline provider and a private, observable temp root.
+    let script = root.path().join("worker");
+    symlink(env!("CARGO_BIN_EXE_xihe-task"), root.path().join("task"))?;
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+here=${0%/*}
+export TMPDIR="$here/scratch"
+exec "$here/task" --demo
+"#,
+    )?;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+    let desk = Desk::studio(
+        &root.path().join("desk.sqlite"),
+        &script,
+        json!({"model":"fixture","base":"","local":true,"anthropic":false,"bearer":false}),
+        json!({"default":{"profile":{"allow":["read_file","write_file"]}}}),
+    )?;
+    send(
+        &desk,
+        json!({"action":"submit","event":"start","question":"记录","source":"私有资料"}),
+    )?;
+    for (state, action) in [
+        ("approval", "approve"),
+        ("review", "accept"),
+        ("accepted", ""),
+    ] {
+        let row = wait(&desk, state).await?;
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while std::fs::read_dir(&temp).unwrap().next().is_some() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        if !action.is_empty() {
+            send(&desk, decision(&row, action))?;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn approvals_resume_without_replaying_or_changing_scope() -> Result<()> {
     let dir = tempfile::tempdir()?;

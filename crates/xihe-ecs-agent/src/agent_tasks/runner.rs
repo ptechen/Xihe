@@ -283,7 +283,10 @@ pub async fn run_task_worker() -> Result<()> {
         let Some(cp) = &cp else {
             return terminal_failure("checkpoint_mismatch");
         };
-        let Ok(ids) = cp.restore(app.world_mut()).await else {
+        let Ok(ids) = cp
+            .restore_timed(app.world_mut(), request.connection.is_some())
+            .await
+        else {
             return terminal_failure("checkpoint_unavailable");
         };
         let Some(&entity) = ids.get("desk") else {
@@ -344,11 +347,18 @@ pub async fn run_task_worker() -> Result<()> {
             continue;
         }
         if let Some(pending) = a.awaiting() {
-            send(
-                json!({"state":"approval","tool":pending.tool(),"arguments":pending.arguments(),
-                "checkpoint":boundary,"advice":advice,"skill":prepared.skill,"tools":spec.tools}),
-            )?;
-            if !receive::<bool>()? {
+            let mut prompt = json!({"state":"approval","tool":pending.tool(),"arguments":pending.arguments(),
+                "checkpoint":boundary,"advice":advice,"skill":prepared.skill,"tools":spec.tools});
+            if request.connection.is_some()
+                && let Some(target) = request.profile.network_target(pending.tool())
+            {
+                prompt["network"] = target;
+            }
+            send(prompt)?;
+            let Some(approved) = receive::<Option<bool>>()? else {
+                return Ok(());
+            };
+            if !approved {
                 a.reject("denied");
                 return Ok(send(json!({"state":"cancelled"}))?);
             }
@@ -390,7 +400,9 @@ pub async fn run_task_worker() -> Result<()> {
             json!({"state":"review","answer":a.answer(),"clean":clean,"spend":a.spend(),"artifact":artifact,
             "assessment":assessment,"advice":advice,"skill":prepared.skill,"tools":spec.tools,"checkpoint":boundary}),
         )?;
-        let accepted: bool = receive()?;
+        let Some(accepted) = receive::<Option<bool>>()? else {
+            return Ok(());
+        };
         let key = rt
             .app()
             .world()

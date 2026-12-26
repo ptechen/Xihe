@@ -190,6 +190,11 @@ pub(super) struct InteractivePage {
     workspace: Workspace,
 }
 impl Recipe {
+    #[cfg(feature = "openai")]
+    pub(super) fn approval_target(&self) -> Value {
+        json!({"url":self.url,"actions":self.actions})
+    }
+
     pub(super) fn bind(
         &self,
         name: &str,

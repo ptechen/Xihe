@@ -103,7 +103,9 @@ async fn two_studios_offline_delivery_approval_model_and_revocation() {
         .unwrap()
         .unwrap();
     let request = crate::tests::read_request(&mut conn).await;
-    assert!(request["tools"].is_null());
+    let offered = request["tools"].as_array().unwrap();
+    assert_eq!(offered.len(), 8);
+    assert!(offered.iter().any(|t| t["function"]["name"] == "read"));
     assert_eq!(request["messages"][1]["content"], "report");
     let body=json!({"model":"vision","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}).to_string();
     conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();

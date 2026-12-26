@@ -39,12 +39,22 @@ impl Job {
         call: &ToolCall,
         timeout: std::time::Duration,
     ) -> std::result::Result<(), ToolState> {
-        if !self.interactive {
-            return Err(ToolState::Unavailable);
-        }
         let arguments = call.arguments.to_string();
         if arguments.len() > 32000 {
             return Err(ToolState::Refused);
+        }
+        self.confirm(label, &call.name, arguments, timeout).await
+    }
+
+    async fn confirm(
+        &self,
+        label: &str,
+        tool: &str,
+        arguments: String,
+        timeout: std::time::Duration,
+    ) -> std::result::Result<(), ToolState> {
+        if !self.interactive {
+            return Err(ToolState::Unavailable);
         }
         let id = Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
@@ -67,7 +77,7 @@ impl Job {
         let mut turn = self.progress.lock().unwrap();
         turn.approval = None;
         turn.trace.push(RunEvent::Approval {
-            name: call.name.clone(),
+            name: tool.into(),
             allowed: decision.is_ok(),
         });
         decision
@@ -226,16 +236,16 @@ impl Job {
         call: &ToolCall,
         steps: &mut Steps,
     ) -> Result<Invocation> {
-        steps.calls += 1;
-        if steps.calls > 12 {
-            return Err("本轮工具调用已达上限".into());
-        }
+        self.invoked
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        steps.budget.record_call()?;
         let index = {
             let mut turn = self.progress.lock().unwrap();
             turn.tools.push(call.name.clone());
             turn.trace.push(RunEvent::Tool {
                 name: call.name.clone(),
                 state: ToolState::Waiting,
+                issue: None,
             });
             turn.trace.len() - 1
         };
@@ -245,9 +255,29 @@ impl Job {
                 *state = next;
             }
         };
-        let result = match self.authorize(tools, call).await {
-            Err(state) => Invocation::blocked(state),
-            Ok(()) => {
+        let files = self
+            .file_tools
+            .as_ref()
+            .zip(tools.local_tools.get(&call.name));
+        let needs_approval = files.is_some_and(|(access, name)| access.needs_approval(name, call));
+        let authorization = match self.authorize(tools, call).await {
+            Ok(()) if needs_approval => {
+                let label = format!("文件操作 · {}", call.name);
+                self.approve(&label, call).await
+            }
+            other => other,
+        };
+        let mut issue = None;
+        let result = match (authorization, files) {
+            (Err(state), _) => Invocation::blocked(state),
+            (Ok(()), Some((access, name))) => {
+                update(ToolState::Running);
+                Invocation::executed(access.execute(name, call, needs_approval).map_err(|error| {
+                    issue = error.issue;
+                    error.message
+                }))
+            }
+            (Ok(()), None) => {
                 update(ToolState::Running);
                 Invocation::executed(self.dispatch_tool(tools, call).await)
             }
@@ -258,6 +288,7 @@ impl Job {
             turn.trace.push(RunEvent::Tool {
                 name: call.name.clone(),
                 state: result.state,
+                issue,
             });
         }
         steps.tool_error |= result.failed();

@@ -19,14 +19,33 @@ pub struct Agent {
     pub scene: Scene,
     pub id: String,
     pub name: String,
+    /// Single directory component. The stable ID still owns history and grants.
+    pub english_name: String,
     // Only read from older libraries. Cleared after migration to AGENTS.md.
     #[serde(rename = "prompt", skip_serializing_if = "Option::is_none")]
     pub legacy_prompt: Option<String>,
     pub model: String,
-    // Compatibility with existing studios. Membership means enabled.
+    // Derived from the agent's directories, also read once from legacy manifests.
+    #[serde(skip)]
+    pub skill_folders: Vec<SkillFolder>,
     pub addons: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<String, AddonBinding>,
+}
+
+/// Only folder metadata crosses IPC. A local package never becomes a global installation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SkillFolder {
+    pub folder: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub enabled: bool,
+    pub issue: String,
+    pub can_toggle: bool,
+    pub reference: Option<String>,
+    #[serde(skip)]
+    pub local: Option<Addon>,
 }
 
 /// Presets can narrow an agent's grants, never grant additional tools.
@@ -69,6 +88,7 @@ pub struct BindingSettings {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct SkillAccess {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
     pub manual: bool,
     pub block_files: bool,
@@ -162,6 +182,21 @@ pub enum ToolState {
     Unknown,
 }
 
+/// A closed set of diagnostics. Raw file errors may include private paths or data.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FileIssue {
+    NameOccupied,
+    Registered,
+    InvalidName,
+    DirectoryRequired,
+    InvalidArguments,
+    AlreadyExists,
+    NotFound,
+    PermissionDenied,
+    InvalidPath,
+}
+
 /// Only metadata goes into the timeline. Never copy arguments, prompts, or results.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -199,6 +234,8 @@ pub enum RunEvent {
     Tool {
         name: String,
         state: ToolState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        issue: Option<FileIssue>,
     },
     Workflow {
         count: usize,
@@ -241,6 +278,8 @@ pub struct Turn {
     pub trace: Vec<RunEvent>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub retry_team: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review_last: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resumed_from: Option<usize>,
     pub question: String,
@@ -322,6 +361,8 @@ pub struct CatalogPage {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Addon {
+    #[serde(skip)]
+    pub workspace_dir: Option<std::path::PathBuf>,
     // id identifies the library entry. An update may point at a different installation.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub package: String,
@@ -473,9 +514,13 @@ pub struct Snapshot {
     #[serde(default)]
     pub detached: bool,
     #[serde(default)]
+    pub board_commands: Vec<String>,
+    #[serde(default)]
     pub identities: BTreeMap<String, String>,
     #[serde(default)]
     pub skill_menu: std::collections::HashMap<String, Vec<SkillCommand>>,
+    #[serde(default)]
+    pub skill_folders: BTreeMap<String, Vec<SkillFolder>>,
     #[serde(default)]
     pub skill_stats: Vec<SkillStats>,
     #[serde(default)]
@@ -553,8 +598,24 @@ pub struct AgentDocument {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    TestPush {
+        peer: String,
+    },
+    WechatBind {
+        code: String,
+        pin: String,
+    },
+    ExtractDocument {
+        name: String,
+        data: String,
+    },
     Devices {
         action: device::Action,
+    },
+    ToggleWorkspaceSkill {
+        agent: String,
+        folder: String,
+        enable: bool,
     },
     ReadAgentFile {
         agent: String,
@@ -578,6 +639,9 @@ pub enum Request {
     },
     Background {
         enabled: bool,
+    },
+    Growth {
+        model: String,
     },
     Board {
         model: String,
@@ -916,14 +980,56 @@ pub struct Knowledge {
     pub misses: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentWriteScope {
+    Off,
+    #[default]
+    Own,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatFileScope {
+    #[default]
+    Ask,
+    Own,
+    All,
+}
+
+fn chat_file_scope<'de, D: serde::Deserializer<'de>>(de: D) -> Result<ChatFileScope, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Scope(ChatFileScope),
+        Legacy(bool),
+    }
+    Ok(match Saved::deserialize(de)? {
+        Saved::Scope(scope) => scope,
+        Saved::Legacy(true) => ChatFileScope::All,
+        Saved::Legacy(false) => ChatFileScope::Ask,
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Connections {
+    #[serde(
+        alias = "manage_agents",
+        alias = "all_workspaces",
+        deserialize_with = "chat_file_scope"
+    )]
+    pub chat_files: ChatFileScope,
+    pub agent_writes: AgentWriteScope,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub file_roots: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub servers: Vec<McpServer>,
     pub nodes: Vec<String>,
     pub entry: String,
     pub tools: Vec<RemoteTool>,
+    pub search: String,
     pub page: String,
     pub steps: String,
     pub desktop: bool,
@@ -1007,6 +1113,7 @@ pub struct Media {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Plan {
+    pub review_last: bool,
     pub execute_peers: bool,
     pub text: String,
     pub peers: Vec<String>,
@@ -1047,8 +1154,21 @@ pub struct Calendar {
     pub cron: String,
 }
 
+#[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Watch {
+    pub source: String,
+    pub contains: String,
+    pub digest: String,
+    pub seen: Vec<String>,
+    pub failures: u8,
+    pub ready: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Schedule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<Watch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar: Option<Calendar>,
     #[serde(default)]
@@ -1065,6 +1185,19 @@ pub struct Schedule {
 impl Schedule {
     pub fn repeats(&self) -> bool {
         self.calendar.is_some() || self.minutes > 0
+    }
+}
+
+pub trait ScheduleRecovery {
+    fn can_run_now(&self) -> bool;
+}
+
+impl ScheduleRecovery for Schedule {
+    fn can_run_now(&self) -> bool {
+        !self.enabled
+            && self.watch.is_none()
+            && self.status != "执行中"
+            && (self.repeats() || self.status != "已完成")
     }
 }
 
@@ -1109,6 +1242,8 @@ pub enum DeskAction {
     },
     Schedule {
         #[serde(default)]
+        watch: Option<Watch>,
+        #[serde(default)]
         calendar: Option<Calendar>,
         plan: Plan,
         delay: u32,
@@ -1117,6 +1252,10 @@ pub enum DeskAction {
     Manage {
         id: String,
         delete: bool,
+        #[serde(default)]
+        run_now: bool,
+        #[serde(default)]
+        confirmed_destination: Option<String>,
     },
 }
 
@@ -1134,12 +1273,17 @@ pub enum Change {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BoardAction {
     List,
+    Inbox,
     Create {
         agent: String,
         question: String,
         source: String,
         profile: String,
         after: String,
+        #[serde(default)]
+        rule: String,
+        #[serde(default)]
+        expected: String,
     },
     Decide {
         id: String,
@@ -1149,10 +1293,14 @@ pub enum BoardAction {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BoardSnapshot {
+    #[serde(default)]
+    pub unavailable: Vec<String>,
     pub tasks: Vec<BoardRow>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BoardRow {
+    #[serde(default)]
+    pub origin_model: String,
     #[serde(default)]
     pub parent: Option<String>,
     #[serde(default)]
@@ -1165,8 +1313,29 @@ pub struct BoardRow {
     pub detail: serde_json::Value,
 }
 
+pub trait ApprovalSummary {
+    fn network_summary(&self) -> Option<String>;
+}
+
+impl ApprovalSummary for BoardRow {
+    fn network_summary(&self) -> Option<String> {
+        let target = &self.detail["network"];
+        let url = target["url"].as_str()?;
+        let mut lines = vec![format!("URL · {url}")];
+        if let Some(steps) = target["actions"].as_array() {
+            for (index, step) in steps.iter().enumerate() {
+                let op = step["op"].as_str()?;
+                lines.push(format!("{}. {op} {}", index + 1, step["selector"]));
+            }
+        }
+        Some(lines.join("\n"))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct RemoteGrant {
+    #[serde(default)]
+    pub profile: String,
     pub route: String,
     pub agent: String,
     pub model: String,
@@ -1185,6 +1354,8 @@ pub struct Delivery {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Case {
+    #[serde(default)]
+    pub rule: String,
     pub question: String,
     pub answer: String,
 }

@@ -150,7 +150,10 @@ impl Link {
                             })/>{name}</label>}
                     }).collect_view()}
                 </div>
-                <Show when=move||mode.get()==Kind::Board><small>{tr(MeshJobHint)}</small></Show>
+                <Show when=move||mode.get()==Kind::Board><small>{tr(MeshJobHint)}</small>
+                    <button type="button" disabled=move||!text.get().is_empty() on:click=move|_|text.set("/jobs".into())>{tr(MyJobs)}</button>
+                    <small>"/status ID · /result ID 1"</small>
+                </Show>
                 <small>{move||tr(if mode.get()==Kind::Review{MeshRemote}else{MeshHint})}</small>
                 <Show when=move||!sources.with(Vec::is_empty)>
                   <select aria-label=tr(MeshPick) on:change=move|e|{

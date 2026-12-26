@@ -243,11 +243,12 @@ impl Workspace {
             }
             return Ok(());
         }
+        self.lock()?.bound(&agent, &model)?;
         self.attach_channel(Channel::new(agent, model, service, secret, chat)?)
     }
     pub(super) fn attach_channel(self: &Arc<Self>, mut c: Channel) -> Result<()> {
         let mut s = self.lock()?;
-        s.bound(&c.info.agent, &c.info.model)?;
+        s.pinned(&c.info.agent, &c.info.model)?;
         let key = c.key();
         if s.channels
             .values()

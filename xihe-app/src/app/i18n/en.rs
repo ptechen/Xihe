@@ -122,7 +122,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::RemoteGrant => "Allow remote jobs",
         TextKey::RemoteRevoke => "Revoke remote jobs",
         TextKey::RemoteWarning => {
-            "Allow this source to run board jobs with the selected model and review its own jobs. Model charges may apply. Trust only your devices or accounts."
+            "Allow this source to run board jobs with the selected model and review its own jobs. Model charges may apply. This source can also approve the selected tool, including web requests. Trust only your devices or accounts."
         }
         TextKey::PrimaryTarget => "Make primary",
         TextKey::CurrentTarget => "Primary",
@@ -167,7 +167,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "Dictation is unavailable. Check permissions or use system dictation."
         }
         TextKey::AttachFile => "Attach file",
-        TextKey::AttachmentLimit => "UTF-8 text up to 48 KiB or PNG/JPEG up to 384 KiB",
+        TextKey::AttachmentLimit => {
+            "PDF (up to 512 pages), DOCX, XLSX, PPTX up to 6 MiB each (text only), UTF-8 text up to 48 KiB or PNG/JPEG up to 384 KiB"
+        }
         TextKey::StopBranch => "Stop branch",
         TextKey::CliMissing => "Requires OpenClaw CLI",
         TextKey::NodeMissing => "Node.js not found. Plugin execution may be unavailable.",
@@ -189,7 +191,10 @@ pub(super) fn text(key: TextKey) -> &'static str {
         }
         TextKey::MailPending => "Pending messages",
         TextKey::ConfirmRecipient => {
-            "Resume delivery to the current default channel? Verify the recipient first."
+            "Check the scheduled model and channel below. Resume delivery?"
+        }
+        TextKey::ConfirmOriginalModels => {
+            "Check the original models for the agent and collaborators"
         }
         TextKey::MeshAsk => "Ask a remote model",
         TextKey::MeshReview => "Request approval for local inference",
@@ -338,6 +343,62 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Marketplace => "Marketplace",
         TextKey::TaskOverview => "Overview",
         TextKey::TaskBoard => "Board",
+        TextKey::SearchUrl => "JSON search endpoint (public terms only, appends q)",
+        TextKey::SearchTask => "Search configured JSON service",
+        TextKey::BrowseTask => "Run approved browser steps",
+        TextKey::ImportSource => "Import PDF, Word, Excel, PowerPoint or text",
+        TextKey::ExportArtifact => "Download result",
+        TextKey::RemoteScope => "Remote job permissions",
+        TextKey::TestPush => "Send test notification",
+        TextKey::PushSent => "Gateway responded. Check the phone. One alert per minute at most.",
+        TextKey::WechatQr => "Pair your own WeChat iLink",
+        TextKey::WechatPin => "Enter the code shown in WeChat",
+        TextKey::WechatCheck => "Check scan status",
+        TextKey::WechatReady => "Check the populated account before connecting.",
+        TextKey::WechatWait => "Confirm in WeChat, then check again.",
+        TextKey::MyJobs => "List recent jobs",
+        TextKey::CrossNet => "Select cross-network address",
+        TextKey::NoCrossNet => {
+            "No verified public or relay address. Check reachability or use a VPN."
+        }
+        TextKey::WatchSource => "Watch source (optional)",
+        TextKey::WatchKeyword => "Required text after a change (optional)",
+        TextKey::WatchHint => {
+            "Select a repeat interval or calendar. Only matching changes after the baseline run the task. Source content stays local. For event:name, use an interval as cooldown and send /trigger name to the local webhook. Leave the keyword empty."
+        }
+        TextKey::ReviewLast => {
+            "Gather in parallel → last selected collaborator reviews → lead synthesizes"
+        }
+        TextKey::Reviewer => "Reviewer",
+        TextKey::ReviewLastHint => {
+            "The reviewer receives all other replies. Failed reviews block synthesis and delivery. Collaborator tools are off."
+        }
+        TextKey::GrowthReport => "View or refresh growth report",
+        TextKey::Recent20 => "Latest 20 reviews",
+        TextKey::Earlier20 => "Previous 20 reviews",
+        TextKey::LocalCheck => "Local check",
+        TextKey::HumanOnly => "Manual review only",
+        TextKey::MatchExactly => "Exact text",
+        TextKey::MatchLines => "Contains every line or reference",
+        TextKey::MatchJson => "Equivalent JSON",
+        TextKey::ExpectedCopy => "Reference output",
+        TextKey::CheckHint => {
+            "Check result.md first, then the reply if empty. The reference stays local. Failed checks block acceptance. Passed checks still need human review."
+        }
+        TextKey::CheckPassed => "Local check passed",
+        TextKey::CheckFailed => "Local check failed. Return the job.",
+        TextKey::PausedCount => "Hints paused",
+        TextKey::SuggestionsPaused => {
+            "Two recent guided jobs were returned. Workflow suggestions are paused for this job."
+        }
+        TextKey::UnresolvedJobs => "Interrupted, blocked or suspended",
+        TextKey::TooFewSamples => "Fewer than 5 reviews",
+        TextKey::GrowthHint => {
+            "Includes all accepted and returned jobs for the current model. Task difficulty varies. These rates do not establish causality. Two guided returns in the last eight training records pause hints within that scope unless the last four passed."
+        }
+        TextKey::RunOnResume => "Resume and run once now",
+        TextKey::ChannelsPinned => "Channels",
+        TextKey::KeepPinned => "Changing the chat model leaves these bindings intact.",
         TextKey::TaskSchedules => "Schedules",
         TextKey::RunHistory => "Run history",
         TextKey::Profile => "Profile",
@@ -423,6 +484,10 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::DeleteModel => "Delete model",
         TextKey::Processing => "Processing…",
         TextKey::Name => "Name",
+        TextKey::AgentEnglishName => "English name (workspace folder)",
+        TextKey::AgentEnglishHint => {
+            "For example, product-researcher. Leave blank to generate a name. Changing it moves the entire workspace."
+        }
         TextKey::AgentNameExample => "e.g. Product researcher",
         TextKey::Avatar => "Avatar",
         TextKey::Auto => "Auto",
@@ -639,7 +704,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         // center/board
         TextKey::BackgroundMode => "Background service",
         TextKey::BackgroundEnabledHint => {
-            "Scheduling continues after you quit. Credentials are session-only unless saved to the system credential store."
+            "Scheduling continues when windows close. On Windows, quit from the tray. Credentials are session-only unless saved to the system credential store."
         }
         TextKey::BackgroundDisabledHint => {
             "The service stops when you quit. Enable it to keep schedules and board jobs running while signed in to this device."
@@ -656,7 +721,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "Schedule one-time or recurring tasks and invite other agents to collaborate."
         }
         TextKey::TaskOverviewHint => {
-            "Tasks and schedules for this agent and model, plus board jobs for all agents using this model."
+            "Pending actions across models, this agent’s schedules and recent jobs for the current model."
         }
         TextKey::NoJobs => "No jobs yet",
         TextKey::NewJobHint => {
@@ -678,7 +743,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::NewTaskHint => {
             "Run a task now, schedule a collaboration or submit a board job for review."
         }
-        TextKey::BackgroundActive => "Enabled. Tasks continue after you quit.",
+        TextKey::BackgroundActive => "Enabled. Tasks continue when windows close.",
         TextKey::BackgroundInactive => {
             "Disabled. Scheduling stops when you close all desktop windows."
         }
@@ -730,7 +795,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::SubmitJob => "Submit job",
         // center/tasks
         TextKey::ScheduleScopeHint => {
-            "Schedules for the current agent and model. Enable background runs on the board. Missed runs are made up only once."
+            "All schedules for this agent keep their original model. Enable background runs on the board. Missed runs are made up only once."
         }
         TextKey::NoSchedules => "No schedules yet",
         TextKey::CollaboratorHint => {
@@ -740,10 +805,23 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::DeliverResultsSuffix => " · Deliver results",
         TextKey::ViewChat => "View chat",
         TextKey::PauseSchedule => "Pause schedule",
-        TextKey::ResumeWithDelivery => "Resume and deliver to current channel",
+        TextKey::ResumeWithDelivery => "Confirm channel and resume",
         TextKey::ResumeSchedule => "Resume schedule",
         TextKey::Retrying => "Retrying",
         TextKey::CollaborationRetryPending => "Retry needed",
+        TextKey::FileIssueNameOccupied => "Folder name already in use",
+        TextKey::FileIssueRegistered => "Agent folder already registered",
+        TextKey::FileIssueInvalidName => {
+            "Use a lowercase folder name starting with a letter, with optional digits and hyphens"
+        }
+        TextKey::FileIssueDirectoryRequired => "Specify an agent folder and use kind=directory",
+        TextKey::FileIssueInvalidArguments => "Invalid tool arguments",
+        TextKey::FileIssueAlreadyExists => {
+            "Target already exists and cannot be overwritten by create"
+        }
+        TextKey::FileIssueNotFound => "File or parent folder not found",
+        TextKey::FileIssuePermissionDenied => "Folder access denied",
+        TextKey::FileIssueInvalidPath => "Invalid or protected path",
         TextKey::RunFailed => "Failed",
         TextKey::Completed => "Completed",
         TextKey::ScheduledTask => "Scheduled task",
@@ -774,7 +852,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MacDesktop => "macOS desktop",
         TextKey::DesktopAuthorized => "Can open approved apps and create drafts",
         TextKey::ChannelScopeHint => {
-            "One recipient per service. Use the system credential store to reconnect on restart. Reconnect after changing models."
+            "One recipient per service. Use the system credential store to reconnect on restart. Channels keep their original model."
         }
         TextKey::DisconnectChannel => "Disconnect",
         TextKey::ConnectChannel => "Connect channel",
@@ -820,7 +898,12 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "For this agent and model only. Publish to the global library so other agents can bind their own copies."
         }
         TextKey::SkillPerformance => "Skill performance",
-        TextKey::ExtensionBindings => "Extension bindings",
+        TextKey::WorkspaceSkills => "Workspace skills",
+        TextKey::SkillDirectory => "Skill directory",
+        TextKey::WorkspaceSkillsHint => {
+            "Add a SKILL.md file in a separate folder for each skill. Disabling a skill creates a disabled file beside it."
+        }
+        TextKey::ExtensionBindings => "Marketplace extensions",
         TextKey::CurrentBindingsOnly => "Bound only",
         TextKey::AddFromInstalled => "Add installed",
         TextKey::BrowseMarketplace => "Browse marketplace",
@@ -845,9 +928,11 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::TaskPlaceholder => "Describe your goal and deliverables",
         TextKey::OptionalCollaborators => "Collaborators (optional)",
         TextKey::CollaboratorLimitHint => {
-            "The task goes to up to four selected models. Collaborators see only the current question and their assignment."
+            "Select up to four. Standard collaborators use their own unattended file permissions, except during reviews."
         }
-        TextKey::AllowCollaboratorTools => "Allow collaborators to use tools independently",
+        TextKey::AllowCollaboratorTools => {
+            "Also allow plugins, MCP and web tools for collaborators"
+        }
         TextKey::CollaboratorToolsHint => {
             "For this run, collaborators can use their approved plugins, MCP servers and web pages. The lead agent receives tool results. Chat history, device and desktop permissions stay private."
         }
@@ -855,7 +940,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::InitialDelay => "Initial delay (minutes)",
         TextKey::RepeatInterval => "Repeat every (minutes, 0 for once)",
         TextKey::SchedulePermissionsHint => {
-            "Scheduled tasks use this agent’s memory and authorized tools except desktop actions. Changing models pauses scheduling."
+            "Scheduled tasks use this agent’s memory and authorized tools except desktop actions. Schedules keep their original model."
         }
         TextKey::SaveSchedule => "Save schedule",
         TextKey::RunNow => "Run now",
@@ -869,6 +954,24 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "Supports read, wait, fill and click. Leave blank to read the page body. Only GET requests to the specified URL are allowed. Redirects and other resources are blocked. Requires Chrome and Playwright in ~/.local/share/xihe/browser."
         }
         TextKey::AllowDesktop => "Allow desktop actions",
+        TextKey::ChatFileAccess => "File access in chat and manual tasks",
+        TextKey::AskBeforeChanges => "Ask before each change",
+        TextKey::ChatFileHint => {
+            "Changes within the selected scope need no further approval. Access to all folders includes creating, renaming and deleting agents. Deletion clears their schedules and permissions."
+        }
+        TextKey::AutomaticAgentWrites => "Unattended file access",
+        TextKey::OwnAgentFiles => "This agent’s workspace",
+        TextKey::AllAgentFiles => "All agent folders, including creation and removal",
+        TextKey::AutomaticAgentHint => {
+            "Schedules, channel messages, approved device questions and subtasks use the executing agent’s file permissions without prompts. Enable only for trusted sources."
+        }
+        TextKey::BasicFiles => {
+            "In collaboration mode agents can list, read, create, write, edit, delete, move and search their own files by default. File contents are sent to the current model when read."
+        }
+        TextKey::FileRoots => "Authorized external folders (one per line)",
+        TextKey::FileRootsHint => {
+            "Enter existing absolute paths or paths under ~/. Access includes editing and deleting files in subfolders, including unattended runs when enabled. Remove a path and save to revoke access."
+        }
         TextKey::DesktopActionsHint => {
             "Manual tasks and chats can open Calculator, Calendar, Finder or TextEdit, or create plain text drafts. After saving, the model can call selected tools directly."
         }
@@ -880,11 +983,11 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::WechatUser => "Allowed WeChat user (…@im.wechat)",
         TextKey::FeishuChatAndSender => "Feishu chat and sender (oc_…:ou_…)",
         TextKey::ChannelBotHint => {
-            "Use a dedicated bot. After connecting, it replies to new text messages from the selected user in the same chat, without local tools, memory or history. Feishu group replies are visible to all members. Start a private chat before sending WeChat notifications."
+            "New text from the selected user runs with unattended file access and replies in the same chat. Group replies are visible to all members. Start a private chat before sending WeChat notifications."
         }
         TextKey::PrivateChatUserId => "Allowed direct message user ID",
         TextKey::PrivateChatHint => {
-            "Use a dedicated bot. It polls for new messages, forwards the selected user’s direct messages to the current model and replies automatically. Each message is handled independently without local memory, tools or chat history."
+            "The selected user’s new direct messages go to the current model and receive automatic replies. Each message runs independently with unattended file permissions."
         }
         TextKey::TaskDeliveryHint => {
             "Only tasks explicitly marked for delivery send results. Credentials are kept out of the workspace."
@@ -907,7 +1010,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::CheckEvaluationFields => "Check the question and answer fields on each line",
         TextKey::EvaluationQuestions => "Evaluation questions (one JSON object per line, up to 8)",
         TextKey::EvaluationHint => {
-            "Sends two requests per question to compare the workspace role alone with added learning hints, memories and skills. Charges may apply. Reference answers stay local for exact matching. No local tools run or learning records are saved."
+            "Sends two requests per question to compare the workspace role alone with added learning hints, memories and skills. Charges may apply. References stay local. Optionally set rule to exact, contains (all lines) or json. No local tools run or learning records are saved."
         }
         TextKey::Evaluating => "Evaluating…",
         TextKey::StartEvaluation => "Run comparison",
@@ -1874,9 +1977,9 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
             window,
             reserve,
         } => format!("{name} · Context {window} · Reserved output {reserve} tokens"),
-        FormatKey::BindingSummary { enabled, bound } => format!(
-            "{enabled} enabled out of {bound} bound. Bindings carry over when switching models."
-        ),
+        FormatKey::ExtensionSummary { enabled, total } => {
+            format!("{enabled} of {total} enabled. Settings carry over when switching models.")
+        }
         // center/board
         FormatKey::WriteJobCopy { path, text } => format!("Write job copy {path}\n{text}"),
         FormatKey::WaitingForJob(job) => format!("Waiting for #{job}"),
@@ -1966,8 +2069,8 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         } => format!("{last} · Passed {passed}/{evaluated} · Regressions {regressions}"),
         // forms
         FormatKey::AgentDetails(name) => format!("View details for {name}"),
-        FormatKey::EnabledExtensions { enabled, bound } => {
-            format!("Extensions · {enabled}/{bound} enabled")
+        FormatKey::EnabledExtensions { enabled, total } => {
+            format!("Extensions · {enabled}/{total} enabled")
         }
         FormatKey::RemoveItem {
             label,
