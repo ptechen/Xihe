@@ -5,5 +5,5 @@ target = "./index.html"
 ignore = ["./src-tauri"]
 
 [serve]
-port = 1422
+port = 1522
 open = false

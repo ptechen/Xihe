@@ -2,46 +2,52 @@ name: Release Xihe
 on:
   push:
     branches: [main]
-  # Exercise packaging changes before merge without signing credentials or publication.
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/workflows/release.yml
-      - scripts/ci_tauri_tools.py
-      - scripts/desktop_release.py
-      - scripts/build_macos.sh
-      - scripts/sign_apk.sh
-      - xihe-app/src-tauri/tauri.*.json
-      - xihe-app/src-tauri/gen/**
 
 permissions:
   contents: read
+
+# Resolve the next version only after earlier releases have published their tags.
+concurrency:
+  group: xihe-release
+  queue: max
 
 jobs:
   source:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     outputs:
-      pr: ${{ steps.merge.outputs.pr }}
+      version: ${{ steps.release.outputs.version }}
     steps:
       # A push runs in the base repository even for a merged fork PR. Reject
       # direct pushes and commits merely mentioned by an unrelated PR.
       - name: Identify the PR merged at this exact commit
         id: merge
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
             --jq 'map(select(.merged_at and .base.ref == "main" and .merge_commit_sha == env.GITHUB_SHA)) | first | .number // empty')
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
-      - if: github.event_name == 'pull_request'
-        run: echo "Packaging preview only"
+      - uses: actions/checkout@v7
+        if: steps.merge.outputs.pr != ''
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the Xihe version
+        if: steps.merge.outputs.pr != ''
+        id: release
+        run: |
+          python3 -B scripts/test_release_version.py
+          version=$(python3 scripts/release_version.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   package:
     needs: source
-    if: github.event_name == 'pull_request' || needs.source.outputs.pr != ''
+    if: needs.source.outputs.version != ''
+    env:
+      VERSION_CONFIG: '{"version":"${{ needs.source.outputs.version }}"}'
     strategy:
       fail-fast: false
       matrix:
@@ -92,7 +98,7 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
           fi
-          cargo tauri android build --ci --target aarch64 --apk -- --locked
+          cargo tauri android build --ci --target aarch64 --apk --config "$VERSION_CONFIG" -- --locked
       - name: Sign and verify the APK
         if: matrix.platform == 'Android'
         env:
@@ -113,11 +119,11 @@ jobs:
           rustup target add aarch64-apple-ios
           if [[ -z "$IOS_CERTIFICATE$IOS_CERTIFICATE_PASSWORD$IOS_MOBILE_PROVISION" ]]; then
             unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION
-            cargo tauri ios build --ci --target aarch64 --no-sign -- --locked
+            cargo tauri ios build --ci --target aarch64 --config "$VERSION_CONFIG" --no-sign -- --locked
             asset=Xihe-iOS-arm64-unsigned.ipa
           else
             : "${IOS_CERTIFICATE:?}" "${IOS_CERTIFICATE_PASSWORD:?}" "${IOS_MOBILE_PROVISION:?}"
-            cargo tauri ios build --ci --target aarch64 --export-method release-testing -- --locked
+            cargo tauri ios build --ci --target aarch64 --config "$VERSION_CONFIG" --export-method release-testing -- --locked
             asset=Xihe-iOS-arm64.ipa
           fi
           cp src-tauri/gen/apple/build/arm64/*.ipa "../target/release-assets/$asset"
@@ -148,8 +154,10 @@ jobs:
 
   publish:
     needs: [source, package]
-    if: github.event_name == 'push' && needs.source.outputs.pr != ''
+    if: github.event_name == 'push' && needs.source.outputs.version != ''
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.source.outputs.version }}
     permissions:
       contents: write
     steps:
@@ -164,7 +172,6 @@ jobs:
       - name: Assemble the signed desktop update manifest
         env:
           SIGNED: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-          PR: ${{ needs.source.outputs.pr }}
         run: |
           if [[ "$SIGNED" == true ]]; then
             python3 scripts/desktop_release.py manifest
@@ -176,10 +183,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR: ${{ needs.source.outputs.pr }}
         shell: bash
         run: |
-          tag="main-pr-$PR"
+          tag="$RELEASE_VERSION"
           files=(Xihe-Android-*.apk Xihe-iOS-*.ipa Xihe-macOS-arm64.zip Xihe-Windows-x64-setup.exe Xihe-Linux-amd64.deb)
           [[ ${#files[@]} == 5 ]]
           if [[ -f latest.json ]]; then
@@ -197,5 +203,5 @@ jobs:
             exit 0
           fi
           gh release create "$tag" "${files[@]}" SHA256SUMS \
-            --target "$GITHUB_SHA" --title "Xihe · PR #$PR" --generate-notes \
+            --target "$GITHUB_SHA" --title "$tag" --generate-notes \
             --notes "Android test APKs use a one-time key and cannot update earlier installs. Unsigned iOS IPAs require signing before installation. The macOS app is ad hoc signed and not notarized."

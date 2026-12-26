@@ -19,16 +19,10 @@ PACKAGES = {
 }
 
 
-def version():
-    # PR numbers can merge out of order. Retries keep their original run number.
-    major, minor, patch = CONFIG["version"].split(".")
-    return f"{major}.{minor}.{int(patch) + int(os.environ['GITHUB_RUN_NUMBER'])}"
-
-
-def build(platform):
+def build(platform, version_config):
     assets = ROOT / "target/release-assets"
     signed = bool(os.environ.get("TAURI_SIGNING_PRIVATE_KEY"))
-    config = ["--config", json.dumps({"version": version()})]
+    config = ["--config", version_config]
     if signed:
         config += ["--config", "src-tauri/tauri.updater.conf.json"]
     elif os.environ.get("TAURI_SIGNING_PRIVATE_KEY_PASSWORD"):
@@ -65,9 +59,8 @@ def build(platform):
         subprocess.run(["dpkg-deb", "--info", assets / name], check=True)
 
 
-def manifest(assets, repository, pr):
-    release = version()
-    base = f"https://github.com/{repository}/releases/download/main-pr-{pr}"
+def manifest(assets, repository, version):
+    base = f"https://github.com/{repository}/releases/download/{version}"
     pubkey = base64.b64decode(CONFIG["plugins"]["updater"]["pubkey"]).splitlines()[1]
     platforms = {}
     for target, _, name in PACKAGES.values():
@@ -79,16 +72,18 @@ def manifest(assets, repository, pr):
         # Minisign stores an eight-byte key ID after its two-byte algorithm tag.
         if base64.b64decode(lines[1])[2:10] != base64.b64decode(pubkey)[2:10]:
             raise SystemExit(f"Unexpected updater signing key for {name}")
-        if not lines[2].endswith(f"\tversion:{release}".encode()):
+        if not lines[2].endswith(f"\tversion:{version}".encode()):
             raise SystemExit(f"Unexpected signed version for {name}")
         platforms[target] = {"url": f"{base}/{name}", "signature": signature}
-    return {"version": release, "notes": f"Xihe · PR #{pr}", "platforms": platforms}
+    return {"version": version, "notes": version, "platforms": platforms}
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "manifest":
         directory = ROOT / "assets"
-        data = manifest(directory, os.environ["GITHUB_REPOSITORY"], os.environ["PR"])
+        data = manifest(
+            directory, os.environ["GITHUB_REPOSITORY"], os.environ["RELEASE_VERSION"]
+        )
         (directory / "latest.json").write_text(json.dumps(data, indent=2) + "\n")
     else:
-        build(sys.argv[1])
+        build(sys.argv[1], os.environ["VERSION_CONFIG"])

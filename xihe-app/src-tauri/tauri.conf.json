@@ -5,7 +5,7 @@
   "identifier": "com.app.xihe-app",
   "build": {
     "beforeDevCommand": "trunk serve",
-    "devUrl": "http://localhost:1422",
+    "devUrl": "http://localhost:1522",
     "beforeBuildCommand": "trunk build --release",
     "frontendDist": "../dist"
   },
