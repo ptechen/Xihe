@@ -104,6 +104,7 @@ jobs:
       - name: Sign and verify the APK
         if: matrix.platform == 'Android'
         env:
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
           ANDROID_KEYSTORE_BASE64: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           ANDROID_KEY_ALIAS: ${{ github.event_name == 'push' && secrets.ANDROID_KEY_ALIAS || '' }}
@@ -188,7 +189,7 @@ jobs:
         shell: bash
         run: |
           tag="$RELEASE_VERSION"
-          files=(Xihe-Android-*.apk Xihe-iOS-*.ipa Xihe-macOS-arm64.zip Xihe-Windows-x64-setup.exe Xihe-Linux-amd64.deb)
+          files=(Xihe-Android-arm64.apk Xihe-iOS-*.ipa Xihe-macOS-arm64.zip Xihe-Windows-x64-setup.exe Xihe-Linux-amd64.deb)
           [[ ${#files[@]} == 5 ]]
           if [[ -f latest.json ]]; then
             files+=(Xihe-macOS-arm64.app.tar.gz Xihe-*.sig latest.json)
@@ -206,4 +207,4 @@ jobs:
           fi
           gh release create "$tag" "${files[@]}" SHA256SUMS \
             --target "$GITHUB_SHA" --title "$tag" --generate-notes \
-            --notes "Android test APKs use a one-time key and cannot update earlier installs. Unsigned iOS IPAs require signing before installation. The macOS app is ad hoc signed and not notarized."
+            --notes "Android release APKs support in-place updates. If migrating from a test APK, back up your data before uninstalling it. Unsigned iOS IPAs require signing before installation. The macOS app is ad hoc signed and not notarized."

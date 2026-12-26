@@ -26,3 +26,10 @@ rustc-ice-*.txt
 # Default local conversation store of xihe-workbench
 /xihe-workspace.sqlite
 /xihe-workspace.sqlite-*
+
+# Android release signing material
+*.p12
+*.pfx
+*.jks
+*.keystore
+keystore.properties

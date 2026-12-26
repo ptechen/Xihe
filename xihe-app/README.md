@@ -14,18 +14,24 @@
 
 | 平台 | 产物 | 安装说明 |
 | --- | --- | --- |
-| Android ARM64 | APK | 文件名含 `test` 时，每次构建使用独立测试密钥。无法覆盖安装旧版，卸载会清除本地数据，请先备份。 |
+| Android ARM64 | `Xihe-Android-arm64.apk` | 正式版之间可直接覆盖安装。旧版 `*-test.apk` 和调试包的证书不同，切换前请先备份数据，再卸载旧包。 |
 | iOS ARM64 | IPA | 真机包。文件名含 `unsigned` 时，安装前需用有效证书和描述文件签名。 |
 | macOS Apple Silicon | ZIP | 解压得到 `Xihe.app`，采用本地临时签名，未经 Apple 公证。 |
 | Windows x64 | EXE | NSIS 安装程序，未配置发布者签名。 |
 | Linux amd64 | DEB | 在 Ubuntu 24.04 上构建，适用于满足依赖的 Debian 系发行版。 |
 
-**维护者配置**　Tauri 和 Apple 平台使用 `com.app.xihe-app`，Android 原生包名为 `com.app.xihe_app`。需要稳定签名时，在仓库的 Actions Secrets 中按平台设置下列值。未配置时使用表中的测试签名或未签名方式，配置不完整会使该平台构建失败。
+**维护者配置**　Tauri 和 Apple 平台使用 `com.app.xihe-app`，Android 原生包名为 `com.app.xihe_app`。在仓库的 Actions Secrets 中按平台设置签名凭据。
 
-- Android 使用 `ANDROID_KEYSTORE_BASE64`（密钥库文件的 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`。私钥密码与密钥库密码不同时还需 `ANDROID_KEY_PASSWORD`。覆盖安装需要使用相同的包名和签名密钥。更换包名后，Android 会将新版作为独立应用安装，旧版数据不会自动迁移。
+- Android 发布必须配置 `ANDROID_KEYSTORE_BASE64`（PKCS12 文件的 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`。私钥密码与密钥库密码相同时省略 `ANDROID_KEY_PASSWORD`。凭据丢失时请从备份恢复原密钥库，密钥库和密码应分开保管。
 - iOS 使用 `IOS_CERTIFICATE`（含私钥的 P12 文件的 Base64）、`IOS_CERTIFICATE_PASSWORD` 和 `IOS_MOBILE_PROVISION`（匹配 `com.app.xihe-app` 且包含组播权限的描述文件的 Base64）。导出方式为 `release-testing`，需要分发证书和包含测试设备的 Ad Hoc 描述文件。
 
 构建失败时，可在 Actions 中重跑失败的任务。发布步骤只收集当前运行的产物，重试不会覆盖已经公开的版本。
+
+### Android 覆盖升级
+
+[签名脚本](../scripts/sign_apk.sh) 检查 APK 包名、版本和调试标记，再用固定密钥签名并核对唯一签名证书。缺少凭据或核验失败会中止发布。保留默认的 Tauri 版本映射 `versionCode = major × 1000000 + minor × 1000 + patch`。次版本号和补丁号最多为 999，达到上限时请提高上一级版本号。
+
+可用 Android SDK 的 `apksigner verify --verbose --print-certs Xihe-Android-arm64.apk` 验证下载的 APK。正式证书的 SHA-256 指纹为 `76f05f54819f075871beeaaea5cda17ac3a6acb7cd2216c07c157fd8acb652dc`。
 
 ### 桌面应用更新
 
