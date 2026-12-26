@@ -4,7 +4,9 @@
 
 ## 自动发布
 
-PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按合并提交并行构建五个平台。全部成功后，在 [GitHub Releases](https://github.com/ptechen/Xihe/releases) 创建 `main-pr-<PR 编号>`，附上五个安装包和 `SHA256SUMS`。直接推送、关闭未合并的 PR 都不会发布。调整打包流程的 PR 会先生成临时构建产物供检查。
+[Runtime checks](../.github/workflows/runtime.yml) 和 [Release Xihe](../.github/workflows/release.yml) 仅在推送到 `main` 时触发。创建或更新 PR 不会触发这两个工作流。
+
+每次推送到 `main` 都会运行检查。发布流程仅在确认该提交来自合并的 PR 后，才会并行构建五个平台。全部成功后，在 [GitHub Releases](https://github.com/ptechen/Xihe/releases) 创建 `main-pr-<PR 编号>`，附上五个安装包和 `SHA256SUMS`。直接推送到 `main` 不会发布。
 
 | 平台 | 产物 | 安装说明 |
 | --- | --- | --- |
@@ -33,7 +35,7 @@ PR 合并到 `main` 后，[Release Xihe](../.github/workflows/release.yml) 按�
 
 1. 在仓库的 Actions Secrets 中将 `TAURI_SIGNING_PRIVATE_KEY` 设置为与 [updater 公钥](src-tauri/tauri.conf.json) 配对的私钥文件内容。有密码时另设 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。请离线备份私钥和密码，不要提交到 Git。已有用户依赖相同的公钥验证后续版本。
 2. 合并到 `main` 时，[打包脚本](../scripts/desktop_release.py) 用 Tauri 基础版本的补丁号加 GitHub Actions 的运行序号作为桌面版本号。三端共用同一版本，重跑时保持不变。签名构建会叠加 [更新包配置](src-tauri/tauri.updater.conf.json)，额外发布 macOS 的 `.app.tar.gz`、三份 `.sig` 和 `latest.json`。清单指向对应发布标签下的固定文件。签名密钥标识或版本不一致时终止发布。
-3. PR 预览和普通本地构建无需私钥。未配置私钥的发布仅提供手动下载，应用无法从该版本获取更新清单。首次启用需要完成一次带签名的发布。
+3. 普通本地构建无需私钥。未配置私钥的发布仅提供手动下载，应用无法从该版本获取更新清单。首次启用需要完成一次带签名的发布。
 
 从仓库根目录验证 macOS 签名打包时，可用环境变量指定私钥路径。以下命令只在本机生成产物。
 
