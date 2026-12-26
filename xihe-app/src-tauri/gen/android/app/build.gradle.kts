@@ -79,6 +79,10 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    // The scanner plugin's CameraX 1.5.1 fails to bind on Android 17 HDR profiles (b/519796838).
+    implementation("androidx.camera:camera-camera2:1.5.3")
+    // Include the decoder so the first scan also works without a Play Services download.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
