@@ -6,7 +6,11 @@
 
 [Runtime checks](../.github/workflows/runtime.yml) 和 [Release Xihe](../.github/workflows/release.yml) 仅在推送到 `main` 时触发。创建或更新 PR 不会触发这两个工作流。
 
-每次推送到 `main` 都会运行检查。发布流程仅在确认该提交来自合并的 PR 后，才会并行构建五个平台。全部成功后，在 [GitHub Releases](https://github.com/ptechen/Xihe/releases) 创建 `main-pr-<PR 编号>`，附上五个安装包和 `SHA256SUMS`。直接推送到 `main` 不会发布。
+每次推送到 `main` 都会运行检查。只有合并 PR 才会触发打包。五个平台并行构建，全部成功后在 [GitHub Releases](https://github.com/ptechen/Xihe/releases) 发布安装包和 `SHA256SUMS`。发布标题和 Git 标签都直接使用版本号，例如 `0.1.0`。
+
+[版本脚本](../scripts/release_version.py) 从 [xihe-app/Cargo.toml](Cargo.toml) 读取 `[package].version`。首次发布使用该值，以后在现有最高的 `X.Y.Z` 标签上将补丁号加一。同一天可连续发布 `0.1.0`、`0.1.1`、`0.1.2`。若手动将基础版本调到更高的版本（如 `0.2.0`），下次直接使用该值。自动递增只用于发布构建，不改写仓库。
+
+多次合并时，发布流程排队运行。重跑已经发布的提交或其祖先不会再次发布。曾安装旧标签下桌面版 `0.1.10` 的用户如需切换到 `0.1.0`，请手动安装。自动更新只提供高于已安装版本的签名包。
 
 | 平台 | 产物 | 安装说明 |
 | --- | --- | --- |
@@ -34,7 +38,7 @@
 **维护者签名配置**
 
 1. 在仓库的 Actions Secrets 中将 `TAURI_SIGNING_PRIVATE_KEY` 设置为与 [updater 公钥](src-tauri/tauri.conf.json) 配对的私钥文件内容。有密码时另设 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。请离线备份私钥和密码，不要提交到 Git。已有用户依赖相同的公钥验证后续版本。
-2. 合并到 `main` 时，[打包脚本](../scripts/desktop_release.py) 用 Tauri 基础版本的补丁号加 GitHub Actions 的运行序号作为桌面版本号。三端共用同一版本，重跑时保持不变。签名构建会叠加 [更新包配置](src-tauri/tauri.updater.conf.json)，额外发布 macOS 的 `.app.tar.gz`、三份 `.sig` 和 `latest.json`。清单指向对应发布标签下的固定文件。签名密钥标识或版本不一致时终止发布。
+2. 五个平台共用同一个发布版本号。[桌面打包脚本](../scripts/desktop_release.py) 在签名构建时叠加 [更新包配置](src-tauri/tauri.updater.conf.json)，额外发布 macOS 的 `.app.tar.gz`、三份 `.sig` 和 `latest.json`。清单指向对应版本标签下的文件。签名密钥标识或版本不一致时终止发布。
 3. 普通本地构建无需私钥。未配置私钥的发布仅提供手动下载，应用无法从该版本获取更新清单。首次启用需要完成一次带签名的发布。
 
 从仓库根目录验证 macOS 签名打包时，可用环境变量指定私钥路径。以下命令只在本机生成产物。
