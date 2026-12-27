@@ -67,7 +67,7 @@ impl Editing for Buffer {
     }
 
     fn blocked(self) -> bool {
-        self.desk.ui.pending.get()
+        self.desk.ui.files.saving.get()
             || self.conflict.get()
             || !self.changed()
             || self.text.with(|text| text.len() > self.limit)
@@ -108,10 +108,10 @@ impl Editing for Buffer {
             previous: previous.clone(),
             body: body.clone(),
         };
-        ui.pending.set(true);
+        ui.files.saving.set(true);
         ui.error.set(String::new());
         spawn_local(async move {
-            match call::<Snapshot>(request).await {
+            match ui.fetch::<Snapshot>(request).await {
                 Ok(snapshot) => {
                     ui.files.drafts.update(|drafts| {
                         if drafts.get(&key).is_some_and(|d| d.text == body) {
@@ -139,7 +139,7 @@ impl Editing for Buffer {
                     }
                 }
             }
-            ui.pending.set(false);
+            ui.files.saving.set(false);
         });
     }
 }
@@ -153,7 +153,7 @@ fn dates(desk: Desk, date: &str, today: String) -> impl IntoView + use<> {
     let end = date >= today.as_str();
     let max = today.clone();
     let other_days = Memo::new(move |_| {
-        let agent = desk.ui.agent.get();
+        let agent = desk.ui.session.agent.get();
         desk.ui.files.drafts.with(|drafts| {
             drafts
                 .keys()
@@ -284,7 +284,7 @@ fn footer(buffer: Buffer) -> impl IntoView {
               {move||format!("{} B / {} KiB",count(),buffer.limit/1024)}
             </span>
           </div>
-          <button id="undo" disabled=move||buffer.desk.ui.pending.get() || buffer.conflict.get() || !(buffer.changed()||can_restore())
+          <button id="undo" disabled=move||buffer.desk.ui.files.saving.get() || buffer.conflict.get() || !(buffer.changed()||can_restore())
             on:click=move|_|buffer.reset()>
             {move||if can_restore(){(icon("history"),tr(TextKey::RedoChanges))}else{(icon("reset"),tr(TextKey::UndoChanges))}}
           </button>
@@ -335,7 +335,7 @@ pub(super) fn editor(desk: Desk, doc: AgentDocument) -> impl IntoView {
               </div>
               <textarea node_ref=area aria-label=TextKey::FileContent.reactive() spellcheck="false" autocomplete="off"
                 prop:autocorrect="off" prop:autocapitalize="off" placeholder=page.example.reactive()
-                readonly=move||desk.ui.pending.get()||buffer.conflict.get()
+                readonly=move||desk.ui.files.saving.get()||buffer.conflict.get()
                 prop:value=move||buffer.text.get() on:scroll=move|_|sync()
                 on:input=move|e|{buffer.change(event_target_value(&e));request_animation_frame(sync)}></textarea>
             </div>

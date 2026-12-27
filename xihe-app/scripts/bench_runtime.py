@@ -16,18 +16,33 @@ FRAME = struct.Struct(">I")
 REQUEST = b'{"op":"load"}'
 
 
-def load(path):
+def exchange(path, request):
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(10)
         client.connect(path)
-        client.sendall(FRAME.pack(len(REQUEST)) + REQUEST)
+        client.sendall(FRAME.pack(len(request)) + request)
         with client.makefile("rb") as response:
             (size,) = FRAME.unpack(response.read(FRAME.size))
             if size > 256 * 1024 * 1024:
                 raise ValueError("Oversized response")
-            snapshot = json.loads(response.read(size))["Ok"]
-            if not snapshot["data"]["agents"]:
-                raise ValueError("Missing workspace agents")
+            return size, json.loads(response.read(size))["Ok"]
+
+
+def load(path):
+    _, snapshot = exchange(path, REQUEST)
+    if not snapshot["data"]["agents"]:
+        raise ValueError("Missing workspace agents")
+
+
+def wait_ready(child, path, start):
+    while True:
+        try:
+            load(path)
+            return
+        except (FileNotFoundError, ConnectionRefusedError):
+            if child.poll() is not None or time.perf_counter() - start > 15:
+                raise RuntimeError("Runtime did not become ready")
+            time.sleep(0.002)
 
 
 def sample(binary, count):
@@ -38,14 +53,7 @@ def sample(binary, count):
         start = time.perf_counter()
         with subprocess.Popen([binary, "--xihe-runtime", root, "--attached"]) as child:
             try:
-                while True:
-                    try:
-                        load(path)
-                        break
-                    except (FileNotFoundError, ConnectionRefusedError):
-                        if child.poll() is not None or time.perf_counter() - start > 15:
-                            raise RuntimeError("Runtime did not become ready")
-                        time.sleep(0.002)
+                wait_ready(child, path, start)
                 ready = time.perf_counter()
                 for _ in range(count):
                     load(path)

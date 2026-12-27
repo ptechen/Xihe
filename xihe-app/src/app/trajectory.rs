@@ -277,23 +277,37 @@ impl Ui {
         spawn_local(async move {
             match call::<String>(Request::RetryTeam { room, index }).await {
                 Err(e) => self.error.set(e),
-                Ok(id) => {
-                    if let Ok(snapshot) = call::<Snapshot>(Request::Load).await {
-                        self.refresh(snapshot);
-                    }
-                    self.watch(id);
-                }
+                Ok(id) => self.track_run(id),
             }
             self.pending.set(false);
         });
     }
 }
 
+fn trace_lines(turn: &Turn) -> impl IntoView + use<> {
+    turn.trace
+        .iter()
+        .map(|event| {
+            let (label, value) = event.describe(turn);
+            let important = matches!(
+                event,
+                RunEvent::Strategy { .. }
+                    | RunEvent::Guidance { .. }
+                    | RunEvent::Tool {
+                        state: ToolState::Refused | ToolState::Failed | ToolState::Unknown,
+                        ..
+                    }
+            );
+            view! {<li class:important=important><span>{label}</span><span>{value}</span></li>}
+        })
+        .collect_view()
+}
+
 pub(super) fn timeline(ui: Ui, turn: &Turn, index: Option<usize>) -> AnyView {
     if turn.trace.is_empty() || index.is_none() {
         return ().into_any();
     }
-    let room = ui.room.get_untracked();
+    let room = ui.session.room.get_untracked();
     let retry = index.filter(|i| {
         turn.retry_team
             && ui.state.with_untracked(|s| {
@@ -325,25 +339,25 @@ pub(super) fn timeline(ui: Ui, turn: &Turn, index: Option<usize>) -> AnyView {
                 .count(),
         }),
     };
-    let lines = turn
-        .trace
-        .iter()
-        .map(|event| {
-            let (label, value) = event.describe(turn);
-            let important = matches!(
-                event,
-                RunEvent::Strategy { .. }
-                    | RunEvent::Guidance { .. }
-                    | RunEvent::Tool {
-                        state: ToolState::Refused | ToolState::Failed | ToolState::Unknown,
-                        ..
-                    }
-            );
-            view! {<li class:important=important><span>{label}</span><span>{value}</span></li>}
+    let revealed = RwSignal::new(false);
+    let source = room.clone();
+    let lines = move || {
+        if !revealed.get() {
+            return None;
+        }
+        ui.state.with_untracked(|s| {
+            let turn = s
+                .data
+                .rooms
+                .iter()
+                .find(|r| r.id == source)?
+                .turns
+                .get(index?)?;
+            Some(trace_lines(turn))
         })
-        .collect_view();
+    };
     view!{
-        <details class="trajectory">
+        <details class="trajectory" on:toggle=move|ev|revealed.set(event_target::<web_sys::Element>(&ev).has_attribute("open"))>
             <summary><strong>{tr(TextKey::CurrentRun)}</strong><span class="cut">{headline}</span>{icon("down")}</summary>
             <ol>{lines}</ol>
         </details>

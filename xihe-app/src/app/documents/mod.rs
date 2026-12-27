@@ -20,6 +20,7 @@ struct Draft {
 
 #[derive(Clone, Copy)]
 pub(super) struct Files {
+    pub(super) saving: RwSignal<bool>,
     selected: RwSignal<String>,
     workspace_file: StoredValue<String>,
     incoming: StoredValue<Option<(Key, String)>>,
@@ -30,6 +31,7 @@ pub(super) struct Files {
 impl Files {
     pub(super) fn new() -> Self {
         Self {
+            saving: RwSignal::new(false),
             selected: RwSignal::new("SOUL.md".into()),
             workspace_file: StoredValue::new("SOUL.md".into()),
             incoming: StoredValue::new(None),
@@ -190,7 +192,8 @@ impl Navigation for Desk {
         self.ui.error.set(String::new());
         if self.ui.page.get_untracked() == Route::Workspace {
             if matches!(file, "MEMORY.md" | "today") {
-                self.ui.document(self.ui.agent.get_untracked(), file, "");
+                self.ui
+                    .document(self.ui.session.agent.get_untracked(), file, "");
                 return;
             }
             self.ui.files.workspace_file.set_value(file.into());
@@ -199,7 +202,7 @@ impl Navigation for Desk {
     }
 
     fn changed(self, page: &Page) -> bool {
-        let agent = self.ui.agent.get();
+        let agent = self.ui.session.agent.get();
         let files = self.ui.files;
         let selected = files.selected.get();
         let current = self

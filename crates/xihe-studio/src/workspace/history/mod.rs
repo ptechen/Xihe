@@ -22,10 +22,57 @@ fn message(e: impl std::fmt::Display) -> String {
 }
 
 pub(super) trait LibraryConfig {
+    fn digests(
+        &self,
+        learning: &HashMap<String, LearningSummary>,
+    ) -> std::collections::BTreeMap<String, RoomDigest>;
     fn configuration(&self) -> Self;
 }
 
 impl LibraryConfig for Library {
+    fn digests(
+        &self,
+        learning: &HashMap<String, LearningSummary>,
+    ) -> std::collections::BTreeMap<String, RoomDigest> {
+        let mut result = std::collections::BTreeMap::new();
+        for (i, room) in self.rooms.iter().enumerate() {
+            if !initially_visible(i, room) || room.turns.is_empty() {
+                continue;
+            }
+            let mut digest = RoomDigest {
+                attempt: room.attempt(),
+                ..Default::default()
+            };
+            let entries = learning.get(&room.agent).map(|summary| &summary.entries);
+            for turn in &room.turns {
+                if turn.error.is_empty() && !digest.shareable.contains(&turn.model) {
+                    digest.shareable.push(turn.model.clone());
+                }
+                if let Some(sequence) = turn.experience
+                    && entries
+                        .is_some_and(|rows| rows.iter().any(|entry| entry.sequence == sequence))
+                {
+                    digest.sources.push(LearningSource {
+                        sequence,
+                        title: turn.question.chars().take(80).collect(),
+                        events: turn
+                            .trace
+                            .iter()
+                            .filter(|event| {
+                                matches!(
+                                    event,
+                                    RunEvent::Strategy { .. } | RunEvent::Guidance { .. }
+                                )
+                            })
+                            .cloned()
+                            .collect(),
+                    });
+                }
+            }
+            result.insert(room.id.clone(), digest);
+        }
+        result
+    }
     // Configuration writes and snapshots must not copy hidden transcripts.
     fn configuration(&self) -> Self {
         Self {
@@ -142,21 +189,28 @@ impl Workspace {
         Ok(page)
     }
 
-    pub(super) fn visible(&self, saved: &Library) -> Result<(Library, Vec<String>)> {
+    pub(super) fn visible(
+        &self,
+        saved: &Library,
+        focus: Option<&str>,
+    ) -> Result<(Library, Vec<String>)> {
         let db = self.library()?;
+        let include = |i: usize, room: &Room| {
+            focus.map_or_else(|| initially_visible(i, room), |id| id == room.id)
+        };
         let mut data = saved.configuration();
         let mut archived = Vec::new();
         for (i, room) in saved.rooms.iter().enumerate() {
-            if initially_visible(i, room) {
+            if include(i, room) {
                 data.rooms.push(room.clone());
             } else {
-                if db.counts().get(&room.id).is_some_and(|n| *n > 0) {
+                if !room.turns.is_empty() || db.counts().get(&room.id).is_some_and(|n| *n > 0) {
                     archived.push(room.id.clone());
                 }
                 data.rooms.push(summary(room));
             }
         }
-        db.hydrate(&mut data.rooms, initially_visible)?;
+        db.hydrate(&mut data.rooms, include)?;
         Ok((data, archived))
     }
 

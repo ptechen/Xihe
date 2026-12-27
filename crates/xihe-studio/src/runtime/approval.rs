@@ -294,6 +294,7 @@ mod tests {
     async fn decisions_are_bound_to_one_pending_call() {
         let (tx, rx) = oneshot::channel();
         let session = Session {
+            baseline: Default::default(),
             branches: Default::default(),
             gate: Arc::default(),
             progress: Default::default(),

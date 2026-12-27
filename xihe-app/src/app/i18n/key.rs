@@ -115,6 +115,8 @@ pub(in crate::app) enum TextKey {
     ProbeWarning,
     FallbackModel,
     FallbackHint,
+    OlderMessages,
+    LatestMessage,
     OlderRooms,
     CronMode,
     ZoneName,

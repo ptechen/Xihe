@@ -180,3 +180,88 @@ fn incomplete_conflicting_or_tampered_input_never_installs_a_database() {
         assert_eq!(fs::read(root.join("library.json")).unwrap(), raw);
     }
 }
+
+#[tokio::test]
+async fn focused_views_keep_task_status_and_learning_links_without_other_transcripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved = fixture(70);
+    let task = &mut saved.data.rooms[60];
+    task.task = Some(TaskRun {
+        model: "m".into(),
+        scheduled: true,
+        started: 123,
+    });
+    task.turns[0].error = "fixture".into();
+    task.turns[0].answer = "private response".into();
+    let profile = saved.learning.entry("main".into()).or_default();
+    let seq = profile.begin().unwrap();
+    profile.finish(seq, &mut task.turns[1]);
+    fs::write(
+        dir.path().join("library.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let host = Arc::new(Workspace::open(dir.path().into()).unwrap());
+    let view = |id: &str, request: Request| Request::View {
+        room: id.into(),
+        runtime: host.runtime.clone(),
+        request: Box::new(request),
+    };
+    let init = host.dispatch(view("", Request::Load)).await.unwrap();
+    assert!(!init.to_string().contains("private response"));
+    let metadata: Snapshot = serde_json::from_value(init).unwrap();
+    assert_eq!(metadata.archived.len(), 70);
+    assert!(metadata.data.rooms.iter().all(|r| r.turns.is_empty()));
+    let digest = &metadata.digests["60"];
+    assert!(digest.attempt.as_ref().unwrap().failed);
+    assert_eq!(
+        Some(digest.sources[0].sequence),
+        saved.data.rooms[60].turns[1].experience
+    );
+    assert_eq!(digest.shareable, vec!["m"]);
+    assert!(
+        host.dispatch(view(
+            "",
+            Request::Changes {
+                revision: metadata.revision
+            }
+        ))
+        .await
+        .unwrap()
+        .is_null()
+    );
+    let previous = Request::View {
+        room: String::new(),
+        runtime: "previous process".into(),
+        request: Box::new(Request::Changes {
+            revision: metadata.revision,
+        }),
+    };
+    assert_eq!(
+        host.dispatch(previous).await.unwrap()["runtime"],
+        host.runtime
+    );
+    assert!(
+        host.dispatch(view("", view("", Request::Load)))
+            .await
+            .is_err()
+    );
+    let focused: Snapshot =
+        serde_json::from_value(host.dispatch(view("65", Request::Load)).await.unwrap()).unwrap();
+    assert_eq!(focused.data.rooms[65].turns, saved.data.rooms[65].turns);
+    assert_eq!(focused.archived.len(), 69);
+    assert!(focused.data.rooms[60].turns.is_empty());
+    let full = host.dispatch(Request::Load).await.unwrap();
+    assert_eq!(
+        full["data"]["rooms"][60]["turns"][0]["answer"],
+        "private response"
+    );
+    let done = host
+        .dispatch(Request::Observe {
+            room: "60".into(),
+            since: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(done, json!(Progress::Done));
+}

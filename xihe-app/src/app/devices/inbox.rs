@@ -50,6 +50,38 @@ fn actionable(item: &Item, items: &[Item]) -> bool {
     })
 }
 
+fn compose_reply(ui: Ui, text: &str) {
+    if ui.composer.text.with_untracked(String::is_empty)
+        && ui.composer.image.with_untracked(String::is_empty)
+    {
+        ui.open(String::new(), ui.session.agent.get_untracked());
+    } else {
+        ui.goto(Route::Chat);
+    }
+    // Opening a new conversation can restore an earlier unsent draft.
+    ui.edited();
+    ui.composer.text.update(|draft| {
+        if !draft.is_empty() {
+            draft.push_str("\n\n");
+        }
+        draft.push_str(text);
+    });
+}
+
+#[test]
+fn device_reply_keeps_the_restored_new_chat_draft() {
+    Owner::new().with(|| {
+        untrack(|| {
+            let ui = Ui::new();
+            ui.composer.text.set("草稿".into());
+            ui.select("main".into(), "other".into());
+            compose_reply(ui, "设备回复");
+            assert_eq!(ui.composer.text.get(), "草稿\n\n设备回复");
+            assert!(ui.session.room.get().is_empty());
+        })
+    });
+}
+
 impl Link {
     fn controls(self, item: &Item) -> AnyView {
         let Some((state, id, rev)) = notice(item) else {
@@ -77,18 +109,6 @@ impl Link {
                 }
             }>{tr(label)}</button>}
         }).collect_view()}</div>}.into_any()
-    }
-    fn compose_reply(self, text: String) {
-        if !self.ui.draft.get_untracked().is_empty() {
-            self.ui.draft.update(|d| {
-                d.push_str("\n\n");
-                d.push_str(&text);
-            });
-            self.ui.goto(Route::Chat);
-        } else {
-            self.ui.open(String::new(), self.ui.agent.get_untracked());
-            self.ui.draft.set(text);
-        }
     }
     fn row(self, item: Item, name: String, summary: Option<String>) -> impl IntoView {
         let controls = self.controls(&item);
@@ -148,8 +168,8 @@ impl Link {
               {(shared&&item.incoming).then(||view!{
                  <button on:click=move|_|self.ui.panel(center::Panel::Write(Knowledge{title:title.clone(),body:body.clone(),skill:item.content.kind==Kind::Skill,..Default::default()}))>{tr(MeshReviewImport)}</button>
               })}
-              {summary.map(|body|view!{<button on:click=move|_|self.compose_reply(body.clone())>{tr(MeshMerge)}</button>})}
-              {(!approval).then(||view!{<button on:click=move|_|self.compose_reply(draft.clone())>{tr(MeshContinue)}</button>})}
+              {summary.map(|body|view!{<button on:click=move|_|compose_reply(self.ui,&body)>{tr(MeshMerge)}</button>})}
+              {(!approval).then(||view!{<button on:click=move|_|compose_reply(self.ui,&draft)>{tr(MeshContinue)}</button>})}
               {clear.then(||view!{<button disabled=move||self.pending.get() on:click=move|_|self.request(Action::Dismiss{id:item.id.clone()})>{tr(if scheduled{MeshReset}else{MeshDelete})}</button>})}
               </div>
             </article>

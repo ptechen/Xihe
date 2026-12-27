@@ -7,14 +7,6 @@ use TextKey::{
     Retry,
 };
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"])]
-    type Channel;
-    #[wasm_bindgen(constructor, js_namespace = ["window", "__TAURI__", "core"])]
-    fn new(callback: &js_sys::Function) -> Channel;
-}
-
 #[derive(Serialize)]
 struct Install {
     version: String,
@@ -77,8 +69,15 @@ impl UpdateActions for Updates {
     }
 
     fn blocked_by(self) -> Option<TextKey> {
-        if self.ui.files.has_drafts() || self.ui.draft.with(|draft| !draft.is_empty()) {
+        if self.ui.has_unsaved() {
             return Some(AppUpdateDrafts);
+        }
+        if self.ui.files.saving.get()
+            || self.ui.video_guard.busy.get()
+            || self.ui.composer.in_flight()
+            || self.ui.subscriptions.running()
+        {
+            return Some(AppUpdateBusy);
         }
         self.ui.state.with(|s| {
             if s.data.background {

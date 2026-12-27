@@ -19,7 +19,7 @@ impl Board {
             s.data
                 .agents
                 .iter()
-                .find(|a| a.id == self.ui.agent.get_untracked())
+                .find(|a| a.id == self.ui.session.agent.get_untracked())
                 .map(|a| a.model.clone())
                 .unwrap_or_default()
         });
@@ -555,7 +555,7 @@ fn growth(ui: Ui) -> impl IntoView {
                 }
             })
         }>{tr(TextKey::GrowthReport)}</button>
-        {move||result.get().filter(|(m,_)|ui.state.with(|s|s.data.agents.iter().any(|a|a.id==ui.agent.get()&&a.model==*m))).map(|(_,report)|{
+        {move||result.get().filter(|(m,_)|ui.state.with(|s|s.data.agents.iter().any(|a|a.id==ui.session.agent.get()&&a.model==*m))).map(|(_,report)|{
             let labels=[TextKey::NoAdvice,TextKey::HasAdvice,TextKey::Recent20,TextKey::Earlier20];
             let groups=report.groups.into_iter().chain(report.windows).zip(labels);
             view!{

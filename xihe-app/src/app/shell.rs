@@ -65,9 +65,9 @@ pub(super) fn Header(ui: Ui) -> impl IntoView {
               {move||ui.state.with(|s|s.data.agents.iter().map(|a|{
                   let id=a.id.clone();
                   let draft_id=id.clone();
-                  let current=id==ui.agent.get();
+                  let current=id==ui.session.agent.get();
                   let model=s.data.models.iter().find(|m|m.id==a.model).map(|m|m.name.clone()).unwrap_or(tr(TextKey::NoModelConnected).into());
-                  view!{<button class:draft=move||ui.files.has_draft(&draft_id) on:click=move|_|ui.choose(id.clone())>{icon("model")}<div><span class="cut">{a.display_name()}</span><small class="cut">{model}</small></div>{current.then(||icon("check"))}</button>}
+                  view!{<button class:draft=move||ui.files.has_draft(&draft_id)||ui.composer.saved_for(&draft_id,"") on:click=move|_|ui.choose(id.clone())>{icon("model")}<div><span class="cut">{a.display_name()}</span><small class="cut">{model}</small></div>{current.then(||icon("check"))}</button>}
               }).collect_view())}
               <button class="more" on:click=move|_|ui.goto(Route::Agents)>{icon("tune")}{tr(TextKey::ManageAgents)}</button>
             </div>

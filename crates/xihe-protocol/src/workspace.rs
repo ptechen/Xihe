@@ -21,6 +21,11 @@ pub struct Library {
 /// Client-facing library and current runtime status. Credentials stay in the host.
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
+    /// Identifies a server lifetime. Revisions restart after a service restart.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub runtime: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub digests: BTreeMap<String, RoomDigest>,
     #[serde(default)]
     pub grants: Vec<RemoteGrant>,
     #[serde(default)]

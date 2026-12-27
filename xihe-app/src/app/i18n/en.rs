@@ -147,6 +147,8 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::FallbackHint => {
             "On transient text failures, send only this question to the fallback. No history or memory. Charges may apply."
         }
+        TextKey::OlderMessages => "Earlier messages",
+        TextKey::LatestMessage => "Jump to latest",
         TextKey::OlderRooms => "More conversations",
         TextKey::CronMode => "Weekly or custom Cron",
         TextKey::ZoneName => "Time zone (blank for system)",
@@ -325,7 +327,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         }
         TextKey::AppUpdatePackagedOnly => "Install updates from a packaged build of Xihe.",
         TextKey::AppUpdateDrafts => {
-            "Restarting discards drafts. Save your files and send or clear your message first."
+            "Save documents and video projects, then send or clear drafts and attachments in all chats."
         }
         TextKey::AppUpdateBackground => {
             "Turn off background mode in Tasks → Board before installing."

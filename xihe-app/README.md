@@ -72,6 +72,9 @@ XIHE_UPDATE_ASSETS=/absolute/path/to/assets \
 - 在「对话」中，点放大镜按标题和问答正文搜索。按 `⌘ N` 新建对话，按 `⌘ K` 打开扩展市场并聚焦搜索框。
 - 会话按本地日期分组，点组名可收起。没有时间信息的记录归入「历史会话」。点会话右侧的「⋯」可置顶、重命名或删除。置顶和自定义名称只保存在本机。点左下角「导航设置」可隐藏时间。
 - 在顶部选择当前智能体。输入区的模型菜单会修改该智能体的默认模型。点「技能」或在空白输入框键入 `/` 选择已启用的技能。按 `Enter` 发送，`Shift + Enter` 换行。
+- 每个智能体的新对话和已有会话各自保留文字、图片、模式和选区。草稿只在当前窗口的内存里保留，关闭窗口后会丢失。切换会话时，侧栏会标出有草稿的会话。
+- 长会话先显示最近 40 轮，向上滚动到顶部或点击加载按钮，每次再显示 40 轮。阅读旧消息时，新回复不会把页面拉到底部。点击「回到最新消息」即可继续跟随回复。
+- 正在执行的会话通过桌面通道接收进度。连接中断时应用会尝试重新读取状态，仍然失败时可点击「重试」同步。重试同步不会重新发送问题。
 - 在聊天输入框按 `↑` 翻看当前会话中发过的消息，按 `↓` 逐条返回。越过最新一条后会恢复原草稿和光标位置。编辑多行文字时，在首行按 `↑` 或末行按 `↓` 才会翻阅记录。
 
 图标栏分为三组。用「对话」「任务中心」和「设备互联」处理日常工作，用「智能体」和「记忆与学习」配置助手并查看反馈，用「扩展市场」和「模型服务」管理全局资源。
@@ -85,7 +88,7 @@ XIHE_UPDATE_ASSETS=/absolute/path/to/assets \
 
 ## 对话模式
 
-点击输入框底部「＋」右侧的模式名，或在输入框内按 `Shift+Tab` 循环切换。发送后，本轮模式固定。新对话默认使用 Manual，重新打开已有对话时恢复上次发送的模式。模式只影响当次对话，任务中心、定时计划、设备请求和渠道沿用已有授权。
+点击输入框底部「＋」右侧的模式名，或在输入框内按 `Shift+Tab` 循环切换。发送后，本轮模式固定。没有草稿时，新对话默认使用 Manual，已有对话恢复上次发送的模式。模式只影响当次对话，任务中心、定时计划、设备请求和渠道沿用已有授权。
 
 | 模式 | 工具行为 |
 | --- | --- |
@@ -776,7 +779,7 @@ xihe-app --xihe-restore "$HOME/.xihe/backups/snapshot-01" "$HOME/.xihe/restored"
 
 旧版读取 v1 备份时，中断的协作调用显示为「已中断，请核实执行结果」，停止协作后跳过的重复邀请显示为「已拒绝，未执行」。用新版直接恢复同一份备份会保留「已中断」和「已跳过」两种原始状态。
 
-- 每个工作空间的 `agent.json` 保存显示名和默认模型设置，`library.sqlite` 保存智能体索引、连接元数据和授权。会话按轮写入，首屏显示最近 50 个会话的正文及任务会话，较早的普通会话按需加载。输入框的 ↑ ↓ 仍翻阅当前会话的问题。人格和工作规则保存在 `agents/<英文名>/`。手填插件配置仅存于内存。模型与渠道可选择系统凭据库。对话内容本身会保存在磁盘。工作空间由一个服务持有写入和调度权限。桌面通过私有目录下的 Unix 套接字 `.ipc/rpc` 连接，仅校验同一系统用户，同账号的其他程序也可能访问服务。锁在进程退出时释放，无需删除锁文件。
+- 每个工作空间的 `agent.json` 保存显示名和默认模型设置，`library.sqlite` 保存智能体索引、连接元数据和授权。会话按轮写入。桌面先加载会话摘要，打开会话时再读取该会话的完整正文。旧版 Load 接口仍返回最近 50 个会话及任务会话的正文。输入框的 ↑ ↓ 仍翻阅当前会话的问题。人格和工作规则保存在 `agents/<英文名>/`。手填插件配置仅存于内存。模型与渠道可选择系统凭据库。对话内容本身会保存在磁盘。工作空间由一个服务持有写入和调度权限。桌面通过私有目录下的 Unix 套接字 `.ipc/rpc` 连接，仅校验同一系统用户，同账号的其他程序也可能访问服务。锁在进程退出时释放，无需删除锁文件。
 - 每个安装包有独立的 `packages/<UUID>`。调用 OpenClaw CLI 时使用专用 HOME、状态和配置目录。卸载只移除 Xihe 中的副本。没有自动迁移旧工作台的会话、凭据或授权。
 - 安装插件前请核对来源和声明的能力。启用会加载插件入口，之后模型可以自动调用工具。发现和执行 Node 工具插件及只读沙箱 MCP 入口时，使用 macOS `sandbox-exec` 限制文件读取、网络、写入和子进程，无法启动沙箱时拒绝执行。进程不继承模型密钥，可读取授权的包目录、所需系统库、Homebrew Cellar、可用的插件 SDK 和文件元数据。安装阶段调用的 OpenClaw CLI 不在此沙箱内。请勿导入含敏感文件的目录。
 - 技能正文和工具返回的内容可能发往当前模型服务。单次任务通常最多 8 轮推理、12 次工具调用。非串联任务如果只调用内置文件工具，最多可用 24 轮推理和 32 次调用，最后一轮保留给文字答复。超出普通额度后仅可继续调用内置文件工具。任务总时限仍为 300 秒，单个插件进程超时 30 秒。配置语法检查仅验证 JSON 对象，具体字段由插件解释。
@@ -812,6 +815,8 @@ cargo tauri build --bundles app
 
 可在 macOS 或 Linux 上用 `python3 -B scripts/bench_runtime.py target/debug/xihe-app` 测量新工作区的启动、加载和峰值内存。对比方法见[运行时基准](../docs/studio-benchmark.md)。
 
+`bench_history.py` 用 100 个任务会话、每个 20 轮、每轮 1 KiB 回答比较历史加载响应大小及 11 次往返的中位耗时。CI 要求概览和单个会话的响应各不超过旧版 Load 的 10%，发布版 Wasm 不超过 8 MiB。耗时仅作记录。
+
 ```sh
 cargo fmt --all --check
 cargo test --locked -p xihe-app-ui
@@ -830,13 +835,17 @@ cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib live_claw
 trunk build --release
 cargo build --locked --release -p xihe-app
 export XIHE_TEST_WORKER="$PWD/target/release/xihe-app"
+python3 -B scripts/bench_history.py "$XIHE_TEST_WORKER" --dist dist
 python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
 python3 -B scripts/remote_jobs.py "$XIHE_TEST_WORKER"
 python3 -B scripts/studio_flows.py "$XIHE_TEST_WORKER"
 # 与 CI 保持相同的浏览器版本。设置过 XIHE_CHROME 时，取消该变量即可使用配套浏览器。
 node "$NODE_PATH/playwright/cli.js" install chromium-headless-shell
 node scripts/ui.cjs
+# 用模拟的迟到响应和通信中断验证草稿、滚动、进度订阅及手动恢复
+XIHE_CHAT_ONLY=1 node scripts/ui.cjs
 XIHE_DEVICES_ONLY=1 node scripts/ui.cjs
+XIHE_VIDEO_ONLY=1 node scripts/ui.cjs
 # 需要支持组播的局域网，使用临时工作空间验证真实发现和传输
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib live_mdns -- --ignored
 uv run scripts/push_gateway.py --self-test

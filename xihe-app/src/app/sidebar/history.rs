@@ -136,8 +136,9 @@ impl Chats {
             busy,
             ..
         } = item.clone();
+        let draft_key = (agent.clone(), id.clone());
         let key = id.clone();
-        let active = move || ui.room.with(|current| *current == key);
+        let active = move || ui.session.room.with(|current| *current == key);
         let picked = item.id.clone();
         let expanded = move || {
             ui.menu.get() == Menu::ChatActions
@@ -147,7 +148,7 @@ impl Chats {
         };
         view! {
             <div class="room">
-                <button class="room-link" title=title.clone() aria-label=title.clone()
+                <button class="room-link" class:draft=move||ui.composer.saved_for(&draft_key.0,&draft_key.1) title=title.clone() aria-label=title.clone()
                     aria-current=move||active().then_some("true")
                     on:click=move|_|ui.open(id.clone(),agent.clone())>
                     {busy.then(||icon("clock"))}
@@ -322,7 +323,7 @@ pub(super) fn ChatList(ui: Ui, prefs: RwSignal<Preferences>) -> impl IntoView {
     view! {
         <div class="chat-toolbar">
             <button hidden=move||ui.searching.get() class="create" aria-label=tr(TextKey::NewChat)
-                on:click=move|_|ui.open(String::new(),ui.agent.get_untracked())>
+                on:click=move|_|ui.open(String::new(),ui.session.agent.get_untracked())>
                 {icon("plus")}{tr(TextKey::NewChat)}<kbd>"⌘ N"</kbd>
             </button>
             <input class="filter" type="search" hidden=move||!ui.searching.get() node_ref=field

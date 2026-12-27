@@ -33,3 +33,7 @@ opt-level = 2
 
 [workspace]
 members = ["src-tauri", "../specialists/video/ui"]
+
+# Remove the Wasm name section before wasm-bindgen generates hashed assets and SRI.
+[profile.release.package.xihe-app-ui]
+strip = "symbols"

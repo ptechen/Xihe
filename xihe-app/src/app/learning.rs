@@ -16,8 +16,8 @@ impl DisplayLabel for Review {
 }
 
 pub(super) fn feedback(ui: Ui, index: usize, sequence: u64) -> Option<impl IntoView> {
-    let agent = ui.agent.get();
-    let room = ui.room.get();
+    let agent = ui.session.agent.get();
+    let room = ui.session.room.get();
     let (paused, review, sample) = ui.state.with(|s| {
         let profile = s.learning.get(&agent)?;
         let entry = profile
@@ -160,6 +160,24 @@ pub(super) fn panel(ui: Ui, id: String) -> impl IntoView {
         let mut sources = std::collections::HashMap::new();
         if let Some(oldest) = summary.entries.last() {
             for room in s.data.rooms.iter().filter(|r| r.agent == id) {
+                if let Some(digest) = s.digests.get(&room.id) {
+                    for link in &digest.sources {
+                        sources.insert(
+                            link.sequence,
+                            Source {
+                                title: link.title.clone(),
+                                room: room.id.clone(),
+                                agent: room.agent.clone(),
+                                events: link
+                                    .events
+                                    .iter()
+                                    .map(|event| event.describe(&Turn::default()).1)
+                                    .collect(),
+                            },
+                        );
+                    }
+                    continue;
+                }
                 for turn in room.turns.iter().rev() {
                     if let Some(seq) = turn.experience {
                         if seq < oldest.sequence {

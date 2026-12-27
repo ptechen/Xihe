@@ -67,6 +67,36 @@ fn desktop_version(app: tauri::AppHandle) -> Option<String> {
     cfg!(desktop).then(|| app.package_info().version.to_string())
 }
 
+// Forward only changed frames. The attached Unix service and the in-process
+// backend both implement the same bounded wait and never hold a lock across it.
+#[tauri::command]
+async fn subscribe_room(
+    desktop: tauri::State<'_, Desktop>,
+    room: String,
+    updates: tauri::ipc::Channel<shared::Progress>,
+) -> Result<()> {
+    let host = desktop.workspace.as_ref().map_err(Clone::clone)?;
+    let mut since = None;
+    loop {
+        let value = host
+            .dispatch(Request::Observe {
+                room: room.clone(),
+                since: since.clone(),
+            })
+            .await?;
+        let frame: shared::Progress = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        match &frame {
+            shared::Progress::Done => return Ok(()),
+            shared::Progress::Idle => continue,
+            shared::Progress::Full { cursor, .. } | shared::Progress::Append { cursor, .. } => {
+                since = Some(cursor.clone())
+            }
+        }
+        updates.send(frame).map_err(|e| e.to_string())?;
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    }
+}
+
 #[tauri::command]
 async fn dispatch(
     app: tauri::AppHandle,
@@ -74,7 +104,9 @@ async fn dispatch(
     request: Request,
 ) -> Result<serde_json::Value> {
     let host = desktop.workspace.as_ref().map_err(Clone::clone)?;
-    let initial_load = desktop.smoke.is_some() && matches!(request, Request::Load);
+    let loading = matches!(request, Request::Load)
+        || matches!(&request,Request::View{request,..} if matches!(request.as_ref(),Request::Load));
+    let initial_load = desktop.smoke.is_some() && loading;
     #[cfg(target_os = "android")]
     if matches!(
         request,
@@ -108,13 +140,13 @@ async fn dispatch(
         }
     }
     #[cfg(target_os = "android")]
-    let sync_discovery = matches!(
-        request,
-        Request::Load
-            | Request::Devices {
+    let sync_discovery = loading
+        || matches!(
+            request,
+            Request::Devices {
                 action: shared::device::Action::Enable { .. }
             }
-    );
+        );
     let result = host.dispatch(request).await?;
     #[cfg(target_os = "android")]
     if sync_discovery {
@@ -254,6 +286,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             dispatch,
+            subscribe_room,
             desktop_version,
             #[cfg(desktop)]
             login_start,

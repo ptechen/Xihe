@@ -307,13 +307,26 @@ async function run() {
           host.stdin.write(JSON.stringify(request) + "\n");
         }),
     );
-    await p.addInitScript((mobile) => {
+    if (process.env.XIHE_CHAT_ONLY) {
+      await p.addInitScript(require("./chat-ui.cjs").setup);
+    } else await p.addInitScript((mobile) => {
       window.__TAURI__ = {
         core: {
           Channel: class {
             constructor(onmessage) { this.onmessage = onmessage; }
           },
-          invoke: async (cmd, { request, theme, version, progress, enabled }) => {
+          invoke: async (cmd, { request, theme, version, progress, enabled, room, updates }) => {
+            if (cmd === "subscribe_room") {
+              // The stdio test dispatcher serializes requests. Never block an
+              // approval behind a long poll on the same pipe.
+              for (;;) {
+                const response = await window.rust({op:"observe",room,since:null});
+                if ("Err" in response) throw response.Err;
+                if (response.Ok.kind === "done") return;
+                updates.onmessage(response.Ok);
+                await new Promise(resolve => setTimeout(resolve, 150));
+              }
+            }
             if (cmd === "login_start") {
               if (mobile) throw "desktop only";
               if (typeof enabled === "boolean") window.loginStart = enabled;
@@ -477,6 +490,12 @@ async function run() {
     await p.getByText("羲和助手", { exact: true }).first().waitFor();
     await p.locator("xihe-orbit[rendered]").waitFor();
     assert.equal(await p.locator("html").getAttribute("lang"), "zh-CN");
+    if (process.env.XIHE_CHAT_ONLY) {
+      await require("./chat-ui.cjs").check(p, click);
+      assert.deepEqual(errors, []);
+      console.log("PASS conversation lifecycle");
+      return;
+    }
     if (process.env.XIHE_VIDEO_ONLY) {
       await require("./video-ui.cjs")(p, click, shot);
       assert.deepEqual(errors, []);
@@ -1739,6 +1758,7 @@ async function run() {
     await p.locator(".answer").filter({hasText:"排版助手已创建"}).waitFor();
     const setupTrace = p.locator(".trajectory").last();
     await setupTrace.locator("summary").click();
+    await setupTrace.locator("li").first().waitFor();
     assert.equal(await setupTrace.getByText("审批", {exact:true}).count(),1);
     assert.equal(await setupTrace.getByText("write · 成功 · 已自动复用授权",{exact:true}).count(),3);
     await setupTrace.locator("li").last().scrollIntoViewIfNeeded();
