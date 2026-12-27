@@ -123,6 +123,7 @@ async fn drafts_require_approval_survive_restart_and_rollback() {
     .unwrap();
     let paused = host
         .dispatch(Request::Send {
+            mode: Default::default(),
             agent: "main".into(),
             room: String::new(),
             text: "/检查 环境".into(),
@@ -138,6 +139,55 @@ async fn drafts_require_approval_survive_restart_and_rollback() {
     for req in &calls[4..] {
         assert!(!req.to_string().contains("蓝色预发布") && !req.to_string().contains("核对版本"));
     }
+}
+
+#[tokio::test]
+async fn failed_history_lookup_pauses_a_schedule_without_claiming_it() {
+    let (dir, _) = fixture(vec![]).await;
+    let host = open(&dir);
+    host.dispatch(desk(DeskAction::Schedule {
+        watch: None,
+        plan: Plan {
+            text: "查阅历史".into(),
+            ..Default::default()
+        },
+        delay: 1,
+        calendar: None,
+        minutes: 0,
+    }))
+    .await
+    .unwrap();
+    {
+        let mut s = host.lock().unwrap();
+        let data = &mut s.saved.data;
+        data.desks[0].history_search = true;
+        data.desks[0].schedules[0].next = 0;
+        data.rooms.push(Room {
+            id: "prior".into(),
+            agent: "main".into(),
+            turns: vec![Turn {
+                model: "m".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        host.store(&s.saved).unwrap();
+    }
+    let db = xihe_sqlite::Store::open(dir.path().join("library.sqlite")).unwrap();
+    assert_eq!(db.corrupt_turn_detail([&"prior"]).unwrap(), 1);
+    let error = host
+        .library()
+        .unwrap()
+        .history("main", "m", "")
+        .unwrap_err();
+    host.tick().unwrap();
+    let s = host.lock().unwrap();
+    let task = &s.saved.data.desks[0].schedules[0];
+    assert_eq!(task.status, format!("已暂停 · {error}"));
+    assert!(!task.enabled && task.last_room.is_empty());
+    assert_eq!(task.next, 0);
+    assert_eq!(s.saved.data.rooms.len(), 1);
+    assert!(s.running.is_empty());
 }
 
 #[tokio::test]
@@ -257,21 +307,17 @@ async fn legacy_pins_do_not_reactivate_switched_peers_or_device_grants() {
         data.desk_mut("peer", "m").schedules.push(orphan);
         host.store(&s.saved).unwrap();
     }
-    host.query(|db| db.execute_batch(
-        "INSERT INTO grants VALUES ('device:old','old','peer','m'),('device:keep','keep','main','m');
-         INSERT INTO permissions VALUES ('old','default','default');"
-    )).unwrap();
+    host.mail().unwrap().seed_legacy_grants().unwrap();
     drop(host);
 
     let host = open(&dir);
     assert_eq!(host.mail_snapshot().unwrap().0.len(), 1);
     assert_eq!(host.mail_snapshot().unwrap().0[0].route, "device:keep");
     assert_eq!(
-        host.query(
-            |db| db.query_row("SELECT count(*) FROM permissions", [], |r| r
-                .get::<_, i64>(0))
-        )
-        .unwrap(),
+        host.mail()
+            .unwrap()
+            .permission_count([], |r| r.get::<i64>(0))
+            .unwrap(),
         0
     );
     {
@@ -421,11 +467,7 @@ async fn channel_secrets_are_ephemeral_and_new_recipient_requires_approval() {
         assert!(task.enabled);
         assert_eq!(task.destination, replacement);
     }
-    assert!(
-        !fs::read_to_string(dir.path().join("library.json"))
-            .unwrap()
-            .contains("example-token")
-    );
+    assert!(!host.persisted().to_string().contains("example-token"));
     drop(host);
     assert!(open(&dir).lock().unwrap().channels.is_empty());
 }
@@ -488,6 +530,9 @@ fn exclusive_workspace_ownership_survives_library_replacement() {
     assert!(String::from_utf8_lossy(&probe.stdout).contains("lock observed"));
     let other = tempfile::tempdir().unwrap();
     let _independent = open(&other);
+    // A concurrent tool process may still have the descriptor between fork and exec.
+    #[cfg(unix)]
+    let _inherited = host._ownership.0.try_clone().unwrap();
     drop(host);
     let _reopened = open(&dir);
 }
@@ -541,6 +586,7 @@ async fn incomplete_replies_do_not_run_tools_or_enter_history() {
         for (i, (_, expected)) in endings.iter().enumerate() {
             let id = host
                 .dispatch(Request::Send {
+                    mode: Default::default(),
                     agent: "main".into(),
                     room,
                     text: "test".into(),
@@ -632,7 +678,10 @@ async fn mcp_unavailable_service_does_not_stop_chat_or_leak_headers() {
     let requests = requests.await.unwrap();
     assert!(!requests[0].to_string().contains("test-credential"));
     let tools = requests[0]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 10);
+    for name in ["list_agents", "delegate_tasks"] {
+        assert!(tools.iter().any(|t| t["function"]["name"] == name));
+    }
     assert!(
         !tools
             .iter()
@@ -649,7 +698,7 @@ async fn mcp_unavailable_service_does_not_stop_chat_or_leak_headers() {
     assert_eq!(turn.answer, "正常聊天");
     assert!(turn.error.is_empty());
     assert!(turn.mcp_log[0].contains("已跳过"));
-    let saved = fs::read_to_string(dir.path().join("library.json")).unwrap();
+    let saved = host.persisted().to_string();
     assert!(!saved.contains("test-credential"));
     let config = snapshot.data.desks[0].connections.servers[0].clone();
     drop(host);
@@ -748,7 +797,7 @@ async fn agent_files_follow_the_agent_across_models_and_keep_legacy_notes_local(
     assert!(prompts[3].contains("昵称紫薯"));
     assert!(!prompts[3].contains("项目名星河"));
     assert!(!prompts[3].contains("考察月面基地"));
-    let library = fs::read_to_string(dir.path().join("library.json")).unwrap();
+    let library = host.persisted().to_string();
     for text in ["换成短句", "昵称紫薯", "项目名星河", "验证证据"] {
         assert!(!library.contains(text));
         assert!(!host.snapshot().unwrap().to_string().contains(text));
@@ -814,6 +863,7 @@ async fn bootstrap_retries_after_failure_and_skips_commands_and_concurrent_chat(
     send_and_wait(&host, "main", "首次失败").await;
     send_and_wait(&host, "main", "/command").await;
     let send = |text: &str| Request::Send {
+        mode: Default::default(),
         agent: "main".into(),
         room: String::new(),
         text: text.into(),
@@ -957,14 +1007,14 @@ fn legacy_rules_are_imported_once_without_overwriting_existing_markdown() {
     )
     .unwrap();
     let merged = format!("{original}\n\n{rules}");
-    for _ in 0..2 {
-        // Also simulate an interrupted upgrade with new Markdown but old JSON.
+    for expected in ["编辑先核对版本", "校对员先核对版本"] {
+        // Once installed, SQLite wins over a stale manifest, including later renames.
         fs::write(&path, &legacy).unwrap();
         let host = open(&dir);
         let snapshot = host.snapshot().unwrap();
-        assert_eq!(snapshot["identities"]["main"], "编辑先核对版本");
+        assert_eq!(snapshot["identities"]["main"], expected);
         assert!(!snapshot.to_string().contains("正文细节"));
-        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let saved: Value = host.persisted();
         for agent in saved["agents"].as_array().unwrap() {
             assert!(agent.get("prompt").is_none());
         }
@@ -1147,6 +1197,7 @@ async fn isolated_scene_excludes_history_memory_skills_and_learning() {
     .await
     .unwrap();
     host.dispatch(Request::Send {
+        mode: Default::default(),
         agent: "main".into(),
         room: room.clone(),
         text: "当前问题".into(),
@@ -1174,6 +1225,7 @@ async fn isolated_scene_excludes_history_memory_skills_and_learning() {
     agent.scene = Scene::Knowledge;
     host.dispatch(Request::SaveAgent { agent }).await.unwrap();
     host.dispatch(Request::Send {
+        mode: Default::default(),
         agent: "main".into(),
         room: room.clone(),
         text: "继续".into(),
@@ -1238,6 +1290,7 @@ async fn image_chat_isolated_and_retained() {
         STANDARD.encode(include_bytes!("../../icons/32x32.png"))
     );
     let request = |image| Request::Vision {
+        mode: Default::default(),
         agent: "main".into(),
         room: String::new(),
         text: "describe".into(),
@@ -1372,15 +1425,7 @@ async fn event_trigger_is_scoped_and_deduplicated() {
     host.tick().unwrap();
     assert!(host.lock().unwrap().saved.data.rooms.is_empty());
     host.hook("main".into(), "m".into(), true).await.unwrap();
-    let route: String = host
-        .query(|db| {
-            db.query_row(
-                "SELECT route FROM grants WHERE route LIKE 'hook:%'",
-                [],
-                |r| r.get(0),
-            )
-        })
-        .unwrap();
+    let route: String = host.mail().unwrap().hook_route([], |r| r.get(0)).unwrap();
     assert!(host.trigger(&route, "one", "wrong").is_err());
     host.trigger(&route, "one", "build").unwrap();
     assert!(host.trigger(&route, "two", "build").is_err());

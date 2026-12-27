@@ -1,10 +1,11 @@
 //! Commit inputs before advancing the transport cursor. Never replay an ambiguous send.
+
 use super::*;
-use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::atomic::Ordering, time::Duration};
+use xihe_sqlite::{OptionalExtension, Store, params};
 
 impl Workspace {
-    pub(super) fn open_mail(root: &Path) -> Result<Connection> {
+    pub(super) fn open_mail(root: &Path) -> Result<Store> {
         let path = root.join("dispatch.sqlite");
         if path.is_symlink() {
             return Err("消息库路径无效".into());
@@ -21,33 +22,12 @@ impl Workspace {
                 .open(&path)
                 .map_err(|e| e.to_string())?;
         }
-        let db = Connection::open(path).map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA secure_delete=ON;
-            CREATE TABLE IF NOT EXISTS history(digest TEXT PRIMARY KEY, data BLOB NOT NULL);
-            CREATE TABLE IF NOT EXISTS vault(id TEXT PRIMARY KEY,slot TEXT UNIQUE,model TEXT,agent TEXT,preferred INTEGER);
-            CREATE TABLE IF NOT EXISTS grants(route TEXT PRIMARY KEY, token TEXT UNIQUE, agent TEXT, model TEXT);
-            CREATE TABLE IF NOT EXISTS permissions(token TEXT PRIMARY KEY,kind TEXT,profile TEXT);
-            CREATE TABLE IF NOT EXISTS inbound(route TEXT, event TEXT, body TEXT, state TEXT, room TEXT, PRIMARY KEY(route,event));
-            CREATE TABLE IF NOT EXISTS context(route TEXT,event TEXT,topic TEXT,authority TEXT,PRIMARY KEY(route,event));
-            CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY,reply TEXT,receipt TEXT DEFAULT '');
-            CREATE TABLE IF NOT EXISTS followups(route TEXT,topic TEXT,question TEXT,answer TEXT,PRIMARY KEY(route,topic));
-            CREATE TABLE IF NOT EXISTS origins(task TEXT PRIMARY KEY,route TEXT,event TEXT,topic TEXT);
-            CREATE INDEX IF NOT EXISTS origin_topic ON origins(route,topic);
-            CREATE INDEX IF NOT EXISTS incoming ON inbound(route,state);
-            CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, route TEXT, task TEXT, service TEXT, body TEXT, status TEXT, created INTEGER, attempts INTEGER DEFAULT 0);
-            CREATE INDEX IF NOT EXISTS outgoing ON outbox(route,status);
-            CREATE TABLE IF NOT EXISTS cursors(route TEXT PRIMARY KEY, since INTEGER);
-            DELETE FROM grants WHERE route LIKE 'hook:%';
-            DELETE FROM permissions WHERE token NOT IN (SELECT token FROM grants);
-            UPDATE outbox SET status='recover' WHERE status='preparing';
-            UPDATE outbox SET status='unknown' WHERE status='sending';
-            UPDATE inbound SET state='interrupted' WHERE state='started';
-        ").map_err(|e|e.to_string())?;
+        let db = Store::open(path).map_err(|e| e.to_string())?;
+        db.init_dispatch().map_err(|e| e.to_string())?;
         Ok(db)
     }
-    pub(super) fn query<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
-        let db = self.db.lock().map_err(|_| "消息库暂不可用")?;
-        f(&db).map_err(|e| format!("消息库操作失败，{e}"))
+    pub(super) fn mail(&self) -> xihe_sqlite::Result<MutexGuard<'_, Store>> {
+        self.db.lock().map_err(|_| xihe_sqlite::Error::Closed)
     }
     pub(super) fn changed(&self) {
         self.revision.fetch_add(1, Ordering::Release);
@@ -56,101 +36,68 @@ impl Workspace {
         self.revision.load(Ordering::Acquire)
     }
     pub(super) fn mail_snapshot(&self) -> Result<(Vec<RemoteGrant>, Vec<Delivery>)> {
-        self.query(|db| {
-            let grants = db
-                .prepare("SELECT route,agent,model,coalesce(kind,'default') FROM grants LEFT JOIN permissions USING(token)")?
-                .query_map([], |r| {
-                    Ok(RemoteGrant {
-                        profile:r.get(3)?,
-                        route: r.get(0)?,
-                        agent: r.get(1)?,
-                        model: r.get(2)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            let deliveries = db
-                .prepare(
-                    "SELECT id,route,task,service,status,created,attempts,coalesce(receipt,'')
-                 FROM outbox o LEFT JOIN replies USING(id)
-                 ORDER BY status IN ('failed','unknown') DESC,o.rowid DESC LIMIT 100",
-                )?
-                .query_map([], |r| {
-                    Ok(Delivery {
-                        id: r.get(0)?,
-                        route: r.get(1)?,
-                        task: r.get(2)?,
-                        service: r.get(3)?,
-                        status: r.get(4)?,
-                        created: r.get(5)?,
-                        attempts: r.get(6)?,
-                        receipt: r.get(7)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok((grants, deliveries))
-        })
+        let db = self.mail()?;
+        let grants = db
+            .channel_grants([], |r| {
+                Ok(RemoteGrant {
+                    profile: r.get(3)?,
+                    route: r.get(0)?,
+                    agent: r.get(1)?,
+                    model: r.get(2)?,
+                })
+            })?
+            .collect::<xihe_sqlite::Result<_>>()?;
+        let deliveries = db
+            .recent_deliveries([], |r| {
+                Ok(Delivery {
+                    id: r.get(0)?,
+                    route: r.get(1)?,
+                    task: r.get(2)?,
+                    service: r.get(3)?,
+                    status: r.get(4)?,
+                    created: r.get(5)?,
+                    attempts: r.get(6)?,
+                    receipt: r.get(7)?,
+                })
+            })?
+            .collect::<xihe_sqlite::Result<_>>()?;
+        Ok((grants, deliveries))
     }
     pub(super) fn channel_history(
         &self,
         route: &str,
         event: &str,
         model: &Model,
-        data: &Library,
     ) -> Result<History> {
-        let rooms: Vec<String> = self.query(|db| {
-            db.prepare(
-                "SELECT i.room FROM inbound i JOIN context c USING(route,event) WHERE
-                i.route=?1 AND i.state='done' AND i.room!='' AND c.topic=coalesce((SELECT
-                topic FROM context WHERE route=?1 AND event=?2),'') ORDER BY i.rowid DESC
-                LIMIT 12",
-            )?
-            .query_map([route, event], |r| r.get(0))?
-            .collect()
-        })?;
+        let rooms: Vec<String> = self
+            .mail()?
+            .context_rooms(xihe_sqlite::params![route, event])?
+            .collect::<xihe_sqlite::Result<_>>()?;
         // A desktop follow-up in the same room is private. Only the first incoming turn can be replayed.
-        let mut turns: Vec<_> = rooms
-            .iter()
-            .rev()
-            .filter_map(|id| {
-                data.rooms
-                    .iter()
-                    .find(|r| r.id == *id)?
-                    .turns
-                    .first()
-                    .cloned()
+        let mut turns = Vec::new();
+        for id in rooms.iter().rev() {
+            if let Some(t) = self.first_turn(id)? {
+                turns.push(t);
+            }
+        }
+        let reference = self
+            .mail()?
+            .topic_answers(params![route, event], |row| {
+                Ok(Turn {
+                    question: row.get(0)?,
+                    answer: row.get(1)?,
+                    model: model.id.clone(),
+                    ..Default::default()
+                })
             })
-            .collect();
-        let reference = self.query(|db| {
-            db.query_row(
-                "SELECT question,answer FROM followups JOIN context USING(route,topic)
-             WHERE route=? AND event=?",
-                params![route, event],
-                |row| {
-                    Ok(Turn {
-                        question: row.get(0)?,
-                        answer: row.get(1)?,
-                        model: model.id.clone(),
-                        ..Default::default()
-                    })
-                },
-            )
-            .optional()
-        })?;
+            .optional()?;
         if let Some(reference) = reference {
             turns.insert(0, reference)
         }
         Ok(History::select(model, &turns))
     }
     pub(super) fn since(&self, c: &Channel) -> Result<u64> {
-        self.query(|db| {
-            db.execute(
-                "INSERT OR IGNORE INTO cursors VALUES(?,?)",
-                params![c.id, jobs::now()],
-            )?;
-            db.query_row("SELECT since FROM cursors WHERE route=?", [&c.id], |r| {
-                r.get(0)
-            })
-        })
+        Ok(self.mail()?.channel_cursor(&c.id, jobs::now())?)
     }
     pub(super) fn receive(&self, c: &Channel, event: &str, text: &str, topic: &str) -> Result<()> {
         self.receive_bound(c, event, text, topic, None)
@@ -163,48 +110,19 @@ impl Workspace {
         topic: &str,
         grant: Option<&str>,
     ) -> Result<()> {
+        let db = self.mail()?;
         if *c.cancel.borrow() {
             return Err("连接已断开".into());
         }
-        let added = self.query(|db| {
-            let tx = db.unchecked_transaction()?;
-            let text = if let Some(expected) = grant
-                && !tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM grants WHERE route=? AND token=?)",
-                    params![c.id, expected],
-                    |r| r.get::<_, bool>(0),
-                )? {
-                "/file"
-            } else {
-                text
-            };
-            let n = tx.execute(
-                "INSERT OR IGNORE INTO inbound VALUES(?,?,?,'new','')",
-                params![c.id, event, text],
-            )?;
-            if n == 1 {
-                tx.execute(
-                    "INSERT INTO context VALUES(?1,?2,?3,(SELECT token FROM grants WHERE
-                route=?1))",
-                    params![c.id, event, topic],
-                )?;
-            }
-            tx.commit()?;
-            Ok(n)
-        })?;
-        if added != 0 {
+        let added = db.accept_event(&c.id, event, text, topic, grant, "/file")?;
+        if added {
             self.changed()
         }
         Ok(())
     }
     pub(super) fn prepare_delivery(&self, c: &Channel, room: &str) -> Result<()> {
-        self.query(|db| {
-            db.execute(
-                "INSERT INTO outbox(id,route,task,service,body,status,created)
-                VALUES(?,?,?,?,'','preparing',?)",
-                params![room, c.id, room, c.info.service, jobs::now()],
-            )
-        })?;
+        self.mail()?
+            .prepare_delivery(params![room, c.id, room, c.info.service, jobs::now()])?;
         Ok(())
     }
     pub(super) fn queue_answer(
@@ -214,51 +132,38 @@ impl Workspace {
         event: Option<&str>,
         text: &str,
     ) -> Result<()> {
+        let db = self.mail()?;
         if *c.cancel.borrow() {
             return Err("原渠道已断开".into());
         }
         let id = event
             .map(|e| format!("{}:{e}", c.id))
             .unwrap_or_else(|| room.into());
-        self.query(|db| {
-            let tx = db.unchecked_transaction()?;
-            if let Some(event) = event {
-                tx.execute(
-                    "INSERT OR IGNORE INTO replies(id,reply) SELECT ?1,event FROM context WHERE
-                route=?2 AND event=?3 AND topic!=''",
-                    params![id, c.id, event],
-                )?;
-                tx.execute(
-                    "UPDATE inbound SET state='done',body='',room=? WHERE route=? AND event=?",
-                    params![room, c.id, event],
-                )?;
-            }
-            tx.execute(
-                "INSERT INTO outbox(id,route,task,service,body,status,created)
-                VALUES(?,?,?,?,?,'queued',?) ON CONFLICT(id) DO UPDATE SET
-                body=excluded.body,status='queued' WHERE outbox.status IN
-                ('preparing','recover') AND outbox.route=excluded.route",
-                params![id, c.id, room, c.info.service, text, jobs::now()],
-            )?;
-            tx.commit()
+        db.accept_delivery(&xihe_sqlite::library::Delivery {
+            id: &id,
+            route: &c.id,
+            room,
+            service: &c.info.service,
+            event,
+            body: text,
+            created: jobs::now(),
         })?;
+        self.changed();
+        Ok(())
+    }
+    pub(super) fn forward_deliveries(&self) -> Result<()> {
+        let library = self.library()?;
+        library.transfer_deliveries(&*self.mail()?)?;
         self.changed();
         Ok(())
     }
     pub(super) fn retry_delivery(&self, id: &str) -> Result<()> {
         let s = self.lock()?;
-        let route: String = self
-            .query(|db| db.query_row("SELECT route FROM outbox WHERE id=?", [id], |r| r.get(0)))?;
+        let route: String = self.mail()?.delivery_route(xihe_sqlite::params![id])?;
         if !s.channels.contains_key(&route) {
             return Err("请先恢复原渠道".into());
         }
-        let n = self.query(|db| {
-            db.execute(
-                "UPDATE outbox SET status='queued' WHERE id=? AND status IN
-                ('failed','unknown')",
-                [id],
-            )
-        })?;
+        let n = self.mail()?.retry_delivery(xihe_sqlite::params![id])?;
         if n != 1 {
             return Err("投递状态已改变".into());
         }
@@ -266,38 +171,23 @@ impl Workspace {
         Ok(())
     }
     pub(super) fn clear_channel(&self, route: &str) -> Result<()> {
-        self.revoke_route(route)?;
-        self.query(|db| {
-            let tx = db.unchecked_transaction()?;
-            tx.execute("DELETE FROM context WHERE route=?", [route])?;
-            tx.execute("DELETE FROM inbound WHERE route=?", [route])?;
-            tx.execute("DELETE FROM cursors WHERE route=?", [route])?;
-            tx.execute(
-                "DELETE FROM outbox WHERE route=? AND status!='sent'",
-                [route],
-            )?;
-            tx.commit()
-        })
+        // Serialize with forwarding, always locking the library before dispatch.
+        let library = self.library()?;
+        let dispatch = self.mail()?;
+        library.discard_route_deliveries(route)?;
+        dispatch.clear_channel(route)?;
+        self.changed();
+        Ok(())
     }
     fn recover_replies(&self, c: &Channel) -> Result<()> {
         // The first saved answer is immutable for delivery. Never include a desktop follow-up.
-        let pending: Vec<(Option<String>, String)> = self.query(|db| {
-            db.prepare(
-                "SELECT event,room FROM inbound WHERE route=?1 AND state='interrupted'
-                 UNION ALL SELECT NULL,task FROM outbox WHERE route=?1 AND status='recover'",
-            )?
-            .query_map([&c.id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect()
-        })?;
+        let pending: Vec<(Option<String>, String)> = self
+            .mail()?
+            .interrupted_events(xihe_sqlite::params![&c.id])?
+            .collect::<xihe_sqlite::Result<_>>()?;
         for (event, room) in pending {
             let answer = self
-                .lock()?
-                .saved
-                .data
-                .rooms
-                .iter()
-                .find(|r| r.id == room)
-                .and_then(|r| r.turns.first())
+                .first_turn(&room)?
                 .filter(|turn| turn.error.is_empty())
                 .map(|turn| turn.answer.clone())
                 .unwrap_or_else(|| "上次运行中断，未自动重试。请核对后重新提交。".into());
@@ -307,17 +197,10 @@ impl Workspace {
     }
     fn process_inbox(self: &Arc<Self>, c: &Channel) -> Result<()> {
         self.recover_replies(c)?;
-        let next: Option<(String, String)> = self.query(|db| {
-            db.query_row(
-                "SELECT event,body FROM inbound WHERE route=?1 AND state='new' AND (body
-                LIKE '/approve %' OR body LIKE '/deny %' OR body LIKE '/accept %' OR body
-                LIKE '/reject %' OR NOT EXISTS (SELECT 1 FROM inbound WHERE route=?1 AND
-                state='started')) ORDER BY body LIKE '/task %',rowid LIMIT 1",
-                [&c.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-        })?;
+        let next: Option<(String, String)> = self
+            .mail()?
+            .unread_events(xihe_sqlite::params![&c.id])
+            .optional()?;
         let Some((event, text)) = next else {
             return Ok(());
         };
@@ -328,13 +211,7 @@ impl Workspace {
                 Err(e) => return self.queue_answer(c, "", Some(&event), &e),
             }
         }
-        let claimed = self.query(|db| {
-            db.execute(
-                "UPDATE inbound SET state='started' WHERE route=?1 AND event=?2 AND NOT
-                EXISTS(SELECT 1 FROM inbound WHERE route=?1 AND state='started')",
-                params![c.id, event],
-            )
-        })?;
+        let claimed = self.mail()?.claim_event(params![c.id, event])?;
         if claimed == 0 {
             return Ok(());
         }
@@ -351,62 +228,26 @@ impl Workspace {
             )
             .is_err()
         {
-            self.query(|db| {
-                db.execute(
-                    "UPDATE inbound SET state='new' WHERE route=? AND event=?",
-                    params![c.id, event],
-                )
-            })?;
+            self.mail()?.release_event(params![c.id, event])?;
             return Err("入站任务等待模型连接".into());
         }
         Ok(())
     }
     fn drain(self: &Arc<Self>, c: Channel) -> Result<()> {
-        let next: Option<(String, String)> = self.query(|db| {
-            let row: Option<(String, String)> = db
-                .query_row(
-                    "SELECT id,body FROM outbox WHERE route=?1 AND status='queued' AND NOT
-                EXISTS(SELECT 1 FROM outbox WHERE route=?1 AND status='sending') ORDER BY
-                rowid LIMIT 1",
-                    [&c.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            if let Some((id, _)) = &row {
-                db.execute(
-                    "UPDATE outbox SET status='sending',attempts=attempts+1 WHERE id=?",
-                    [id],
-                )?;
-            }
-            Ok(row)
-        })?;
+        let next: Option<(String, String)> = self.mail()?.take_delivery(&c.id)?;
         if let Some((id, body)) = next {
             let ws = self.clone();
             tokio::spawn(async move {
-                let reply = ws.query(|db| {
-                    db.query_row("SELECT reply FROM replies WHERE id=?", [&id], |r| {
-                        r.get::<_, String>(0)
-                    })
-                    .optional()
-                });
+                let reply = ws
+                    .mail()
+                    .and_then(|db| db.reply_text(xihe_sqlite::params![&id]).optional());
                 let (status, receipt) = match reply {
                     Ok(reply) => c.deliver(&body, &id, reply.as_deref()).await,
                     Err(_) => ("failed", String::new()),
                 };
-                let stored = ws.query(|db| {
-                    let tx = db.unchecked_transaction()?;
-                    tx.execute(
-                        "UPDATE outbox SET status=?1,
-                         body=CASE WHEN ?1='sent' THEN '' ELSE body END WHERE id=?2",
-                        params![status, id],
-                    )?;
-                    tx.execute(
-                        "INSERT INTO replies VALUES(?,'',?)
-                         ON CONFLICT(id) DO UPDATE SET receipt=excluded.receipt",
-                        params![id, receipt],
-                    )?;
-                    tx.commit()
-                });
+                let stored = ws
+                    .mail()
+                    .and_then(|db| db.complete_delivery(&id, status, &receipt));
                 if let Err(e) = stored {
                     eprintln!("{e}")
                 }
@@ -448,6 +289,88 @@ impl Workspace {
     }
 }
 
+#[cfg(test)]
+fn save_pending_reply(ws: &Workspace, route: &str, room: &str) -> Result<()> {
+    let event = "incoming";
+    let id = format!("{route}:{event}");
+    let mut state = ws.lock()?;
+    {
+        let db = ws.mail()?;
+        db.accept_event(route, event, "question", "topic", None, "")?;
+        assert_eq!(db.claim_event(params![route, event])?, 1);
+        db.attach_room(params![room, route, event])?;
+    }
+    state.saved.data.rooms.push(Room {
+        id: room.into(),
+        agent: "main".into(),
+        turns: vec![Turn {
+            answer: "saved answer".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let delivery = xihe_sqlite::library::Delivery {
+        id: &id,
+        route,
+        room,
+        service: "feishu_app",
+        event: Some(event),
+        body: "saved answer",
+        created: 1,
+    };
+    // Pause at the boundary between the library commit and dispatch.
+    ws.persist(&state.saved, None, None, Some(&delivery))
+}
+
+#[test]
+fn deleting_a_room_hands_off_its_reply_and_unblocks_the_next_event() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path().into())?;
+    save_pending_reply(&ws, "channel", "first")?;
+    ws.mail()?
+        .accept_event("channel", "next", "second", "topic", None, "")?;
+    assert!(
+        ws.mail()?
+            .unread_events(params!["channel"])
+            .optional()?
+            .is_none()
+    );
+    ws.change(Request::Delete {
+        kind: "room".into(),
+        id: "first".into(),
+    })?;
+    assert!(ws.lock()?.saved.data.rooms.is_empty());
+    assert_eq!(ws.mail()?.unread_events(params!["channel"])?.0, "next");
+    ws.forward_deliveries()?;
+    assert_eq!(
+        ws.mail()?.take_delivery("channel")?,
+        Some(("channel:incoming".into(), "saved answer".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn disconnect_discards_only_the_original_routes_pending_replies() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path().into())?;
+    save_pending_reply(&ws, "old", "first")?;
+    save_pending_reply(&ws, "other", "second")?;
+    ws.mail()?
+        .authorize_route("old", "token", "main", "m", "default", "default")?;
+    ws.disconnect("old")?;
+    drop(ws);
+
+    let ws = Workspace::open(dir.path().into())?;
+    ws.forward_deliveries()?;
+    let (grants, deliveries) = ws.mail_snapshot()?;
+    assert!(grants.is_empty());
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].route, "other");
+    assert_eq!(deliveries[0].status, "queued");
+    assert!(ws.mail()?.take_delivery("old")?.is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn isolated_topics_recovery_and_explicit_resend() {
     let (dir, server) = validation::fixture(vec!["alpha-only", "beta-only", "done"]).await;
@@ -467,13 +390,9 @@ async fn isolated_topics_recovery_and_explicit_resend() {
         ws.process_inbox(&c).unwrap();
         for _ in 0..200 {
             if ws
-                .query(|db| {
-                    db.query_row(
-                        "SELECT state='done' FROM inbound WHERE event=?",
-                        [id],
-                        |r| r.get::<_, bool>(0),
-                    )
-                })
+                .mail()
+                .unwrap()
+                .event_done(xihe_sqlite::params![id], |r| r.get::<bool>(0))
                 .unwrap()
             {
                 break;
@@ -486,13 +405,7 @@ async fn isolated_topics_recovery_and_explicit_resend() {
     assert!(requests[2].to_string().contains("alpha-only"));
     assert!(!requests[2].to_string().contains("beta-only"));
     assert_eq!(ws.mail_snapshot().unwrap().1.len(), 3);
-    ws.query(|db| {
-        db.execute_batch(
-            "UPDATE outbox SET status='sending'; DELETE FROM outbox WHERE id LIKE
-                '%:m3'; UPDATE inbound SET state='started' WHERE event='m3'",
-        )
-    })
-    .unwrap();
+    ws.mail().unwrap().interrupt_dispatch().unwrap();
     let id = ws.lock().unwrap().saved.data.rooms[0].id.clone();
     ws.prepare_delivery(&c, &id).unwrap();
     drop(ws);
@@ -502,11 +415,10 @@ async fn isolated_topics_recovery_and_explicit_resend() {
     let status = ws.mail_snapshot().unwrap().1;
     assert_eq!(status.len(), 4);
     assert_eq!(
-        ws.query(
-            |db| db.query_row("SELECT body FROM outbox WHERE id=?", [&id], |r| r
-                .get::<_, String>(0))
-        )
-        .unwrap(),
+        ws.mail()
+            .unwrap()
+            .queued_body(xihe_sqlite::params![&id], |r| r.get::<String>(0))
+            .unwrap(),
         "done"
     );
     assert_eq!(status.iter().filter(|d| d.status == "unknown").count(), 2);
@@ -514,13 +426,7 @@ async fn isolated_topics_recovery_and_explicit_resend() {
     ws.retry_delivery(&key).unwrap();
     assert!(ws.retry_delivery(&key).is_err());
     assert_eq!(ws.lock().unwrap().saved.data.rooms.len(), 3);
-    let value: String = ws
-        .query(|db| {
-            db.query_row("SELECT body FROM outbox WHERE id LIKE '%:m3'", [], |r| {
-                r.get(0)
-            })
-        })
-        .unwrap();
+    let value: String = ws.mail().unwrap().last_body([], |r| r.get(0)).unwrap();
     assert_eq!(value, "done");
     assert!(ws.lock().unwrap().running.is_empty());
 }
@@ -551,9 +457,7 @@ async fn delayed_commands_do_not_inherit_a_new_grant() {
     )
     .unwrap();
     ws.process_inbox(&c).unwrap();
-    let value: String = ws
-        .query(|db| db.query_row("SELECT body FROM outbox", [], |r| r.get(0)))
-        .unwrap();
+    let value: String = ws.mail().unwrap().first_body([], |r| r.get(0)).unwrap();
     assert!(value.contains("授权"));
     assert!(ws.lock().unwrap().boards.is_empty());
 }
@@ -626,14 +530,9 @@ async fn chat_board_flow() {
     assert_eq!(current()["state"], "accepted");
     ws.channel_notices(&channel).unwrap();
     let count: usize = ws
-        .query(|db| {
-            db.query_row(
-                "SELECT count(*) FROM outbox JOIN replies USING(id) WHERE task=? AND
-                reply='om_submit'",
-                [id],
-                |row| row.get(0),
-            )
-        })
+        .mail()
+        .unwrap()
+        .delivered_count(xihe_sqlite::params![id], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 2);
     send("om_question", "explain the report", "thread");

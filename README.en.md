@@ -45,6 +45,8 @@ open target/Xihe.app
 The build script also creates `target/Xihe-macOS.zip`. On first launch, add a model under Model Services (模型服务), then assign it under Agents (智能体). See the [desktop guide](xihe-app/README.md#第一次使用).
 
 - Each [agent workspace](xihe-app/README.md#智能体工作空间) keeps editable Markdown files for identity, personality, instructions, user preferences, long-term memory and daily notes. The files stay with the agent across model changes.
+- Press `Shift+Tab` in the composer to switch [permission modes](xihe-app/README.md#对话模式). Manual allows authorized reads and can remember approval for writes and other tool actions in the current chat. Accept edits permits file changes, Plan keeps the team read-only, and Auto uses local rules to allow or block actions.
+- The lead can [invite other agents in chat](xihe-app/README.md#在对话中邀请其他智能体), run assignments in parallel, ask follow-up questions and summarize the replies. Agents you @mention and those the lead selects can start work without manual confirmation.
 - [Devices](xihe-app/README.md#设备互联) supports mobile QR pairing with desktop approval, cross-device tasks and content sharing. The [xihe-p2p crate](crates/xihe-p2p) supports direct routes, VPN addresses and optional desktop relays.
 - The [Task Center](xihe-app/README.md#任务中心) supports model-pinned schedules, cross-model approvals, change monitors, sequential review and [local grading](xihe-app/README.md#本地验收与成长报告). [Agent settings](xihe-app/README.md#智能体连接设置) cover tool permissions, WeChat iLink, Feishu and SSH devices.
 - [Memory and Learning](xihe-app/README.md#记忆与学习) separates shared and model-specific memories and supports draft review, hybrid search and paired evaluations.

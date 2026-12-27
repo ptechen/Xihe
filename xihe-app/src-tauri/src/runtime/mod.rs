@@ -1,16 +1,21 @@
+mod approval;
 mod budget;
 mod context;
+mod delegation;
 mod mcp;
 mod model;
 mod team;
 mod workflow;
-use crate::workspace::{FileTools, Recall, SkillCatalog, SkillSequence, UseFiles};
+use crate::workspace::{
+    Delegation, FileTools, Recall, Recruit, SkillCatalog, SkillSequence, UseFiles,
+};
 use crate::{
     Result,
     evolution::Worker,
     extensions::{Market, Toolbox},
     shared::*,
 };
+pub(crate) use approval::ManualGrants;
 pub(crate) use context::History;
 use futures::StreamExt;
 use model::describe;
@@ -35,12 +40,23 @@ fn check_finish(reason: Option<FinishReason>, has_calls: bool) -> Result<()> {
 type BranchStops = Arc<Mutex<std::collections::HashMap<String, oneshot::Sender<()>>>>;
 pub(crate) struct Session {
     branches: BranchStops,
-    gate: mcp::Gate,
+    gate: Arc<approval::Gate>,
     progress: Arc<Mutex<Turn>>,
     cancel: Option<oneshot::Sender<()>>,
 }
+// Contributors keep private prompts and answers. Only tool metadata is
+// recorded in the leader's timeline as each operation progresses.
+struct ToolLog {
+    turn: Arc<Mutex<Turn>>,
+    branch: Option<usize>,
+}
+
 pub(crate) struct Job {
+    tool_log: ToolLog,
+    mode: PermissionMode,
+    pub manual: Option<ManualGrants>,
     pub file_tools: Option<FileTools>,
+    pub delegation: Option<Delegation>,
     branches: BranchStops,
     pub system: String,
     pub image: Option<String>,
@@ -59,7 +75,7 @@ pub(crate) struct Job {
     packages: Vec<(Addon, Value)>,
     history: History,
     market: Market,
-    gate: mcp::Gate,
+    gate: Arc<approval::Gate>,
     progress: Arc<Mutex<Turn>>,
     cancel: Option<oneshot::Receiver<()>>,
 }
@@ -77,7 +93,7 @@ impl Session {
         market: Market,
     ) -> (Self, Job) {
         let branches = BranchStops::default();
-        let gate = mcp::Gate::default();
+        let gate = Arc::new(approval::Gate::default());
         let (tx, rx) = oneshot::channel();
         let progress = Arc::new(Mutex::new(Turn {
             question: text,
@@ -92,7 +108,14 @@ impl Session {
                 cancel: Some(tx),
             },
             Job {
+                tool_log: ToolLog {
+                    turn: progress.clone(),
+                    branch: None,
+                },
+                mode: PermissionMode::Manual,
+                manual: None,
                 file_tools: None,
+                delegation: None,
                 system: String::new(),
                 branches,
                 image: None,
@@ -121,7 +144,7 @@ impl Session {
             .lock()
             .unwrap()
             .remove(peer)
-            .ok_or("仅能停止运行中的只读协作分支")?
+            .ok_or("仅能停止支持取消的运行中协作分支")?
             .send(())
             .map_err(|_| "协作分支已结束".into())
     }
@@ -131,7 +154,16 @@ impl Session {
         }
     }
     pub fn progress(&self) -> Turn {
-        self.progress.lock().unwrap().clone()
+        let mut turn = self.progress.lock().unwrap().clone();
+        turn.approval = self.gate.current();
+        if !turn.consulted.is_empty() {
+            let stops = self.branches.lock().unwrap();
+            for branch in &mut turn.consulted {
+                branch.stoppable = branch.status == BranchStatus::Running
+                    && stops.get(&branch.peer).is_some_and(|tx| !tx.is_closed());
+            }
+        }
+        turn
     }
 }
 // Reuse the connections and the turn budget, never a preceding step's authority.
@@ -153,7 +185,30 @@ impl Steps {
     }
 }
 
+impl PermissionMode {
+    fn guidance(self) -> &'static str {
+        match self {
+            Self::Plan => {
+                "\nPlan 模式下只读分析，禁止执行变更或委托他人执行变更。按需查阅资料，列出目标、涉及的文件、实施步骤、风险和验证方法。信息不足时先提问。提出计划后停下，等待用户选择执行。"
+            }
+            Self::Auto => {
+                "\nAuto 模式下自动执行已授权操作。文件变更仅限当前智能体 workspace/ 内的新建、写入、编辑和移动。禁止删除。需要逐次批准的操作会被拦截，说明未完成项，不能通过其他工具或同伴绕过限制。"
+            }
+            Self::Manual | Self::AcceptEdits => "",
+        }
+    }
+}
+
 impl Job {
+    pub(crate) fn set_mode(&mut self, mode: PermissionMode) {
+        self.mode = mode;
+        self.progress.lock().unwrap().mode = mode;
+        if let Some(files) = &mut self.file_tools {
+            files.set_mode(mode);
+        }
+        self.system.push_str(mode.guidance());
+    }
+
     fn trace(&self, event: RunEvent) {
         self.progress.lock().unwrap().trace.push(event);
     }
@@ -231,18 +286,27 @@ impl Job {
         } else {
             Desk::default()
         };
-        let mut tools = Toolbox::load(&self.market, &self.packages, &self.agent.id).await?;
-        if self.agent.scene != Scene::Standard {
-            self.desk.connections = Connections::default();
-        }
-        tools.connect_other(&self.market, &self.desk.connections, self.interactive)?;
-        let log = tools
-            .bind_mcp(&self.market, &self.desk.connections, self.interactive, true)
-            .await
-            .unwrap_or_else(|e| vec![format!("MCP 已跳过，{e}")]);
-        self.progress.lock().unwrap().mcp_log = log;
+        // Plugin discovery itself can start processes. Plan never opens those connections.
+        let mut tools = if self.mode == PermissionMode::Plan {
+            Toolbox::default()
+        } else {
+            let mut tools = Toolbox::load(&self.market, &self.packages, &self.agent.id).await?;
+            if self.agent.scene != Scene::Standard {
+                self.desk.connections = Connections::default();
+            }
+            tools.connect_other(&self.market, &self.desk.connections, self.interactive)?;
+            let log = tools
+                .bind_mcp(&self.market, &self.desk.connections, self.interactive, true)
+                .await
+                .unwrap_or_else(|e| vec![format!("MCP 已跳过，{e}")]);
+            self.progress.lock().unwrap().mcp_log = log;
+            tools
+        };
         if let Some(manager) = &self.file_tools {
             manager.register(&mut tools);
+        }
+        if self.delegation.is_some() {
+            tools.register_delegation();
         }
         let sequence = SkillSequence::parse(&text)?;
         let mut steps = Steps {
@@ -330,6 +394,12 @@ impl Job {
             .flatten()
         };
         let mut context = self.system.clone();
+        let mentioned = self
+            .delegation
+            .as_ref()
+            .filter(|_| dispatch.is_none())
+            .and_then(|directory| directory.mentioned(&text, delegation::PER_TURN));
+        let mut discovery;
         {
             let mut turn = self.progress.lock().unwrap();
             if scores.is_none() && !catalog.desk.embedding.is_empty() {
@@ -347,6 +417,9 @@ impl Job {
             )?);
             let skill = (turn.skill_uses.len() > used).then_some(used);
             let recalled = turn.recalled.len() - previous;
+            discovery = mentioned
+                .as_deref()
+                .and_then(|names| tools.defer_discovery(names));
             turn.trace.push(RunEvent::Context {
                 step: steps.index + 1,
                 skill,
@@ -409,12 +482,11 @@ impl Job {
             }
             task.guide(&mut request);
         }
-        // Built-in file operations are available even on the first conversation.
+        // Local file and collaboration tools are offered even on the first turn.
         // Keep streaming and initial-request fallback for otherwise plain chats.
-        let basic = request
-            .tools
-            .iter()
-            .all(|t| tools.local_tools.contains_key(&t.name));
+        let basic = request.tools.iter().all(|t| {
+            tools.local_tools.contains_key(&t.name) || tools.agent_tools.contains_key(&t.name)
+        });
         if !steps.chained()
             && let Some((worker, room)) = &self.evolution
         {
@@ -551,8 +623,20 @@ impl Job {
             request.messages.push(
                 ChatMessage::assistant(result.content).with_tool_calls(result.tool_calls.clone()),
             );
+            let delegated = result.tool_calls.iter().any(|call| {
+                matches!(
+                    tools.agent_tools.get(&call.name),
+                    Some(crate::extensions::AgentTool::Delegate)
+                )
+            });
             for call in result.tool_calls {
                 let result = self.invoke(tools, &call, steps).await?;
+                if matches!(result.state, ToolState::Interrupted | ToolState::Skipped) {
+                    if steps.chained() {
+                        return Err("已中断".into());
+                    }
+                    tools.clear_mention_hint(&mut request);
+                }
                 if result.failed() && steps.chained() {
                     return Err(format!(
                         "工具 {} 被拒绝或执行失败，后续技能未执行",
@@ -562,6 +646,12 @@ impl Job {
                 request
                     .messages
                     .push(ChatMessage::tool_result(call.id, result.output));
+            }
+            // After trying the named peers the model can find additional help
+            // or recover if a peer became unavailable during this turn.
+            if delegated && let Some(list) = discovery.take() {
+                request.tools.push(list.clone());
+                tools.descriptors.push(list);
             }
         }
     }
@@ -580,19 +670,10 @@ impl Inference for Job {
             result=self.generate()=>result,
         };
         let mut turn = self.progress.lock().unwrap().clone();
-        for event in &mut turn.trace {
-            if let RunEvent::Tool { state, .. } = event {
-                match state {
-                    ToolState::Waiting => {
-                        *state = ToolState::Cancelled;
-                        if let Some(task) = &mut self.learning {
-                            task.record_denial();
-                        }
-                    }
-                    ToolState::Running => *state = ToolState::Unknown,
-                    _ => {}
-                }
-            }
+        if turn.interrupt_tools(None)
+            && let Some(task) = &mut self.learning
+        {
+            task.record_denial();
         }
         for branch in &mut turn.consulted {
             if branch.status == BranchStatus::Running {

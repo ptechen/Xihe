@@ -2,10 +2,10 @@
 use crate::agent_llm::{
     ChatClient, GenerationRequest, GenerationResponse, GenerationStep, RetryPolicy,
 };
-use rusqlite::Connection;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{fmt::Write, io, path::Path, time::SystemTime};
+use xihe_sqlite::Store;
 
 #[cfg(feature = "desk")]
 pub mod desk;
@@ -35,9 +35,9 @@ fn private_dir(root: &Path) -> io::Result<()> {
     options.recursive(true).create(root)
 }
 
-fn database(root: &Path, file: &str) -> Result<Connection> {
+fn database(root: &Path, file: &str) -> Result<Store> {
     private_dir(root)?;
-    Ok(Connection::open(root.join(file))?)
+    Ok(Store::open(root.join(file))?)
 }
 
 fn now() -> Result<u64> {

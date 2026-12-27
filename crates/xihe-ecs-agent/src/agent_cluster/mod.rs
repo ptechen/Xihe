@@ -1,6 +1,7 @@
 //! 可选的持久化任务协调器。按能力拉取任务，领取、续租和完成均由协调器的时钟裁决。
 //! 同一任务只有当前有效的租约可以写回。重发无法撤销外部副作用，默认不重发。
 
+use xihe_sqlite::ClusterStore as _;
 #[cfg(feature = "postgres")]
 mod postgres;
 #[cfg(feature = "postgres")]
@@ -20,12 +21,12 @@ pub use transport::{Enrollment, Identity, RemoteWorker};
 
 use crate::ecs_schedule::{SysResult, SystemError};
 use crate::sql_worker::DatabaseWorker;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use xihe_sqlite::{OptionalExtension, Store, Transaction, params};
 
 fn error(reason: impl std::fmt::Display) -> SystemError {
     SystemError::new("cluster", reason.to_string())
@@ -225,23 +226,9 @@ impl Coordinator {
         if !LEASE_MS.contains(&lease.as_millis()) {
             return Err(error("invalid lease duration"));
         }
-        let db = Connection::open(path).map_err(error)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS xihe_jobs(
-            id TEXT PRIMARY KEY, capability TEXT NOT NULL, prompt TEXT NOT NULL, attempts INTEGER NOT NULL,
-            state TEXT NOT NULL DEFAULT 'queued', attempt INTEGER NOT NULL DEFAULT 0,
-            worker TEXT, deadline INTEGER, output TEXT);
-            CREATE TABLE IF NOT EXISTS xihe_rounds(capability TEXT NOT NULL,topic TEXT NOT NULL,deadline BIGINT NOT NULL,ms BIGINT NOT NULL,PRIMARY KEY(capability,topic));
-            CREATE TABLE IF NOT EXISTS xihe_votes(capability TEXT NOT NULL,topic TEXT NOT NULL,worker TEXT NOT NULL,revision BIGINT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(capability,topic,worker));
-            CREATE TABLE IF NOT EXISTS xihe_primary(slot INTEGER PRIMARY KEY CHECK(slot=1),term INTEGER NOT NULL,node TEXT NOT NULL,deadline INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS xihe_publications(capability TEXT PRIMARY KEY,revision INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS xihe_model_history(capability TEXT NOT NULL,revision INTEGER NOT NULL,version TEXT NOT NULL,PRIMARY KEY(capability,revision));
-            CREATE TABLE IF NOT EXISTS xihe_models(capability TEXT PRIMARY KEY,revision INTEGER NOT NULL,version TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS xihe_workers(worker TEXT PRIMARY KEY,capability TEXT NOT NULL,seen INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS xihe_skills(capability TEXT PRIMARY KEY,tools TEXT NOT NULL);
-            CREATE INDEX IF NOT EXISTS xihe_jobs_ready ON xihe_jobs(capability,state);
-            CREATE INDEX IF NOT EXISTS xihe_jobs_deadline ON xihe_jobs(deadline) WHERE state='running';").map_err(error)?;
-        db.execute_batch(include_str!("monitor.sql"))
-            .map_err(error)?;
+        let db = Store::open(path).map_err(error)?;
+        db.init_cluster().map_err(error)?;
+
         Ok(Self {
             db: Backend::Sqlite(DatabaseWorker::start(db, "cluster")?),
             lease_ms: lease.as_millis() as i64,
@@ -271,12 +258,19 @@ impl Coordinator {
         if let Some(pg) = self.pg() {
             return pg.discover(millis).await;
         }
-        self.transaction(move|tx,now|{
-            let mut statement=tx.prepare("SELECT w.capability,COUNT(*),(SELECT COUNT(*) FROM xihe_jobs j WHERE j.capability=w.capability AND j.state IN ('queued','running'))
-                FROM xihe_workers w WHERE w.seen>=?1 GROUP BY w.capability ORDER BY w.capability").map_err(error)?;
-            statement.query_map([now.saturating_sub(millis)],|row|Ok(Availability{capability:row.get(0)?,workers:row.get(1)?,pending:row.get(2)?})).map_err(error)?
-                .collect::<Result<Vec<_>,_>>().map_err(error)
-        }).await
+        self.transaction(move |tx, now| {
+            tx.capabilities(xihe_sqlite::params![now.saturating_sub(millis)], |row| {
+                Ok(Availability {
+                    capability: row.get(0)?,
+                    workers: row.get(1)?,
+                    pending: row.get(2)?,
+                })
+            })
+            .map_err(error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error)
+        })
+        .await
     }
 
     /// 同步已通过本地团队验收的工具名序列。撤回或未通过时清除可下载的建议。
@@ -326,21 +320,36 @@ impl Coordinator {
         if let Some(pg) = self.pg() {
             return pg.publish(cap, revision, payload, automatic).await;
         }
-        self.transaction(move|db,_|{
-            let previous:Option<i64>=db.query_row("SELECT revision FROM xihe_publications WHERE capability=?1",[&cap],|row|row.get(0)).optional().map_err(error)?;
-            let revision=if automatic{Some(previous.unwrap_or(0).checked_add(1).ok_or_else(||error("skill version exhausted"))?)}else{revision};
-            if previous.is_some() && previous>=revision {return Err(error("stale skill publication"))}
-            if let Some(revision)=revision{
-                db.execute("INSERT INTO xihe_publications VALUES(?1,?2) ON CONFLICT(capability) DO UPDATE SET revision=excluded.revision",params![cap,revision]).map_err(error)?;
+        self.transaction(move |db, _| {
+            let previous: Option<i64> = db
+                .publication(xihe_sqlite::params![&cap])
+                .optional()
+                .map_err(error)?;
+            let revision = if automatic {
+                Some(
+                    previous
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or_else(|| error("skill version exhausted"))?,
+                )
+            } else {
+                revision
+            };
+            if previous.is_some() && previous >= revision {
+                return Err(error("stale skill publication"));
             }
-            if let Some(tools)=payload{
-                db.execute("INSERT INTO xihe_skills(capability,tools) VALUES(?1,?2) ON CONFLICT(capability) DO UPDATE SET tools=excluded.tools",params![cap,tools]).map_err(error)?;
+            if let Some(revision) = revision {
+                db.publish_revision(params![cap, revision]).map_err(error)?;
+            }
+            if let Some(tools) = payload {
+                db.publish_tools(params![cap, tools]).map_err(error)?;
                 Ok(true)
-            }else{
-                db.execute("DELETE FROM xihe_skills WHERE capability=?1",[cap]).map_err(error)?;
+            } else {
+                db.remove_tools(xihe_sqlite::params![cap]).map_err(error)?;
                 Ok(false)
             }
-        }).await
+        })
+        .await
     }
 
     /// 设置本监听器同时处理的网络请求数，默认 128。执行任务期间不占用连接。
@@ -371,17 +380,33 @@ impl Coordinator {
         if let Some(pg) = self.pg() {
             return pg.submit(jobs, state).await;
         }
-        self.transaction(move|tx,now|{
-            let mut insert=tx.prepare_cached("INSERT INTO xihe_jobs(id,capability,prompt,attempts,state,deadline) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO NOTHING").map_err(error)?;
-            let mut fetch=tx.prepare_cached("SELECT id,capability,prompt,attempts FROM xihe_jobs WHERE id=?1").map_err(error)?;
-            let mut result=Vec::with_capacity(jobs.len());
-            for job in jobs{
-                let fresh=insert.execute(params![job.id,job.capability,job.prompt,job.max_attempts,state,staged.then_some(now)]).map_err(error)?==1;
-                if !fresh && fetch.query_row([&job.id],read_job).map_err(error)?!=job{return Err(error("conflicting job ID"))}
+        self.transaction(move |tx, now| {
+            let mut result = Vec::with_capacity(jobs.len());
+            for job in jobs {
+                let fresh = tx
+                    .insert_job(params![
+                        job.id,
+                        job.capability,
+                        job.prompt,
+                        job.max_attempts,
+                        state,
+                        staged.then_some(now)
+                    ])
+                    .map_err(error)?
+                    == 1;
+                if !fresh
+                    && tx
+                        .job_definition(xihe_sqlite::params![&job.id], read_job)
+                        .map_err(error)?
+                        != job
+                {
+                    return Err(error("conflicting job ID"));
+                }
                 result.push(fresh);
             }
             Ok(result)
-        }).await
+        })
+        .await
     }
 
     /// 列出等待检查点确认超过指定时间的预留键，老版本未记录时间的预留也会列出。
@@ -392,10 +417,13 @@ impl Coordinator {
         if let Some(pg) = self.pg() {
             return pg.reservations(ms).await;
         }
-        self.transaction(move|tx,now|{
-            let mut stmt=tx.prepare("SELECT id FROM xihe_jobs WHERE state='staged' AND (deadline IS NULL OR deadline<=?1) ORDER BY id").map_err(error)?;
-            stmt.query_map([now.saturating_sub(ms)],|row|row.get(0)).map_err(error)?.collect::<Result<_,_>>().map_err(error)
-        }).await
+        self.transaction(move |tx, now| {
+            tx.reservations(xihe_sqlite::params![now.saturating_sub(ms)])
+                .map_err(error)?
+                .collect::<Result<_, _>>()
+                .map_err(error)
+        })
+        .await
     }
 
     /// 宿主确认原运行已放弃后撤销指定预留。保留业务键，以免旧检查点复活任务。
@@ -405,7 +433,13 @@ impl Coordinator {
             return pg.abandon(id).await;
         }
         let id = id.to_owned();
-        self.transaction(move|tx,_|Ok(tx.execute("UPDATE xihe_jobs SET state='failed',output='reservation abandoned',deadline=NULL WHERE id=?1 AND state='staged'",[id]).map_err(error)?==1)).await
+        self.transaction(move |tx, _| {
+            Ok(tx
+                .abandon_reservation(xihe_sqlite::params![id])
+                .map_err(error)?
+                == 1)
+        })
+        .await
     }
 
     async fn transaction<R: Send + 'static>(
@@ -415,20 +449,10 @@ impl Coordinator {
         let term = self.term;
         self.sqlite()?
             .submit(move |db| {
-                let tx = db
-                    .transaction_with_behavior(TransactionBehavior::Immediate)
-                    .map_err(error)?;
+                let tx = db.immediate().map_err(error)?;
                 let now = primary::now()?;
                 primary::check(&tx, term, now)?;
-                tx.execute(
-                    "UPDATE xihe_jobs SET
-                       state=CASE WHEN attempt<attempts THEN 'queued' ELSE 'failed' END,
-                       output=CASE WHEN attempt>=attempts THEN 'lease expired' END,
-                       worker=NULL, deadline=NULL
-                     WHERE state='running' AND deadline<=?1",
-                    [now],
-                )
-                .map_err(error)?;
+                tx.expire_leases(xihe_sqlite::params![now]).map_err(error)?;
                 let result = op(&tx, now)?;
                 tx.commit().map_err(error)?;
                 Ok(result)
@@ -468,24 +492,28 @@ impl Coordinator {
         let expected = expected.map(<[Job]>::to_vec);
         let ids = ids.to_owned();
         self.transaction(move |tx, _| {
-            if activate && let Some(batch)=&expected{
-                let mut activate=tx.prepare_cached("UPDATE xihe_jobs SET state='queued',deadline=NULL WHERE id=?1 AND capability=?2 AND prompt=?3 AND attempts=?4 AND state='staged'").map_err(error)?;
-                for j in batch {activate.execute(params![j.id,j.capability,j.prompt,j.max_attempts]).map_err(error)?;}
+            if activate && let Some(batch) = &expected {
+                for j in batch {
+                    tx.activate_job(params![j.id, j.capability, j.prompt, j.max_attempts])
+                        .map_err(error)?;
+                }
             }
-            let mut stmt = tx
-                .prepare_cached("SELECT state,worker,attempt,output,capability,prompt,attempts FROM xihe_jobs WHERE id=?1")
-                .map_err(error)?;
-            ids.into_iter().enumerate()
-                .map(|(idx,id)| {
-                    stmt.query_row([id], |row| {
-                        if let Some(jobs)=&expected {
-                            let j=&jobs[idx];
-                            if j.capability!=row.get::<_,String>(4)? || j.prompt!=row.get::<_,String>(5)? || j.max_attempts!=row.get::<_,u32>(6)? {
-                                return Err(rusqlite::Error::QueryReturnedNoRows)
+
+            ids.into_iter()
+                .enumerate()
+                .map(|(idx, id)| {
+                    tx.job_status(xihe_sqlite::params![id], |row| {
+                        if let Some(jobs) = &expected {
+                            let j = &jobs[idx];
+                            if j.capability != row.get::<String>(4)?
+                                || j.prompt != row.get::<String>(5)?
+                                || j.max_attempts != row.get::<u32>(6)?
+                            {
+                                return Err(xihe_sqlite::Error::NotFound);
                             }
                         }
-                        Ok(match row.get::<_, String>(0)?.as_str() {
-                            "staged"=>return Err(rusqlite::Error::QueryReturnedNoRows),
+                        Ok(match row.get::<String>(0)?.as_str() {
+                            "staged" => return Err(xihe_sqlite::Error::NotFound),
                             "queued" => JobState::Queued,
                             "running" => JobState::Running {
                                 worker: row.get(1)?,
@@ -493,7 +521,7 @@ impl Coordinator {
                             },
                             "done" => JobState::Finished(row.get(3)?),
                             "failed" => JobState::Failed(row.get(3)?),
-                            _ => return Err(rusqlite::Error::InvalidQuery),
+                            _ => return Err(xihe_sqlite::Error::InvalidQuery),
                         })
                     })
                     .optional()
@@ -550,73 +578,106 @@ impl Coordinator {
         }
         let duration_ms = self.lease_ms;
         self.transaction(move |tx, now| {
-            let until = now.checked_add(duration_ms).ok_or_else(|| error("clock overflow"))?;
-            if matches!(req,Request::Claim|Request::Renew{..}){
-                tx.execute("INSERT INTO xihe_workers(worker,capability,seen) VALUES(?1,?2,?3)
-                    ON CONFLICT(worker) DO UPDATE SET capability=excluded.capability,seen=excluded.seen",params![worker,cap,now]).map_err(error)?;
+            let until = now
+                .checked_add(duration_ms)
+                .ok_or_else(|| error("clock overflow"))?;
+            if matches!(req, Request::Claim | Request::Renew { .. }) {
+                tx.heartbeat(params![worker, cap, now]).map_err(error)?;
             }
             match req {
-                Request::Control{..}=>Ok(Response::Ack(false)),
-                Request::Round{topic,ms,value}=>{
-                    tx.execute("INSERT OR IGNORE INTO xihe_rounds VALUES(?1,?2,?3,?4)",params![cap,topic,now+ms,ms]).map_err(error)?;
-                    let (deadline,duration):(i64,i64)=tx.query_row("SELECT deadline,ms FROM xihe_rounds WHERE capability=?1 AND topic=?2",params![cap,topic],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
-                    if duration!=ms{return Ok(Response::Ack(false))}
-                    if deadline>now && let Some(value)=value{
-                        tx.execute("INSERT OR IGNORE INTO xihe_votes VALUES(?1,?2,?3,1,?4)",params![cap,topic,worker,value]).map_err(error)?;
+                Request::Control { .. } => Ok(Response::Ack(false)),
+                Request::Round { topic, ms, value } => {
+                    tx.start_round(params![cap, topic, now + ms, ms])
+                        .map_err(error)?;
+                    let (deadline, duration): (i64, i64) =
+                        tx.round_deadline(params![cap, topic]).map_err(error)?;
+                    if duration != ms {
+                        return Ok(Response::Ack(false));
                     }
-                    Ok(Response::Window((deadline-now).max(0) as u64))
+                    if deadline > now
+                        && let Some(value) = value
+                    {
+                        tx.first_vote(params![cap, topic, worker, value])
+                            .map_err(error)?;
+                    }
+                    Ok(Response::Window((deadline - now).max(0) as u64))
                 }
-                Request::Vote{topic,value,revision}=>{
-                    let n=tx.execute("INSERT INTO xihe_votes VALUES(?1,?2,?3,?4,?5) ON CONFLICT(capability,topic,worker) DO UPDATE SET revision=excluded.revision,value=excluded.value WHERE xihe_votes.revision<excluded.revision",params![cap,topic,worker,revision,value]).map_err(error)?;
-                    Ok(Response::Ack(n==1))
+                Request::Vote {
+                    topic,
+                    value,
+                    revision,
+                } => {
+                    let n = tx
+                        .revise_vote(params![cap, topic, worker, revision, value])
+                        .map_err(error)?;
+                    Ok(Response::Ack(n == 1))
                 }
-                Request::Consensus{topic,quorum}=>{
+                Request::Consensus { topic, quorum } => {
                     if is_round_topic(&topic) {
-                        let done:bool=tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM xihe_rounds WHERE capability=?1 AND topic=?2 AND deadline<=?3)",
-                            params![cap,topic,now],|r|r.get(0)
-                        ).map_err(error)?;
-                        if !done { return Ok(Response::Consensus(None)) }
+                        let done: bool =
+                            tx.round_exists(params![cap, topic, now]).map_err(error)?;
+                        if !done {
+                            return Ok(Response::Consensus(None));
+                        }
                     }
-                    let answer=tx.query_row("SELECT value FROM xihe_votes WHERE capability=?1 AND topic=?2 GROUP BY value HAVING COUNT(*)>=?3 AND COUNT(*)*2>(SELECT COUNT(*) FROM xihe_votes WHERE capability=?1 AND topic=?2)",params![cap,topic,quorum],|r|r.get(0)).optional().map_err(error)?;
+                    let answer = tx
+                        .round_votes(params![cap, topic, quorum])
+                        .optional()
+                        .map_err(error)?;
                     Ok(Response::Consensus(answer))
                 }
-                Request::Model=> {
-                    let result=tx.query_row("SELECT revision,version FROM xihe_models WHERE capability=?1",
-                        [cap],|r|Ok(ModelVersion{revision:r.get(0)?,version:r.get(1)?})).optional().map_err(error)?;
+                Request::Model => {
+                    let result = tx
+                        .current_model(xihe_sqlite::params![cap], |r| {
+                            Ok(ModelVersion {
+                                revision: r.get(0)?,
+                                version: r.get(1)?,
+                            })
+                        })
+                        .optional()
+                        .map_err(error)?;
                     Ok(Response::Model(result))
                 }
-                Request::Skill=>{
-                    let tools:Option<String>=tx.query_row("SELECT tools FROM xihe_skills WHERE capability=?1",[cap],|row|row.get(0)).optional().map_err(error)?;
-                    Ok(Response::Skill(tools.map(|v|serde_json::from_str(&v)).transpose().map_err(error)?))
+                Request::Skill => {
+                    let tools: Option<String> = tx
+                        .published_tools(xihe_sqlite::params![cap])
+                        .optional()
+                        .map_err(error)?;
+                    Ok(Response::Skill(
+                        tools
+                            .map(|v| serde_json::from_str(&v))
+                            .transpose()
+                            .map_err(error)?,
+                    ))
                 }
                 Request::Claim => {
-                    let job = tx.query_row(
-                        "SELECT id,capability,prompt,attempts FROM xihe_jobs
-                         WHERE capability=?1 AND state='queued' ORDER BY rowid LIMIT 1",
-                        [&cap],
-                        read_job,
-                    ).optional().map_err(error)?;
+                    let job = tx
+                        .next_job(xihe_sqlite::params![&cap], read_job)
+                        .optional()
+                        .map_err(error)?;
                     let Some(job) = job else {
                         return Ok(Response::Claimed(None));
                     };
-                    let attempt = tx.query_row(
-                        "UPDATE xihe_jobs SET state='running',worker=?1,deadline=?2,
-                           attempt=attempt+1 WHERE id=?3 AND state='queued' RETURNING attempt",
-                        params![worker, until, job.id],
-                        |row| row.get(0),
-                    ).map_err(error)?;
-                    Ok(Response::Claimed(Some(Lease { job, attempt, duration_ms })))
+                    let attempt = tx
+                        .claim_job(params![worker, until, job.id])
+                        .map_err(error)?;
+                    Ok(Response::Claimed(Some(Lease {
+                        job,
+                        attempt,
+                        duration_ms,
+                    })))
                 }
                 Request::Renew { id, attempt } => {
-                    let n = tx.execute(
-                        "UPDATE xihe_jobs SET deadline=?1 WHERE id=?2 AND attempt=?3
-                         AND worker=?4 AND capability=?5 AND state='running'",
-                        params![until, id, attempt, worker, cap],
-                    ).map_err(error)?;
+                    let n = tx
+                        .extend_job(params![until, id, attempt, worker, cap])
+                        .map_err(error)?;
                     Ok(Response::Ack(n == 1))
                 }
-                Request::Complete { id, attempt, result } => {
+                Request::Complete {
+                    id,
+                    attempt,
+                    result,
+                } => {
                     let (state, text) = match result {
                         Ok(output) => ("done", output),
                         Err(reason) => ("failed", reason),
@@ -624,19 +685,18 @@ impl Coordinator {
                     if text.len() > MAX_TEXT {
                         return Err(error("result too large"));
                     }
-                    let n = tx.execute(
-                        "UPDATE xihe_jobs SET state=?1,output=?2,deadline=NULL
-                         WHERE id=?3 AND attempt=?4 AND worker=?5 AND capability=?6 AND state='running'",
-                        params![state, text, id, attempt, worker, cap],
-                    ).map_err(error)?;
+                    let n = tx
+                        .complete_job(params![state, text, id, attempt, worker, cap])
+                        .map_err(error)?;
                     Ok(Response::Ack(n == 1))
                 }
             }
-        }).await
+        })
+        .await
     }
 }
 
-fn read_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
+fn read_job(row: &xihe_sqlite::Record) -> xihe_sqlite::Result<Job> {
     Ok(Job {
         id: row.get(0)?,
         capability: row.get(1)?,
@@ -774,14 +834,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 let count: i64 = db
-                    .transaction(|tx, _| {
-                        tx.query_row(
-                            "SELECT COUNT(*) FROM xihe_jobs WHERE state='queued'",
-                            [],
-                            |r| r.get(0),
-                        )
-                        .map_err(error)
-                    })
+                    .transaction(|tx, _| tx.queued_count([], |r| r.get(0)).map_err(error))
                     .await
                     .unwrap();
                 if count == 2 {
@@ -887,8 +940,7 @@ mod tests {
         c.sqlite()
             .unwrap()
             .submit(|db| {
-                db.execute("UPDATE xihe_jobs SET deadline=0 WHERE state='running'", [])
-                    .map_err(error)?;
+                db.expire_all_jobs([]).map_err(error)?;
                 Ok(())
             })
             .await

@@ -7,10 +7,11 @@ use crate::agent_memory::{Embedder, HashingEmbedder, InMemoryStore, MemoryRecord
 use crate::ecs_schedule::SystemError;
 use crate::effects::{EffectBarrier, EffectSink};
 use crate::sql_worker::DatabaseWorker;
-use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{any::Any, collections::HashSet, path::Path, time::SystemTime};
 use tokio::sync::{Mutex, OwnedRwLockWriteGuard, RwLock};
+use xihe_sqlite::CheckpointStore as _;
+use xihe_sqlite::{Store, params};
 
 // 恢复时还不知道将接管工作的 ReAct 系统名。
 pub(super) const RESTORED_OWNER: &str =
@@ -402,19 +403,8 @@ impl RuntimeCheckpoint {
         if slot.trim().is_empty() {
             return Err(error("empty checkpoint slot"));
         }
-        let db = Connection::open(path).map_err(error)?;
-        db.execute_batch(
-            "PRAGMA foreign_keys=ON;
-            CREATE TABLE IF NOT EXISTS xihe_checkpoints (
-                slot TEXT PRIMARY KEY, version INTEGER NOT NULL, payload BLOB NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS xihe_effects (
-                slot TEXT NOT NULL REFERENCES xihe_checkpoints(slot) ON DELETE CASCADE,
-                agent TEXT NOT NULL,
-                PRIMARY KEY(slot,agent)
-            ) WITHOUT ROWID",
-        )
-        .map_err(error)?;
+        let db = Store::open(path).map_err(error)?;
+        db.init_checkpoint().map_err(error)?;
         Ok(Self {
             slot: Arc::new(Slot {
                 protection: Default::default(),
@@ -665,18 +655,12 @@ mod tests {
 
     #[tokio::test]
     async fn dropped_checkpoint_ack_does_not_cancel_or_reorder_submitted_writes() {
-        let worker =
-            DatabaseWorker::start(Connection::open_in_memory().unwrap(), "checkpoint").unwrap();
+        let worker = DatabaseWorker::start(Store::open_in_memory().unwrap(), "checkpoint").unwrap();
         let caller = std::thread::current().id();
-        drop(worker.submit(|db| {
-            db.execute_batch("CREATE TABLE writes(n INTEGER); INSERT INTO writes VALUES (7);")
-                .map_err(error)
-        }));
+        drop(worker.submit(|db| db.seed_writes().map_err(error)));
         let (worker_id, value) = worker
             .submit(|db| {
-                let value: i32 = db
-                    .query_row("SELECT n FROM writes", [], |row| row.get(0))
-                    .map_err(error)?;
+                let value: i32 = db.read_writes([], |row| row.get(0)).map_err(error)?;
                 Ok((std::thread::current().id(), value))
             })
             .await
@@ -728,13 +712,7 @@ mod tests {
             Storage::Shared(_) => panic!("expected SQLite"),
         };
         worker
-            .submit(|db| {
-                db.execute_batch(
-                    "CREATE TRIGGER no_rewrite BEFORE UPDATE ON xihe_checkpoints
-             BEGIN SELECT RAISE(ABORT, 'redundant full snapshot'); END;",
-                )
-                .map_err(error)
-            })
+            .submit(|db| db.prevent_rewrite().map_err(error))
             .await
             .unwrap();
         let mut world = World::new();

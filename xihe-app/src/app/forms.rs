@@ -83,6 +83,22 @@ pub(super) fn Manage(ui: Ui) -> impl IntoView {
         tr(TextKey::AddModel)
     };
     view! {
+        {(!agents).then(||view!{
+            <sidebar::SectionLinks ui>
+                <button on:click=move|_|ui.edit(Edit::Model(Model::default()))>
+                    {icon("plus")}{tr(TextKey::AddModel)}
+                </button>
+                {move||ui.state.with(|s|s.data.models.iter().map(|model|{
+                    let model=model.clone();
+                    let (glyph,_)=model.badge();
+                    view!{
+                        <button title=model.name.clone() on:click=move|_|ui.edit(Edit::Model(model.clone()))>
+                            {icon(glyph)}<span class="cut">{model.name.clone()}</span>
+                        </button>
+                    }
+                }).collect_view())}
+            </sidebar::SectionLinks>
+        })}
         <section class="scroll managed"><div class="content">
           <div class="hero manage">
             <div><h2>{if agents{tr(TextKey::Agents)}else{tr(TextKey::Models)}}</h2>

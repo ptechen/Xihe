@@ -500,6 +500,7 @@ async fn interactive_approval_runs_only_the_previewed_script_and_cannot_be_repla
         .unwrap();
         assert!(approval.arguments.contains("printf reviewed"));
         let decision = Request::DecideMcp {
+            remember: false,
             room,
             id: approval.id,
             allow,
@@ -570,9 +571,10 @@ async fn legacy_installations_are_indexed_once_and_modified_files_are_not_reappr
     let host = setup(root, 1);
     let a = install(&host, skill(&root.join("src"), "report", "", "original")).await;
     host.dispatch(toggle(&a.id, true)).await.unwrap();
+    let mut json = host.persisted();
     drop(host);
+    Workspace::stage_legacy(&app);
     let library = app.join("library.json");
-    let mut json: Value = serde_json::from_slice(&fs::read(&library).unwrap()).unwrap();
     json["agents"][0]
         .as_object_mut()
         .unwrap()
@@ -704,6 +706,7 @@ async fn agents_pin_different_snapshots_and_remove_bindings_independently() {
     assert_eq!(snapshot["skill_menu"]["main"], json!([]));
     assert_eq!(snapshot["skill_menu"][&other][0]["name"], "audit");
     let denied = Request::Send {
+        mode: Default::default(),
         agent: "main".into(),
         room: String::new(),
         text: "/audit private".into(),
@@ -857,7 +860,9 @@ async fn direct_dispatch_uses_only_the_callers_plugin_config_and_grants() {
             .await
             .unwrap();
         assert!(!result.to_string().contains("private-token"));
-        let room = send_and_wait(&host, agent, "/echo 原文  空格\n换行").await;
+        let room =
+            crate::tests::send_with_approvals(&host, agent, "/echo 原文  空格\n换行", &["show"])
+                .await;
         let state = host.lock().unwrap();
         let turn = &state
             .saved
@@ -961,11 +966,7 @@ async fn direct_dispatch_uses_only_the_callers_plugin_config_and_grants() {
             .await
             .is_err()
     );
-    assert!(
-        !fs::read_to_string(root.join("app/library.json"))
-            .unwrap()
-            .contains("private-token")
-    );
+    assert!(!host.persisted().to_string().contains("private-token"));
 }
 
 #[tokio::test]

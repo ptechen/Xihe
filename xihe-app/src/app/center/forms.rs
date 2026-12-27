@@ -176,13 +176,20 @@ pub(super) fn connect(ui: Ui) -> impl IntoView {
     let folders = RwSignal::new(c.file_roots.join("\n"));
     let chat_files = RwSignal::new(c.chat_files);
     let agent_writes = RwSignal::new(c.agent_writes);
+    let delegation = RwSignal::new(c.delegation);
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
             let file_roots=folders.get_untracked().lines().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect();
-            let connections=Connections{file_roots,chat_files:chat_files.get_untracked(),agent_writes:agent_writes.get_untracked(),search:search.get_untracked().trim().to_owned(),nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),servers:servers.saved(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked(),..Default::default()};
+            let connections=Connections{file_roots,delegation:delegation.get_untracked(),chat_files:chat_files.get_untracked(),agent_writes:agent_writes.get_untracked(),search:search.get_untracked().trim().to_owned(),nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),servers:servers.saved(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked(),..Default::default()};
             ui.desk(DeskAction::Connect{connections});
         }>
+            <label class="inline">
+                <input type="checkbox" prop:checked=move||delegation.get()==DelegationScope::Automatic
+                    on:change=move|e|delegation.set(if event_target_checked(&e){DelegationScope::Automatic}else{DelegationScope::Off})/>
+                {tr(TextKey::AgentDelegation)}
+            </label>
+            <small>{tr(TextKey::DelegationHint)}</small>
             <small>{tr(TextKey::BasicFiles)}</small>
             <label>{tr(TextKey::ChatFileAccess)}
                 <select on:change=move|e|chat_files.set(match event_target_value(&e).as_str(){

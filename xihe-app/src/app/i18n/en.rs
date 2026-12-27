@@ -291,6 +291,21 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MeshMismatch => "All fallback addresses must use the same peer ID",
         TextKey::MeshAddressLimit => "Add up to five fallback addresses",
         // shell
+        TextKey::SidebarSettings => "Navigation settings",
+        TextKey::SidebarWidth => "Resize sidebar",
+        TextKey::ResetSidebarWidth => "Reset sidebar width",
+        TextKey::ShowChatTime => "Show chat times",
+        TextKey::Yesterday => "Yesterday",
+        TextKey::PastWeek => "Previous 7 days",
+        TextKey::OlderChats => "Earlier",
+        TextKey::UndatedChats => "Chat history",
+        TextKey::PinnedChats => "Pinned",
+        TextKey::ChatActions => "Chat actions",
+        TextKey::PinChat => "Pin chat",
+        TextKey::UnpinChat => "Unpin chat",
+        TextKey::RenameChat => "Rename chat",
+        TextKey::ChatName => "Chat title",
+        TextKey::ChatMatches => "Search results",
         TextKey::CollapseSidebar => "Collapse sidebar",
         TextKey::NewChat => "New chat",
         TextKey::MainNavigation => "Main navigation",
@@ -420,7 +435,24 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "This applies once. The request will be denied automatically in 90 seconds."
         }
         TextKey::Deny => "Deny",
+        TextKey::Allow => "Allow",
         TextKey::AllowOnce => "Allow once",
+        TextKey::AllowSame => "Allow same operation",
+        TextKey::RememberApprovalHint => {
+            "In this chat, the same agent and model can repeat this tool action with different arguments. Denied after 90 seconds without a reply."
+        }
+        TextKey::RememberAgentCreationHint => {
+            "In this chat, the same agent and model can create more agents and write their settings and files. Existing agents are excluded. Denied after 90 seconds without a reply."
+        }
+        TextKey::RememberRootHint => {
+            "In this chat, the same agent and model can create, write and edit files under this root without asking again. Denied after 90 seconds without a reply."
+        }
+        TextKey::RememberPathHint => {
+            "In this chat, the same agent and model can repeat this operation on the same paths. A new path requires approval. Denied after 90 seconds without a reply."
+        }
+        TextKey::RememberScriptHint => {
+            "In this chat, the same agent and model can rerun this script until the script or skill version changes. Denied after 90 seconds without a reply."
+        }
         TextKey::RatedCorrectMatch => "Rated · Correct match",
         TextKey::RatedFalseTrigger => "Rated · False trigger",
         TextKey::CorrectMatch => "Correct match",
@@ -433,6 +465,18 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::XiheGreeting => "Hi, I’m Xihe",
         TextKey::Message => "Message",
         TextKey::MessagePlaceholder => "Type a message or press / to choose a skill",
+        TextKey::MessageHistoryPlaceholder => {
+            "Type a message, / for skills, or ↑ ↓ for input history"
+        }
+        TextKey::PermissionMode => "Permission mode",
+        TextKey::ManualHint => "Read and invite freely. Ask before writes and other tool calls.",
+        TextKey::AcceptEditsHint => "Allow edits and deletions in this agent’s files.",
+        TextKey::PlanHint => "Plan with read-only access for all agents.",
+        TextKey::AutoHint => "Edit in workspace/. Block deletes and calls needing approval.",
+        TextKey::ExecutePlan => "Implement plan",
+        TextKey::ExecutePlanRequest => {
+            "Implement the plan in your previous reply and report the verification results. Ask me first if the full plan is unavailable."
+        }
         TextKey::ChangeAgentModel => "Change this agent’s default model",
         TextKey::ConnectModel => "Connect model",
         TextKey::Skills => "Skills",
@@ -954,16 +998,20 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "Supports read, wait, fill and click. Leave blank to read the page body. Only GET requests to the specified URL are allowed. Redirects and other resources are blocked. Requires Chrome and Playwright in ~/.local/share/xihe/browser."
         }
         TextKey::AllowDesktop => "Allow desktop actions",
+        TextKey::AgentDelegation => "Invite other agents",
+        TextKey::DelegationHint => {
+            "In standard collaboration, agents you @mention and agents the model invites can start work without confirmation. They use their own unattended file permissions. Model charges may apply."
+        }
         TextKey::ChatFileAccess => "File access in chat and manual tasks",
         TextKey::AskBeforeChanges => "Ask before each change",
         TextKey::ChatFileHint => {
-            "Changes within the selected scope need no further approval. Access to all folders includes creating, renaming and deleting agents. Deletion clears their schedules and permissions."
+            "Manual chats ask before writes and allow reads within granted folders. Access to all folders includes creating, renaming and deleting agents. Deletion clears their schedules and permissions."
         }
         TextKey::AutomaticAgentWrites => "Unattended file access",
         TextKey::OwnAgentFiles => "This agent’s workspace",
         TextKey::AllAgentFiles => "All agent folders, including creation and removal",
         TextKey::AutomaticAgentHint => {
-            "Schedules, channel messages, approved device questions and subtasks use the executing agent’s file permissions without prompts. Enable only for trusted sources."
+            "Schedules, channel messages, approved device questions and subtasks use the executing agent’s file permissions. In Manual chats, collaborators can read authorized files and need approval for writes. Enable only for trusted sources."
         }
         TextKey::BasicFiles => {
             "In collaboration mode agents can list, read, create, write, edit, delete, move and search their own files by default. File contents are sent to the current model when read."
@@ -1235,6 +1283,8 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::CollaborationFailed => "Collaboration failed",
         TextKey::AwaitingConfirmation => "Awaiting confirmation",
         TextKey::Succeeded => "Succeeded",
+        TextKey::Skipped => "Skipped",
+        TextKey::AutomaticallyBlocked => "Automatically blocked, did not run",
         TextKey::DeniedNotRun => "Denied, did not run",
         TextKey::ApprovalUnavailable => "Approval unavailable, did not run",
         TextKey::ConnectionExpiredNotSent => "Disconnected, request not sent",
@@ -1249,6 +1299,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Response => "Response",
         TextKey::UsageUnavailable => "Received. The service reported no usage.",
         TextKey::StrategyHint => "Strategy hint",
+        TextKey::ReusedApproval => "Used saved approval",
         TextKey::Approval => "Approval",
         TextKey::NotApproved => "Denied",
         TextKey::ReadOnlyWorkflow => "Read-only workflow",
@@ -2117,7 +2168,7 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         // skills
         FormatKey::SkillTools(tools) => format!("Tools {tools}"),
         FormatKey::DirectToolSuffix(tool) => format!(" · Calls {tool} directly"),
-        FormatKey::ApprovalRequired(scripts) => format!("Approval per call · {scripts}"),
+        FormatKey::ApprovalRequired(scripts) => format!("Approval required · {scripts}"),
         FormatKey::PythonModules(modules) => format!("Python standard library · {modules}"),
         FormatKey::NodeModules(modules) => format!("Node.js built-ins · {modules}"),
         FormatKey::AgentBinding { name, status } => format!("{name} ({status})"),

@@ -1,6 +1,7 @@
 //! Only opaque slot identifiers are persisted in SQLite. The OS holds the connection and secret.
+
 use super::*;
-use rusqlite::{OptionalExtension, params};
+use xihe_sqlite::{OptionalExtension, params};
 
 #[derive(Serialize, Deserialize)]
 struct Credential {
@@ -63,22 +64,21 @@ impl Vault for System {
 }
 impl Workspace {
     pub(super) fn remembered(&self) -> Result<Vec<String>> {
-        self.query(|db| {
-            db.prepare("SELECT id FROM vault ORDER BY preferred DESC")?
-                .query_map([], |r| r.get(0))?
-                .collect()
-        })
+        Ok(self
+            .mail()?
+            .vault_ids([])?
+            .collect::<xihe_sqlite::Result<_>>()?)
     }
     fn slot(&self, id: &str) -> Result<Option<String>> {
-        self.query(|db| {
-            db.query_row("SELECT slot FROM vault WHERE id=?", [id], |r| r.get(0))
-                .optional()
-        })
+        Ok(self
+            .mail()?
+            .vault_slot(xihe_sqlite::params![id])
+            .optional()?)
     }
     pub(super) fn forget(&self, id: &str) -> Result<()> {
         if let Some(slot) = self.slot(id)? {
             System.remove(&slot)?;
-            self.query(|db| db.execute("DELETE FROM vault WHERE id=?", [id]))?;
+            self.mail()?.forget_slot(xihe_sqlite::params![id])?;
             self.changed();
         }
         Ok(())
@@ -115,20 +115,17 @@ impl Workspace {
             &slot,
             &serde_json::to_string(&credential).map_err(|_| "系统凭据错误")?,
         )?;
-        if let Err(e) = self.query(|db| {
-            db.execute(
-                "INSERT OR REPLACE INTO vault VALUES(?,?,?,?,?)",
-                params![
-                    id,
-                    slot,
-                    m.id,
-                    credential.agent,
-                    c.is_some_and(|c| c.info.primary)
-                ],
-            )
+        if let Err(e) = self.mail().and_then(|db| {
+            db.save_slot(params![
+                id,
+                slot,
+                m.id,
+                credential.agent,
+                c.is_some_and(|c| c.info.primary)
+            ])
         }) {
             let _ = vault.remove(&slot);
-            return Err(e);
+            return Err(e.into());
         }
         self.changed();
         Ok(())

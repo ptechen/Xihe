@@ -6,6 +6,7 @@ use std::{
     io::Write,
     time::{SystemTime, UNIX_EPOCH},
 };
+use xihe_sqlite::DevicesStore as _;
 
 fn now() -> u64 {
     SystemTime::now()
@@ -16,8 +17,8 @@ fn now() -> u64 {
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use libp2p::identity::Keypair;
-use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
+use xihe_sqlite::{OptionalExtension, Store};
 
 const LIMIT: usize = 128;
 /// Largest supported text payload in bytes.
@@ -144,11 +145,11 @@ impl From<String> for ReceiveError {
 
 /// SQLite-backed peer permissions, delivery queue and local identity.
 pub struct Ledger {
-    db: Connection,
+    db: Store,
     pub(super) key: Keypair,
 }
 
-fn err(e: rusqlite::Error) -> String {
+fn err(e: xihe_sqlite::Error) -> String {
     format!("设备记录保存或读取失败，{e}")
 }
 
@@ -217,13 +218,8 @@ impl Ledger {
                 .open(&file)
                 .map_err(|e| e.to_string())?;
         }
-        let db = Connection::open(file).map_err(err)?;
-        db.execute_batch("PRAGMA secure_delete=ON;
-          CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS peers(id TEXT PRIMARY KEY, label TEXT NOT NULL, addr TEXT NOT NULL, tasks INTEGER NOT NULL);
-          CREATE TABLE IF NOT EXISTS peer_routes(peer TEXT NOT NULL, addr TEXT NOT NULL, PRIMARY KEY(peer,addr));
-          CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, peer TEXT NOT NULL, body BLOB, pending INTEGER NOT NULL, due INTEGER NOT NULL, ready INTEGER NOT NULL);
-          CREATE INDEX IF NOT EXISTS outbox ON items(pending, due);").map_err(err)?;
+        let db = Store::open(file).map_err(err)?;
+        db.init_devices().map_err(err)?;
         let ledger = Self { db, key };
         let id = ledger.key.public().to_peer_id().to_string();
         if ledger.get("identity")?.is_empty() {
@@ -248,7 +244,7 @@ impl Ledger {
     pub fn get(&self, key: &str) -> Result<String> {
         Ok(self
             .db
-            .query_row("SELECT v FROM settings WHERE k=?1", [key], |r| r.get(0))
+            .setting(xihe_sqlite::params![key])
             .optional()
             .map_err(err)?
             .unwrap_or_default())
@@ -256,21 +252,15 @@ impl Ledger {
     /// Replace a local setting.
     pub fn set(&self, key: &str, value: &str) -> Result<()> {
         self.db
-            .execute(
-                "INSERT OR REPLACE INTO settings VALUES (?1,?2)",
-                [key, value],
-            )
+            .set_setting(xihe_sqlite::params![key, value])
             .map_err(err)?;
         Ok(())
     }
     /// Read persisted peers and routes.
     pub fn peers(&self) -> Result<Vec<Peer>> {
-        let mut q = self
+        let mut peers = self
             .db
-            .prepare("SELECT id,label,addr,tasks FROM peers ORDER BY label")
-            .map_err(err)?;
-        let mut peers = q
-            .query_map([], |r| {
+            .peers([], |r| {
                 Ok(Peer {
                     id: r.get(0)?,
                     name: r.get(1)?,
@@ -280,14 +270,12 @@ impl Ledger {
                 })
             })
             .map_err(err)?
-            .collect::<rusqlite::Result<Vec<_>>>()
+            .collect::<xihe_sqlite::Result<Vec<_>>>()
             .map_err(err)?;
-        let mut routes = self
+
+        let rows = self
             .db
-            .prepare_cached("SELECT peer,addr FROM peer_routes ORDER BY peer,addr")
-            .map_err(err)?;
-        let rows = routes
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .peer_routes([], |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)))
             .map_err(err)?;
         for row in rows {
             let (id, addr) = row.map_err(err)?;
@@ -313,44 +301,23 @@ impl Ledger {
         if peers.iter().any(|p| p.id != peer.id && p.name == peer.name) {
             return Err("设备名称已存在".into());
         }
-        let tx = self.db.unchecked_transaction().map_err(err)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO peers VALUES (?1,?2,?3,?4)",
-            params![peer.id, peer.name, peer.address, peer.tasks],
-        )
-        .map_err(err)?;
-        tx.execute("DELETE FROM peer_routes WHERE peer=?1", [&peer.id])
-            .map_err(err)?;
-        for address in &peer.alternatives {
-            tx.execute(
-                "INSERT INTO peer_routes VALUES (?1,?2)",
-                params![peer.id, address],
+        self.db
+            .pair_device(
+                &peer.id,
+                &peer.name,
+                &peer.address,
+                peer.tasks,
+                &peer.alternatives,
             )
-            .map_err(err)?;
-        }
-        tx.commit().map_err(err)
+            .map_err(err)
     }
     /// Remove a peer and its deliveries.
     pub fn revoke(&mut self, peer: &str) -> Result<()> {
-        let tx = self.db.transaction().map_err(err)?;
-        tx.execute("DELETE FROM peer_routes WHERE peer=?1", [peer])
-            .map_err(err)?;
-        tx.execute("DELETE FROM peers WHERE id=?1", [peer])
-            .map_err(err)?;
-        tx.execute(
-            "UPDATE items SET body=NULL,pending=0,ready=0 WHERE peer=?1",
-            [peer],
-        )
-        .map_err(err)?;
-        tx.commit().map_err(err)
+        self.db.revoke_device(peer).map_err(err)
     }
     /// Read inbox and outbox records.
     pub fn list(&self) -> Result<Vec<Item>> {
-        let mut q = self
-            .db
-            .prepare("SELECT body FROM items WHERE body IS NOT NULL ORDER BY rowid DESC")
-            .map_err(err)?;
-        let rows = q.query_map([], |r| r.get::<_, Vec<u8>>(0)).map_err(err)?;
+        let rows = self.db.visible_items([]).map_err(err)?;
         rows.map(|r| serde_json::from_slice(&r.map_err(err)?).map_err(|e| e.to_string()))
             .collect()
     }
@@ -358,11 +325,7 @@ impl Ledger {
     pub fn load(&self, id: &str) -> Result<Item> {
         let bytes: Vec<u8> = self
             .db
-            .query_row(
-                "SELECT body FROM items WHERE id=?1 AND body IS NOT NULL",
-                [id],
-                |r| r.get(0),
-            )
+            .item_body(xihe_sqlite::params![id])
             .optional()
             .map_err(err)?
             .ok_or("设备记录已移除")?;
@@ -370,31 +333,30 @@ impl Ledger {
     }
     /// Save an updated delivery.
     pub fn save(&self, item: &Item) -> Result<()> {
-        Self::write(&self.db, item)
+        self.db.save_device_item(&Self::encode(item)?).map_err(err)
     }
-    fn write(db: &Connection, item: &Item) -> Result<()> {
-        db.execute("INSERT INTO items VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET body=excluded.body,pending=excluded.pending,due=excluded.due,ready=excluded.ready",
-            params![item.id,item.peer,serde_json::to_vec(item).map_err(|e|e.to_string())?,item.pending,item.due,item.executes_here() && item.phase==Phase::Approved]).map_err(err)?;
-        Ok(())
+    fn encode(item: &Item) -> Result<xihe_sqlite::DeviceItem<'_>> {
+        Ok(xihe_sqlite::DeviceItem {
+            id: &item.id,
+            peer: &item.peer,
+            body: serde_json::to_vec(item).map_err(|e| e.to_string())?,
+            pending: item.pending,
+            due: item.due,
+            ready: item.executes_here() && item.phase == Phase::Approved,
+        })
+    }
+    fn enqueue(&self, items: &[Item], key: Option<&str>) -> Result<bool> {
+        let batch = items.iter().map(Self::encode).collect::<Result<Vec<_>>>()?;
+        self.db
+            .enqueue_items(&batch, LIMIT, key)
+            .map_err(|e| match e {
+                xihe_sqlite::Error::Capacity => "设备记录已满，请清理已结束的记录".to_owned(),
+                _ => err(e),
+            })
     }
     /// Queue a batch in one transaction.
     pub fn insert(&mut self, items: &[Item]) -> Result<()> {
-        let count: usize = self
-            .db
-            .query_row(
-                "SELECT count(*) FROM items WHERE body IS NOT NULL",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(err)?;
-        if count + items.len() > LIMIT {
-            return Err("设备记录已满，请清理已结束的记录".into());
-        }
-        let tx = self.db.transaction().map_err(err)?;
-        for item in items {
-            Self::write(&tx, item)?;
-        }
-        tx.commit().map_err(err)
+        self.enqueue(items, None).map(|_| ())
     }
     /// Store a notification and its idempotency key in one commit.
     pub fn queue_notice(&mut self, key: &str, item: &Item) -> Result<bool> {
@@ -402,30 +364,7 @@ impl Ledger {
             return Err("无效通知".into());
         }
         item.content.check()?;
-        let tx = self.db.transaction().map_err(err)?;
-        if tx
-            .execute(
-                "INSERT OR IGNORE INTO settings VALUES(?,?)",
-                params![format!("notice:{key}"), item.id],
-            )
-            .map_err(err)?
-            == 0
-        {
-            return Ok(false);
-        }
-        let count: usize = tx
-            .query_row(
-                "SELECT count(*) FROM items WHERE body IS NOT NULL",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(err)?;
-        if count >= LIMIT {
-            return Err("设备记录已满，请清理已结束的记录".into());
-        }
-        Self::write(&tx, item)?;
-        tx.commit().map_err(err)?;
-        Ok(true)
+        self.enqueue(std::slice::from_ref(item), Some(&format!("notice:{key}")))
     }
     /// Discard a delivery without losing deduplication history.
     pub fn dismiss(&self, id: &str) -> Result<()> {
@@ -441,21 +380,14 @@ impl Ledger {
             return Err("请先完成当前任务和同步".into());
         }
         self.db
-            .execute(
-                "UPDATE items SET body=NULL,pending=0,ready=0 WHERE id=?1",
-                [id],
-            )
+            .dismiss_item(xihe_sqlite::params![id])
             .map_err(err)?;
         Ok(())
     }
     /// Next approved task for local execution.
     pub fn ready(&self) -> Result<Option<Item>> {
         self.db
-            .query_row(
-                "SELECT id FROM items WHERE ready=1 ORDER BY rowid LIMIT 1",
-                [],
-                |r| r.get::<_, String>(0),
-            )
+            .ready_items([])
             .optional()
             .map_err(err)?
             .map(|id| self.load(&id))
@@ -464,17 +396,10 @@ impl Ledger {
     // Only the oldest due envelope per peer can enter the transport at a time.
     /// Pending delivery and peer IDs ready to transmit.
     pub fn due(&self) -> Result<Vec<(String, String)>> {
-        let mut q = self
-            .db
-            .prepare(
-                "SELECT id,peer FROM items WHERE rowid IN (
-            SELECT MIN(rowid) FROM items WHERE pending=1 AND due<=?1 GROUP BY peer
-        )",
-            )
-            .map_err(err)?;
-        q.query_map([now()], |r| Ok((r.get(0)?, r.get(1)?)))
+        self.db
+            .due_items(xihe_sqlite::params![now()])
             .map_err(err)?
-            .collect::<rusqlite::Result<_>>()
+            .collect::<xihe_sqlite::Result<_>>()
             .map_err(err)
     }
     /// Validate and commit a packet from an authenticated peer before acknowledging it.
@@ -499,7 +424,7 @@ impl Ledger {
                 }
                 let seen: Option<String> = self
                     .db
-                    .query_row("SELECT peer FROM items WHERE id=?1", [&id], |r| r.get(0))
+                    .item_peer(xihe_sqlite::params![&id])
                     .optional()
                     .map_err(err)?;
                 if let Some(old) = seen {

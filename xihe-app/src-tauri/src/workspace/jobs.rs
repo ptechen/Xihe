@@ -3,8 +3,8 @@ use crate::runtime::Advisor;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) enum Origin {
-    Chat,
-    Vision(String),
+    Chat(PermissionMode),
+    Vision(String, PermissionMode),
     Manual(String),
     Retry(String, usize),
     Scheduled(String, String),
@@ -41,17 +41,16 @@ impl LegacyBindings for Workspace {
                 }
             }
         }
-        let devices = self.query(|db| {
-            db.prepare("SELECT route,agent,model FROM grants WHERE route LIKE 'device:%'")?
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()
-        })?;
+        let devices = self
+            .mail()?
+            .pinned_bindings([], |r| {
+                Ok((
+                    r.get::<String>(0)?,
+                    r.get::<String>(1)?,
+                    r.get::<String>(2)?,
+                ))
+            })?
+            .collect::<xihe_sqlite::Result<Vec<_>>>()?;
         // Run before the device network starts. Revocation is idempotent if saving
         // the migration marker fails and the studio is opened again.
         for (route, agent, model) in devices {
@@ -224,7 +223,7 @@ impl State {
     }
     pub(super) fn peers(&self, a: &Agent, plan: &Plan, origin: &Origin) -> Result<Vec<Advisor>> {
         match origin {
-            Origin::Chat | Origin::Vision(_) => return Ok(vec![]),
+            Origin::Chat(_) | Origin::Vision(..) => return Ok(vec![]),
             Origin::Manual(model) | Origin::Retry(model, _) => {
                 self.bound(&a.id, model)?;
             }
@@ -288,7 +287,8 @@ impl State {
 impl Workspace {
     pub(super) fn retry_team(self: &Arc<Self>, room: String, index: usize) -> Result<Value> {
         let (agent, model, plan) = {
-            let s = self.lock()?;
+            let mut s = self.lock()?;
+            self.hydrate(&mut s, &room)?;
             let r = s
                 .saved
                 .data
@@ -312,9 +312,18 @@ impl Workspace {
         self.start(agent, room, plan, Origin::Retry(model, index))
     }
 
-    pub(super) fn commit(&self, s: &mut State, data: Library) -> Result<()> {
-        let old = std::mem::replace(&mut s.saved.data, data);
+    // Configuration drafts contain only newly created rooms. Move the
+    // existing transcripts across the swap without cloning their bodies.
+    pub(super) fn commit_configuration(&self, s: &mut State, data: Library) -> Result<()> {
+        let mut old = std::mem::replace(&mut s.saved.data, data);
+        let added = s.saved.data.rooms.len();
+        if added == 0 {
+            std::mem::swap(&mut s.saved.data.rooms, &mut old.rooms);
+        } else {
+            s.saved.data.rooms.append(&mut old.rooms);
+        }
         if let Err(e) = self.store_changes(&old, &s.saved) {
+            old.rooms = s.saved.data.rooms.split_off(added);
             s.saved.data = old;
             return Err(e);
         }
@@ -361,7 +370,7 @@ impl Workspace {
             let origin = Origin::Manual(model.into());
             s.peers(a, plan, &origin)?;
         }
-        let mut data = s.saved.data.clone();
+        let mut data = s.saved.data.configuration();
         let desk = data.desk_mut(agent, model);
         let update = match &action {
             DeskAction::Schedule { plan, .. } if plan.deliver => Some((None, None)),
@@ -400,7 +409,7 @@ impl Workspace {
         if needs_check {
             data.check_conflicts(agent)?
         }
-        self.commit(&mut s, data)
+        self.commit_configuration(&mut s, data)
     }
 
     pub(crate) fn background(self: &Arc<Self>) {
@@ -449,7 +458,7 @@ impl Workspace {
                 Origin::Scheduled(model.clone(), task.id.clone()),
             ) {
                 let mut s = self.lock()?;
-                let mut data = s.saved.data.clone();
+                let mut data = s.saved.data.configuration();
                 if let Some(item) = data
                     .desks
                     .iter_mut()
@@ -462,7 +471,7 @@ impl Workspace {
                 {
                     item.enabled = false;
                     item.status = format!("已暂停 · {e}");
-                    self.commit(&mut s, data)?;
+                    self.commit_configuration(&mut s, data)?;
                 }
             }
         }

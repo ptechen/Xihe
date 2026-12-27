@@ -173,6 +173,8 @@ pub enum ToolState {
     Waiting,
     Running,
     Completed,
+    Interrupted,
+    Skipped,
     Failed,
     Refused,
     Unavailable,
@@ -228,12 +230,20 @@ pub enum RunEvent {
         version: u64,
     },
     Approval {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<usize>,
         name: String,
         allowed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remember: bool,
     },
     Tool {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<usize>,
         name: String,
         state: ToolState,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reused_approval: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         issue: Option<FileIssue>,
     },
@@ -271,9 +281,24 @@ pub enum StrategyChange {
     ManualRollback,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    #[default]
+    Manual,
+    #[serde(alias = "acceptEdits")]
+    AcceptEdits,
+    Plan,
+    Auto,
+}
+
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Turn {
+    /// Unix seconds. Older transcripts do not carry a message timestamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
+    pub mode: PermissionMode,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trace: Vec<RunEvent>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -320,7 +345,23 @@ pub struct Room {
     pub id: String,
     pub agent: String,
     pub title: String,
+    /// Last message time on header-only rooms. Full rooms use their transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sent_at: Option<u64>,
+    /// Available before the archived transcript has been fetched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_mode: Option<PermissionMode>,
     pub turns: Vec<Turn>,
+}
+
+impl Room {
+    pub fn last_sent_at(&self) -> Option<u64> {
+        self.turns.last().map_or(self.last_sent_at, |t| t.sent_at)
+    }
+
+    pub fn last_mode(&self) -> Option<PermissionMode> {
+        self.turns.last().map(|t| t.mode).or(self.last_mode)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -668,6 +709,8 @@ pub enum Request {
         room: String,
         id: String,
         allow: bool,
+        #[serde(default)]
+        remember: bool,
     },
     ProbeMcp {
         entry: String,
@@ -819,12 +862,16 @@ pub enum Request {
         config: String,
     },
     Vision {
+        #[serde(default)]
+        mode: PermissionMode,
         agent: String,
         room: String,
         text: String,
         image: String,
     },
     Send {
+        #[serde(default)]
+        mode: PermissionMode,
         agent: String,
         room: String,
         text: String,
@@ -991,6 +1038,15 @@ pub enum AgentWriteScope {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum DelegationScope {
+    Off,
+    #[default]
+    #[serde(alias = "ask")]
+    Automatic,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChatFileScope {
     #[default]
     Ask,
@@ -1022,6 +1078,7 @@ pub struct Connections {
     )]
     pub chat_files: ChatFileScope,
     pub agent_writes: AgentWriteScope,
+    pub delegation: DelegationScope,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub file_roots: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1097,8 +1154,20 @@ pub struct McpReport {
     pub items: Vec<RemoteTool>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalScope {
+    AgentCreation,
+    FileRoot,
+    FilePath,
+    Tool,
+    Script,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolApproval {
+    #[serde(default)]
+    pub remember_scope: Option<ApprovalScope>,
     pub id: String,
     pub name: String,
     pub arguments: String,
@@ -1136,6 +1205,9 @@ pub struct Consultation {
     pub peer: String,
     #[serde(default)]
     pub status: BranchStatus,
+    /// Only live progress can advertise a registered cancellation channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stoppable: bool,
     #[serde(default)]
     pub tools: Vec<String>,
     pub name: String,

@@ -23,7 +23,7 @@ console_error_panic_hook = "0.1.7"
 
 serde_json = "1"
 gloo-timers = { version="0.3", features=["futures"] }
-web-sys = { version="0.3", features=["Window","Document","Storage","Navigator","Clipboard","Url","File","FileList","Blob","HtmlElement","HtmlInputElement","HtmlTextAreaElement","KeyboardEvent","HtmlSelectElement","ScrollIntoViewOptions","ScrollLogicalPosition"] }
+web-sys = { version="0.3", features=["Window","Document","DomRect","Storage","Navigator","Clipboard","Url","File","FileList","Blob","HtmlElement","HtmlInputElement","HtmlTextAreaElement","KeyboardEvent","HtmlSelectElement","ScrollIntoViewOptions","ScrollLogicalPosition"] }
 
 [profile.release]
 strip = "debuginfo"

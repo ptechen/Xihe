@@ -4,6 +4,7 @@ members = [
     "crates/xihe-ecs-agent",
     "crates/xihe-demo",
     "crates/xihe-p2p",
+    "crates/xihe-sqlite",
 ]
 
 [workspace.package]
@@ -17,8 +18,11 @@ repository = "https://github.com/ptechen/Xihe"
 # --- in-crate ---
 xihe-ecs-agent = { path = "crates/xihe-ecs-agent", version = "0.1.0" }
 
+xihe-sqlite = { path = "crates/xihe-sqlite", version = "0.1.0" }
+
 # --- external ---
 # Kept deliberately small: everything here is in the offline registry cache.
+sqlx = { version = "0.8.6", default-features = false }
 async-trait = "0.1"
 futures = "0.3"
 serde = { version = "1.0", features = ["derive"] }

@@ -1,4 +1,5 @@
 //! Observe outside the workspace lock. Only the digest and matching state survive.
+
 use super::*;
 use futures::{StreamExt, stream};
 use sha2::{Digest, Sha256};
@@ -206,7 +207,7 @@ impl Workspace {
             .buffer_unordered(4);
         while let Some((id, next, w, result)) = checks.next().await {
             let mut s = self.lock()?;
-            let mut data = s.saved.data.clone();
+            let mut data = s.saved.data.configuration();
             if let Some(t) = data
                 .desks
                 .iter_mut()
@@ -214,7 +215,7 @@ impl Workspace {
                 .find(|t| t.enabled && t.id == id && t.next == next && t.watch.as_ref() == Some(&w))
             {
                 t.observed(result, jobs::now());
-                self.commit(&mut s, data)?
+                self.commit_configuration(&mut s, data)?
             }
         }
         Ok(())
@@ -225,14 +226,9 @@ impl Workspace {
             return Err("事件无效".into());
         }
         let mut s = self.lock()?;
-        let (agent, model): (String, String) = self.query(|db| {
-            db.query_row(
-                "SELECT agent,model FROM grants WHERE route=?",
-                [route],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-        })?;
-        let mut data = s.saved.data.clone();
+        let (agent, model): (String, String) =
+            self.mail()?.granted_pair(xihe_sqlite::params![route])?;
+        let mut data = s.saved.data.configuration();
         let source = format!("event:{name}");
         let task = data
             .desk_mut(&agent, &model)
@@ -252,7 +248,7 @@ impl Workspace {
         w.seen.truncate(64);
         w.ready = true;
         task.status = "已收到事件，等待执行".into();
-        self.commit(&mut s, data)?;
+        self.commit_configuration(&mut s, data)?;
         Ok("事件已接收".into())
     }
 }

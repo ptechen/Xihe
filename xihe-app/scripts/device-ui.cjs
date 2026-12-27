@@ -20,7 +20,7 @@ module.exports = async function devices(binary, page, click, shot) {
   try {
     await page.getByRole("navigation").getByRole("button",{name:"设备互联",exact:true}).click();
     await page.locator(".devices-page h2").getByText("设备互联",{exact:true}).waitFor();
-    assert.equal(await page.locator("nav .picked").innerText(),"设备互联");
+    assert.equal(await page.locator("nav .picked").getAttribute("aria-label"),"设备互联");
     assert.equal(await page.locator(".section-tabs").count(),0);
     await page.getByText("开启互联",{exact:true}).waitFor();
     await shot("devices-menu");
@@ -433,8 +433,8 @@ module.exports = async function devices(binary, page, click, shot) {
       await page.getByText("开启互联",{exact:true}).waitFor();
     }
     await click("任务中心");
-    await page.locator(".section-tabs").waitFor();
-    assert.deepEqual(await page.locator(".section-tabs button").allTextContents(),
+    await page.locator(".side-links").waitFor();
+    assert.deepEqual(await page.locator(".side-links button").allTextContents(),
       ["任务概览","任务看板","任务计划","执行记录"]);
   } finally {
     peer.kill();

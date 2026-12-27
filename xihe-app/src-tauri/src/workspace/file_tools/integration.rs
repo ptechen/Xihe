@@ -21,7 +21,9 @@ fn grant(host: &Workspace, agent: &str, manual: bool, scope: AgentWriteScope) {
 }
 
 fn invoke(tools: &FileTools, name: &str, args: Value) -> FileResult<Value> {
-    tools.execute(name, &ToolCall::new("test", name, args), false)
+    tools
+        .execute(name, &ToolCall::new("test", name, args), None)
+        .map(|out| out.payload)
 }
 
 fn write(root: &str, file: &str, text: &str) -> ToolCall {
@@ -39,11 +41,11 @@ async fn ordinary_files_drive_the_entire_workspace_lifecycle() {
     let create = json!({"path":"agents/proofreader","kind":"directory"});
     let own = manager(&host, true).unwrap();
     let call = ToolCall::new("op", "create", create.clone());
-    assert!(own.needs_approval("create", &call));
+    assert_eq!(own.permission("create", &call), FileDecision::Ask);
     assert!(invoke(&own, "create", create.clone()).is_err());
     grant(&host, "main", true, AgentWriteScope::Off);
     let files = manager(&host, true).unwrap();
-    assert!(!files.needs_approval("create", &call));
+    assert_eq!(files.permission("create", &call), FileDecision::Allow);
     let mut tools = Toolbox::default();
     files.register(&mut tools);
     assert_eq!(
@@ -269,7 +271,7 @@ async fn automatic_scope_is_independent_and_rechecked_at_execution() {
         own.register(&mut tools);
         assert_eq!(tools.descriptors.len(), 8);
         assert!(
-            own.execute("write", &write(&peer, "MEMORY.md", "拒绝"), false)
+            own.execute("write", &write(&peer, "MEMORY.md", "拒绝"), None)
                 .is_err()
         );
         assert!(invoke(&own, "read", json!({"root":peer,"path":"AGENTS.md"})).is_err());
@@ -291,7 +293,7 @@ async fn automatic_scope_is_independent_and_rechecked_at_execution() {
     )
     .unwrap();
     assert_eq!(created["created"], "agents/assistant");
-    all.execute("write", &write(&peer, "MEMORY.md", "摘要"), false)
+    all.execute("write", &write(&peer, "MEMORY.md", "摘要"), None)
         .unwrap();
     assert_eq!(
         invoke(&all, "read", json!({"root":peer,"path":"MEMORY.md"})).unwrap()["content"],
@@ -299,7 +301,7 @@ async fn automatic_scope_is_independent_and_rechecked_at_execution() {
     );
     grant(&host, "main", false, AgentWriteScope::Off);
     assert!(
-        all.execute("write", &write(&peer, "MEMORY.md", "第二条"), false)
+        all.execute("write", &write(&peer, "MEMORY.md", "第二条"), None)
             .is_err()
     );
     assert!(manager(&host, false).is_none());
@@ -460,7 +462,7 @@ async fn streamed_file_call_is_applied_once_before_the_final_answer() {
             conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
         }
     });
-    crate::tests::send_and_wait(&host, "main", "记录").await;
+    crate::tests::send_with_approvals(&host, "main", "记录", &["文件操作 · write"]).await;
     tokio::time::timeout(Duration::from_secs(3), server)
         .await
         .unwrap()
@@ -497,19 +499,21 @@ async fn one_time_access_is_scoped_to_the_call_and_does_not_change_saved_permiss
         "create",
         json!({"kind":"directory","path":"agents/editor"}),
     );
-    assert!(files.execute("create", &create, false).is_err());
+    assert!(files.execute("create", &create, None).is_err());
     assert!(!dir.path().join("agents/editor").exists());
-    files.execute("create", &create, true).unwrap();
+    let creation = files.approval_scope("create", &create.arguments).unwrap();
+    files.execute("create", &create, Some(&creation)).unwrap();
     let update = write("self", "agents/editor/AGENTS.md", "授权一次");
-    assert!(files.execute("write", &update, false).is_err());
+    let approval = files.approval_scope("write", &update.arguments).unwrap();
+    assert!(files.execute("write", &update, None).is_err());
     assert!(
         manager(&host, false)
             .unwrap()
-            .execute("write", &update, true)
+            .execute("write", &update, Some(&approval))
             .is_err()
     );
-    files.execute("write", &update, true).unwrap();
-    assert!(files.execute("write", &update, false).is_err());
+    files.execute("write", &update, Some(&approval)).unwrap();
+    assert!(files.execute("write", &update, None).is_err());
     let editor = host
         .lock()
         .unwrap()

@@ -1,6 +1,5 @@
 //! 无界面任务服务。每个账户独占一个任务库，每个在途任务均由独立 xihe-task 进程执行。
 use super::{Result, fingerprint, now, private_dir};
-use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -10,6 +9,8 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+use xihe_sqlite::DeskStore as _;
+use xihe_sqlite::{OptionalExtension, Store, params};
 mod remote;
 pub use remote::RemoteTasks;
 mod board;
@@ -135,7 +136,7 @@ pub trait ScheduleTasks {
 
 struct Host {
     owner: Weak<Mutex<Host>>,
-    db: Connection,
+    db: Store,
     profiles: Profiles,
     binary: PathBuf,
     args: Vec<String>,
@@ -175,9 +176,8 @@ impl Desk {
                 return Err(error.into());
             }
         }
-        let db = Connection::open(path)?;
-        db.busy_timeout(Duration::ZERO)?;
-        db.execute_batch(include_str!("schema.sql"))?;
+        let db = Store::open_board(path)?;
+        db.init_board()?;
         Ok(Self(Arc::new_cyclic(|owner| {
             Mutex::new(Host {
                 owner: owner.clone(),
@@ -220,10 +220,7 @@ impl TaskService for Desk {
     }
     fn snapshot(&self) -> Result<Value> {
         let host = self.lock()?;
-        let keys = host.keys(
-            "SELECT id FROM tasks ORDER BY state IN ('approval','review','suspended') DESC, state IN ('running','waiting')
-             DESC, rowid DESC LIMIT 50",
-        )?;
+        let keys = host.db.visible_tasks()?;
         let tasks = keys
             .iter()
             .map(|key| host.row(key))
@@ -238,74 +235,46 @@ impl TaskService for Desk {
 }
 
 impl Host {
-    fn keys(&self, sql: &str) -> Result<Vec<String>> {
-        Ok(self
-            .db
-            .prepare(sql)?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?)
-    }
     fn duplicate(&self, channel: &str, event: &str) -> Result<Option<String>> {
         Ok(self
             .db
-            .query_row(
-                "SELECT task FROM events WHERE channel=? AND event=?",
-                [channel, event],
-                |r| r.get(0),
-            )
+            .event_task(xihe_sqlite::params![channel, event])
             .optional()?)
     }
     fn row(&self, key: &str) -> Result<Row> {
-        Ok(self.db.query_row(
-            "SELECT t.id,created,channel,question,state,detail,revision,coalesce(profile,'default'),(SELECT parent FROM dependencies WHERE child=t.id)
-            FROM tasks t LEFT JOIN inputs i ON t.id=i.task WHERE t.id=?",
-            [key],
-            |r| {
-                let text: String = r.get(5)?;
-                let detail = serde_json::from_str(&text).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        5,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })?;
-                Ok(Row {
-                    id: r.get(0)?,
-                    created: r.get(1)?,
-                    channel: r.get(2)?,
-                    question: r.get(3)?,
-                    state: r.get(4)?,
-                    detail,
-                    revision: r.get(6)?,
-                    profile: r.get(7)?,
-                    parent:r.get(8)?,
-                })
-            },
-        )?)
+        Ok(self.db.task_detail(xihe_sqlite::params![key], |r| {
+            let text: String = r.get(5)?;
+            let detail = serde_json::from_str(&text)
+                .map_err(|e| xihe_sqlite::Error::Decode(e.to_string()))?;
+            Ok(Row {
+                id: r.get(0)?,
+                created: r.get(1)?,
+                channel: r.get(2)?,
+                question: r.get(3)?,
+                state: r.get(4)?,
+                detail,
+                revision: r.get(6)?,
+                profile: r.get(7)?,
+                parent: r.get(8)?,
+            })
+        })?)
     }
-    fn set(db: &Connection, key: &str, state: &str, detail: &Value) -> Result<()> {
+    fn set(db: &Store, key: &str, state: &str, detail: &Value) -> Result<()> {
         if matches!(
             state,
             "accepted" | "rejected" | "cancelled" | "interrupted" | "blocked"
         ) {
-            db.execute("DELETE FROM quality WHERE task=?", [key])?;
+            db.clear_quality(xihe_sqlite::params![key])?;
         }
         if matches!(state, "approval" | "review") {
-            db.execute(
-                "INSERT OR REPLACE INTO decision_window VALUES(?,?)",
-                params![key, now()? + DECISION_WINDOW.as_secs()],
-            )?;
+            db.decision_deadline(params![key, now()? + DECISION_WINDOW.as_secs()])?;
         }
-        db.execute(
-            "UPDATE tasks SET state=?,detail=?,revision=revision+1 WHERE id=?",
-            params![state, detail.to_string(), key],
-        )?;
+        db.update_task(params![state, detail.to_string(), key])?;
         Ok(())
     }
     fn examples(&self, scope: &str, channel: &str) -> Result<Vec<Value>> {
         self.db
-            .prepare("SELECT flow FROM training JOIN tasks ON tasks.id=training.task WHERE scope=?1 AND (channel=?2 OR (channel NOT LIKE 'remote/%' AND ?2 NOT LIKE 'remote/%')) ORDER BY seq DESC LIMIT 32")?
-            .query_map([scope,channel], |r| r.get::<_, String>(0))?
+            .training_samples(xihe_sqlite::params![scope, channel])?
             .map(|r| Ok(serde_json::from_str(&r?)?))
             .collect()
     }
@@ -341,28 +310,16 @@ impl Host {
         let mut data = json!({"history":history,"transfer":transfer});
         let key = Uuid::new_v4().simple().to_string();
         let tx = self.db.transaction()?;
-        tx.execute(
-            "INSERT INTO tasks VALUES(?,?,?,?,'running','{}',0)",
-            params![key, now()?, channel, req.question],
-        )?;
-        tx.execute(
-            "INSERT INTO inputs VALUES(?,?,?,?,NULL,?)",
-            params![key, req.source, p.name, p.scope, data.to_string()],
-        )?;
-        tx.execute(
-            "INSERT INTO events VALUES(?,?,?)",
-            params![channel, req.event, key],
-        )?;
+        tx.create_task(params![key, now()?, channel, req.question])?;
+        tx.save_input(params![key, req.source, p.name, p.scope, data.to_string()])?;
+        tx.save_event(params![channel, req.event, key])?;
         if let Some(check) = check {
-            tx.execute(
-                "INSERT INTO quality VALUES(?,?,?,?)",
-                params![key, check.mode, check.answer, paused],
-            )?;
+            tx.save_quality(params![key, check.mode, check.answer, paused])?;
         } else if paused {
-            tx.execute("INSERT INTO quality VALUES(?,'','',1)", [&key])?;
+            tx.defer_quality(xihe_sqlite::params![&key])?;
         }
         if let Some(parent) = dependency {
-            tx.execute("INSERT INTO dependencies VALUES(?,?)", params![key, parent])?;
+            tx.add_dependency(params![key, parent])?;
             Self::set(&tx, &key, "waiting", &json!({"after":parent}))?;
             tx.commit()?;
             return self.row(&key);
@@ -378,11 +335,7 @@ impl Host {
 
     fn restore(&self, row: &Row) -> Result<(bool, Value)> {
         let (source, scope, checkpoint, history): (String, String, String, String) =
-            self.db.query_row(
-                "SELECT source,scope,checkpoint,history FROM inputs WHERE task=?",
-                [&row.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
+            self.db.restore_input(xihe_sqlite::params![&row.id])?;
         let p = self.profiles.resolve(&row.profile, &row.question)?;
         if scope != p.scope {
             return Err("execution scope changed".into());
@@ -449,11 +402,7 @@ impl Host {
         };
         let mut pending = None;
         if parked && let Some(approved) = decision {
-            let until: u64 = self.db.query_row(
-                "SELECT expires FROM decision_window WHERE task=?",
-                [key],
-                |r| r.get(0),
-            )?;
+            let until: u64 = self.db.decision_expiry(xihe_sqlite::params![key])?;
             if now()? >= until {
                 return Err("approval expired".into());
             }
@@ -465,27 +414,18 @@ impl Host {
             pending = Some((row.state.clone(), row.detail.clone(), approved));
         }
         let tx = self.db.transaction()?;
-        tx.execute(
-            "INSERT INTO events VALUES(?,?,?)",
-            params![channel, req.event, key],
-        )?;
-        tx.execute(
-            "INSERT INTO decisions VALUES(?,?,?,?,?)",
-            params![key, row.revision, channel, req.action, now()?],
-        )?;
+        tx.record_event(params![channel, req.event, key])?;
+        tx.record_decision(params![key, row.revision, channel, req.action, now()?])?;
         // 审批发送前先撤销旧检查点。进程在外部操作期间退出时不能重放审批。
         if restore.is_none() || pending.is_some() {
-            tx.execute("UPDATE inputs SET checkpoint=NULL WHERE task=?", [key])?;
+            tx.reset_checkpoint(xihe_sqlite::params![key])?;
         }
         if req.action == "cancel" {
             Self::set(&tx, key, "cancelled", &json!({}))?;
             tx.commit()?;
             self.workers.remove(key);
         } else {
-            tx.execute(
-                "UPDATE tasks SET state='running',revision=revision+1 WHERE id=?",
-                [key],
-            )?;
+            tx.resume_task(xihe_sqlite::params![key])?;
             tx.commit()?;
             if let Some((auto, data)) = restore {
                 self.launch_decision(key, auto, data, pending)?;

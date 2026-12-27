@@ -464,7 +464,7 @@ impl Workspace {
         {
             return Ok(());
         }
-        let mut data = s.saved.data.clone();
+        let mut data = s.saved.data.configuration();
         let d = data.desk_mut(&agent, &turn.model);
         d.review_status = match proposal {
             Some(p) => {
@@ -477,6 +477,6 @@ impl Workspace {
             None => "本次复盘未返回有效结果，原有知识未变",
         }
         .into();
-        self.commit(&mut s, data)
+        self.commit_configuration(&mut s, data)
     }
 }

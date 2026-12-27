@@ -119,33 +119,28 @@ impl Batch {
     }
 }
 impl Desk {
-    pub(crate) fn history(&mut self, data: &Library, room: &str) {
+    pub(crate) fn history(&mut self, workspace: &Workspace, room: &str) -> Result<()> {
         if !self.history_search {
-            return;
+            return Ok(());
         }
         let mut seen = HashSet::new();
-        let history = data
-            .rooms
-            .iter()
-            .filter(|r| r.agent == self.agent && r.id != room)
-            .flat_map(|r| r.turns.iter().rev())
-            .filter(|t| t.model == self.model && t.error.is_empty() && t.experience.is_some())
-            .take(64);
-        for turn in history {
-            if !seen.insert(&turn.question) {
+        let history = workspace
+            .library()?
+            .history(&self.agent, &self.model, room)
+            .map_err(|e| e.to_string())?;
+        for (question, answer) in history {
+            if !seen.insert(question.clone()) {
                 continue;
             }
             self.entries.push(Knowledge {
                 id: format!("history-{}", seen.len()),
                 title: format!("历史问答 {}", seen.len()),
-                body: format!("{}\n{}", turn.question, turn.answer)
-                    .chars()
-                    .take(800)
-                    .collect(),
+                body: format!("{question}\n{answer}").chars().take(800).collect(),
                 active: true,
                 ..Default::default()
             });
         }
+        Ok(())
     }
     pub(crate) async fn vectors(&self, query: &str) -> Option<HashMap<String, f32>> {
         let (port, model) = endpoint(&self.embedding)?;

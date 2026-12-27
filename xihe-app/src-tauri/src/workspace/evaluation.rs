@@ -42,7 +42,7 @@ impl Workspace {
             if p.summary().paused {
                 return Err("请先恢复学习".into());
             }
-            d.history(&s.saved.data, "");
+            d.history(self, "")?;
             let addons = s.saved.data.active_packages(&advisor.agent);
             (advisor, d, p, addons)
         };

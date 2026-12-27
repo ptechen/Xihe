@@ -178,11 +178,7 @@ impl Host {
 
     pub(super) fn interrupt(&mut self, key: &str) -> Result<()> {
         self.workers.remove(key);
-        let saved: bool = self.db.query_row(
-            "SELECT checkpoint IS NOT NULL FROM inputs WHERE task=?",
-            [key],
-            |r| r.get(0),
-        )?;
+        let saved: bool = self.db.has_checkpoint(xihe_sqlite::params![key])?;
         if saved {
             Self::set(&self.db, key, "suspended", &self.row(key)?.detail)
         } else {
@@ -196,17 +192,14 @@ impl Host {
             .remove("state")
             .and_then(|v| v.as_str().map(str::to_owned))
             .ok_or("missing state")?;
-        let tx = self.db.unchecked_transaction()?;
+        let tx = self.db.transaction()?;
         match state.as_str() {
             "progress" | "approval" | "review" => {
                 let cp = fields
                     .remove("checkpoint")
                     .filter(Value::is_object)
                     .ok_or("missing checkpoint")?;
-                tx.execute(
-                    "UPDATE inputs SET checkpoint=? WHERE task=?",
-                    params![cp.to_string(), key],
-                )?;
+                tx.save_task_checkpoint(params![cp.to_string(), key])?;
                 if state == "review" {
                     quality::grade(&tx, key, &mut message)?
                 }
@@ -216,19 +209,13 @@ impl Host {
             }
             "accepted" | "rejected" => {
                 if let Some(flow) = fields.get("flow").filter(|v| !v.is_null()) {
-                    tx.execute(
-                        "INSERT INTO training(task,scope,flow) SELECT task,scope,? FROM inputs WHERE task=?",
-                        params![flow.to_string(),key],
-                    )?;
+                    tx.add_training(params![flow.to_string(), key])?;
                 }
-                tx.execute(
-                    "UPDATE inputs SET source='',checkpoint=NULL,history='[]' WHERE task=?",
-                    [key],
-                )?;
+                tx.redact_input(xihe_sqlite::params![key])?;
                 Self::set(&tx, key, &state, &self.row(key)?.detail)?;
             }
             "failed" | "cancelled" => {
-                tx.execute("UPDATE inputs SET checkpoint=NULL WHERE task=?", [key])?;
+                tx.discard_checkpoint(xihe_sqlite::params![key])?;
                 Self::set(
                     &tx,
                     key,

@@ -7,10 +7,13 @@ mod evolution;
 mod forms;
 mod i18n;
 mod icons;
+mod input_history;
 mod learning;
 mod market;
+mod modes;
 mod navigation;
 mod shell;
+mod sidebar;
 mod skills;
 mod trajectory;
 mod updater;
@@ -26,7 +29,8 @@ use leptos::{prelude::*, task::spawn_local};
 use market::Market;
 use navigation::{Navigate, Route};
 use serde::{Serialize, de::DeserializeOwned};
-use shell::{Appearance, Header, Sidebar};
+use shell::{Appearance, Header};
+use sidebar::Sidebar;
 use skills::AgentExtensions;
 use wasm_bindgen::prelude::*;
 
@@ -77,16 +81,22 @@ enum Edit {
 enum Menu {
     #[default]
     Closed,
+    Sidebar,
+    Environment,
+    ChatActions,
     Agents,
     DeviceAddresses,
     Files,
     FileHelp,
     Models,
+    Modes,
+    Approval,
     Skills,
 }
 #[derive(Clone, Copy)]
 struct Ui {
     menu: RwSignal<Menu>,
+    section_links: NodeRef<leptos::html::Div>,
     files: documents::Files,
     compact: RwSignal<bool>,
     searching: RwSignal<bool>,
@@ -95,7 +105,9 @@ struct Ui {
     dialog: RwSignal<Edit>,
     agent: RwSignal<String>,
     room: RwSignal<String>,
+    mode: RwSignal<Option<PermissionMode>>,
     draft: RwSignal<String>,
+    history: StoredValue<input_history::History>,
     image: RwSignal<String>,
     hook_info: RwSignal<String>,
     error: RwSignal<String>,
@@ -158,14 +170,20 @@ impl Ui {
             }
         });
     }
+    fn set_room(self, id: String, live: Option<Turn>) {
+        self.room.set(id);
+        self.live.set(live);
+        self.history.set_value(Default::default());
+    }
     fn open(self, id: String, agent: String) {
+        self.searching.set(false);
         self.hydrate(id.clone());
         self.agent.set(agent);
         if self.state.with_untracked(|s| s.busy.contains(&id)) {
             self.watch(id.clone());
         }
-        self.room.set(id.clone());
-        self.live.set(None);
+        self.mode.set(None);
+        self.set_room(id, None);
         self.draft.set(String::new());
         self.image.set(String::new());
         self.goto(Route::Chat);
@@ -181,14 +199,15 @@ impl Ui {
         {
             self.agent.set(a.id.clone())
         }
-        if !s
-            .data
-            .rooms
-            .iter()
-            .any(|r| r.id == self.room.get_untracked())
+        if !self.room.with_untracked(String::is_empty)
+            && !s
+                .data
+                .rooms
+                .iter()
+                .any(|r| r.id == self.room.get_untracked())
         {
-            self.room.set(String::new());
-            self.live.set(None);
+            self.mode.set(None);
+            self.set_room(String::new(), None);
         }
         self.files.prune(&s.data.agents);
         self.state.set(s);
@@ -278,11 +297,19 @@ impl Ui {
             self.open(String::new(), agent)
         } else {
             self.agent.set(agent);
-            self.room.set(String::new());
-            self.live.set(None)
+            self.mode.set(None);
+            self.set_room(String::new(), None)
         }
     }
 }
+fn reveal(id: &str) {
+    if let Some(element) = document().get_element_by_id(id) {
+        let options = web_sys::ScrollIntoViewOptions::new();
+        options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+        element.scroll_into_view_with_scroll_into_view_options(&options);
+    }
+}
+
 fn scroll() {
     spawn_local(async {
         TimeoutFuture::new(16).await;
@@ -294,26 +321,35 @@ fn scroll() {
         }
     })
 }
+impl Ui {
+    fn new() -> Self {
+        Self {
+            state: RwSignal::new(Snapshot::default()),
+            page: RwSignal::new(Route::Chat),
+            dialog: RwSignal::new(Edit::Closed),
+            menu: RwSignal::new(Menu::Closed),
+            section_links: NodeRef::new(),
+            files: documents::Files::new(),
+            compact: RwSignal::new(false),
+            searching: RwSignal::new(false),
+            room: RwSignal::new(String::new()),
+            agent: RwSignal::new("main".into()),
+            image: RwSignal::new(String::new()),
+            hook_info: RwSignal::new(String::new()),
+            mode: RwSignal::new(None),
+            draft: RwSignal::new(String::new()),
+            history: StoredValue::new(input_history::History::default()),
+            mobile: RwSignal::new(false),
+            error: RwSignal::new(String::new()),
+            pending: RwSignal::new(false),
+            live: RwSignal::new(None),
+        }
+    }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
-    let ui = Ui {
-        state: RwSignal::new(Snapshot::default()),
-        page: RwSignal::new(Route::Chat),
-        dialog: RwSignal::new(Edit::Closed),
-        menu: RwSignal::new(Menu::Closed),
-        files: documents::Files::new(),
-        compact: RwSignal::new(false),
-        searching: RwSignal::new(false),
-        room: RwSignal::new(String::new()),
-        agent: RwSignal::new("main".into()),
-        image: RwSignal::new(String::new()),
-        hook_info: RwSignal::new(String::new()),
-        draft: RwSignal::new(String::new()),
-        mobile: RwSignal::new(false),
-        error: RwSignal::new(String::new()),
-        pending: RwSignal::new(false),
-        live: RwSignal::new(None),
-    };
+    let ui = Ui::new();
     window().restore_language();
     window().restore_theme();
     ui.apply(Request::Load);

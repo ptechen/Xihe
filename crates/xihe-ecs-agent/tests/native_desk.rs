@@ -1,7 +1,6 @@
 //! 运行真实的 xihe-task 和本机 HTTP 服务。无需解释器或在线模型。
 #![cfg(feature = "desk")]
 
-use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use tokio::{
@@ -9,6 +8,7 @@ use tokio::{
     process::Command,
 };
 use xihe_ecs_agent::agent_host::{Result, desk::*};
+use xihe_sqlite::Store;
 
 fn open(path: &Path, profiles: Option<Value>) -> Result<Desk> {
     Desk::open(
@@ -104,13 +104,13 @@ async fn approvals_resume_without_replaying_or_changing_scope() -> Result<()> {
     drop(desk);
     tokio::task::yield_now().await;
     {
-        let db = Connection::open(&path)?;
-        let scope: String = db.query_row("SELECT scope FROM inputs", [], |r| r.get(0))?;
+        let db = Store::open(&path)?;
+        let scope: String = db.training_scope([], |r| r.get(0))?;
         assert_eq!(
             scope,
             "352135e9302a9f29b3a316c366575c606a2f00280875fd678253525c3e6d3b2b"
         );
-        db.execute("UPDATE inputs SET history='[]'", [])?;
+        db.erase_history([])?;
     }
     let different = open(
         &path,
@@ -145,17 +145,9 @@ async fn approvals_resume_without_replaying_or_changing_scope() -> Result<()> {
     send(&desk, decision(&current, "accept"))?;
     wait(&desk, "accepted").await?;
     drop(desk);
-    let db = Connection::open(path)?;
-    assert_eq!(
-        db.query_row("SELECT count(*) FROM training", [], |r| r
-            .get::<_, usize>(0))?,
-        1
-    );
-    assert!(db.query_row(
-        "SELECT source='' AND checkpoint IS NULL FROM inputs",
-        [],
-        |r| r.get::<_, bool>(0)
-    )?);
+    let db = Store::open(path)?;
+    assert_eq!(db.sample_count([], |r| r.get::<usize>(0))?, 1);
+    assert!(db.input_redacted([], |r| r.get::<bool>(0))?);
     Ok(())
 }
 
@@ -217,10 +209,7 @@ async fn invalid_checkpoint_stops_recovery_and_pauses_the_goal() -> Result<()> {
     let row = wait(&desk, "approval").await?;
     drop(desk);
     tokio::task::yield_now().await;
-    Connection::open(&path)?.execute(
-        "UPDATE inputs SET checkpoint=json_set(checkpoint,'$.catalog','changed')",
-        [],
-    )?;
+    Store::open(&path)?.corrupt_checkpoint([])?;
     let desk = open(&path, None)?;
     desk.recover()?;
     let failed = wait(&desk, "interrupted").await?;

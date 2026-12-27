@@ -92,7 +92,7 @@ fn directory(path: &Path) -> Result<bool> {
 }
 
 // Store the ID inside the directory before moving it. An interrupted rename
-// can then be recovered even if library.json still contains the old name.
+// can then be recovered even if the library still contains the old name.
 pub(super) fn mark(path: &Path, id: &str) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path).map_err(|e| e.to_string())?;
     tmp.write_all(id.as_bytes())
@@ -262,7 +262,7 @@ impl AgentDirectories for Library {
                 && directory(&root.join(trash_path(agent)))?
                 && owner(&root.join(trash_path(agent)))?.as_ref() == Some(&agent.id)
             {
-                // The process stopped after the rename but before library.json committed.
+                // The process stopped after the rename but before the library transaction committed.
                 fs::rename(root.join(trash_path(agent)), parent.join(old))
                     .map_err(|e| e.to_string())?;
                 old.clone()
@@ -290,7 +290,7 @@ impl AgentDirectories for Library {
 
 impl SaveAgent for Workspace {
     fn save_agent(&self, state: &mut State, mut agent: Agent) -> Result<Agent> {
-        let mut data = state.saved.data.clone();
+        let mut data = state.saved.data.configuration();
         agent.name = agent.name.trim().to_owned();
         if agent.name.is_empty()
             || agent.name.chars().count() > 40
@@ -352,7 +352,7 @@ impl SaveAgent for Workspace {
             mark(dir.path(), &agent.id)?;
             agent.initialize_workspace(&self.root, true)?;
             data.agents.push(agent.clone());
-            self.commit(state, data)?;
+            self.commit_configuration(state, data)?;
             let _ = dir.keep();
         } else {
             let slot = data
@@ -378,7 +378,7 @@ impl SaveAgent for Workspace {
                 }
                 move_directory(&parent, &old, new)?;
             }
-            if let Err(error) = self.commit(state, data) {
+            if let Err(error) = self.commit_configuration(state, data) {
                 if new != &old {
                     move_directory(&parent, new, &old)?;
                 }

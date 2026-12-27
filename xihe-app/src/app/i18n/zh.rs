@@ -251,6 +251,21 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::MeshMismatch => "备用地址必须属于同一设备",
         TextKey::MeshAddressLimit => "最多添加 5 个备用地址",
         // shell
+        TextKey::SidebarSettings => "导航设置",
+        TextKey::SidebarWidth => "调整侧栏宽度",
+        TextKey::ResetSidebarWidth => "恢复默认宽度",
+        TextKey::ShowChatTime => "显示会话时间",
+        TextKey::Yesterday => "昨天",
+        TextKey::PastWeek => "过去 7 天",
+        TextKey::OlderChats => "更早",
+        TextKey::UndatedChats => "历史会话",
+        TextKey::PinnedChats => "已置顶",
+        TextKey::ChatActions => "会话操作",
+        TextKey::PinChat => "置顶会话",
+        TextKey::UnpinChat => "取消置顶",
+        TextKey::RenameChat => "重命名",
+        TextKey::ChatName => "会话名称",
+        TextKey::ChatMatches => "搜索结果",
         TextKey::CollapseSidebar => "收起侧栏",
         TextKey::NewChat => "新对话",
         TextKey::MainNavigation => "主导航",
@@ -366,7 +381,24 @@ pub(super) fn text(key: TextKey) -> &'static str {
         // chat
         TextKey::ApprovalTimeoutHint => "仅本次有效，90 秒后自动拒绝。",
         TextKey::Deny => "拒绝",
+        TextKey::Allow => "允许",
         TextKey::AllowOnce => "允许一次",
+        TextKey::AllowSame => "允许相同操作",
+        TextKey::RememberApprovalHint => {
+            "本会话内，同一智能体和模型可用不同参数重复执行此工具的同一操作。90 秒未选择将拒绝。"
+        }
+        TextKey::RememberAgentCreationHint => {
+            "本会话内，同一智能体和模型可继续创建智能体，写入它们的配置和文件。此许可不涉及已有智能体。90 秒未选择将拒绝。"
+        }
+        TextKey::RememberRootHint => {
+            "本会话内，同一智能体和模型可在这个根目录下新建、写入和编辑普通文件，无需重复确认。90 秒未选择将拒绝。"
+        }
+        TextKey::RememberPathHint => {
+            "本会话内，同一智能体和模型可对相同路径重复执行此操作。路径变化时会再次询问。90 秒未选择将拒绝。"
+        }
+        TextKey::RememberScriptHint => {
+            "本会话内，同一智能体和模型可重复运行此脚本。脚本内容或技能版本变化时会再次询问。90 秒未选择将拒绝。"
+        }
         TextKey::RatedCorrectMatch => "已标记 · 匹配正确",
         TextKey::RatedFalseTrigger => "已标记 · 误触发",
         TextKey::CorrectMatch => "匹配正确",
@@ -379,6 +411,16 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::XiheGreeting => "你好，我是羲和",
         TextKey::Message => "消息",
         TextKey::MessagePlaceholder => "输入消息，或按 / 选择技能",
+        TextKey::MessageHistoryPlaceholder => "输入消息，按 / 选择技能，按 ↑ ↓ 翻阅历史输入",
+        TextKey::PermissionMode => "对话模式",
+        TextKey::ManualHint => "读取和邀请同伴免确认，写入和其他工具调用前询问。",
+        TextKey::AcceptEditsHint => "自动接受自身文件的增删改，其他权限不变。",
+        TextKey::PlanHint => "只读分析并提出计划，协作者也不能修改文件。",
+        TextKey::AutoHint => "自动修改 workspace/ 内的文件。拦截删除、其他写入和需确认的操作。",
+        TextKey::ExecutePlan => "按计划执行",
+        TextKey::ExecutePlanRequest => {
+            "请按上一条回复中的计划执行并报告验证结果。如果看不到完整计划，请先向我确认。"
+        }
         TextKey::ChangeAgentModel => "切换当前智能体的默认模型",
         TextKey::ConnectModel => "连接模型",
         TextKey::Skills => "技能",
@@ -832,16 +874,20 @@ pub(super) fn text(key: TextKey) -> &'static str {
             "支持 read、wait、fill、click。留空读取正文。只允许指定网址的 GET 请求，禁用重定向和其他资源。需要 Chrome 与 ~/.local/share/xihe/browser 下的 Playwright。"
         }
         TextKey::AllowDesktop => "允许桌面操作",
+        TextKey::AgentDelegation => "主动邀请其他智能体",
+        TextKey::DelegationHint => {
+            "标准协作中，你用 @ 点名的同伴和模型自行邀请的同伴都会直接执行分工，无需确认。协作者可使用自己的无人值守文件权限，模型调用可能产生费用。"
+        }
         TextKey::ChatFileAccess => "对话和手动任务文件权限",
         TextKey::AskBeforeChanges => "修改前逐次确认",
         TextKey::ChatFileHint => {
-            "授权范围内无需逐次确认。授权全部目录可创建、改名和删除智能体，删除时也会清除相关计划和授权。"
+            "Manual 对话读取已授权文件时无需确认，写入前会询问。授权全部目录可创建、改名和删除智能体，删除时也会清除相关计划和授权。"
         }
         TextKey::AutomaticAgentWrites => "无人值守文件权限",
         TextKey::OwnAgentFiles => "自己的工作空间",
         TextKey::AllAgentFiles => "全部智能体目录（含创建和删除）",
         TextKey::AutomaticAgentHint => {
-            "定时任务、渠道消息、已批准的设备问答和协作子任务按执行者的权限读写文件，无需再次确认。仅向可信来源开放。"
+            "定时任务、渠道消息、已批准的设备问答和协作子任务使用执行者的文件权限。Manual 对话中的同伴读取已授权文件时无需确认，写入前会询问。仅向可信来源开放。"
         }
         TextKey::BasicFiles => {
             "标准协作默认可在自己的工作空间列出、读取、创建、写入、编辑、删除、移动和搜索文件。读取的内容会发给当前模型。"
@@ -1062,7 +1108,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::AllowSkill => "允许使用此技能",
         TextKey::ManualOnly => "仅手动调用",
         TextKey::AllowReferenceFiles => "允许读取附带参考文件",
-        TextKey::SkillToolPermissions => "允许调用的工具（脚本仍需逐次批准）",
+        TextKey::SkillToolPermissions => "允许调用的工具（脚本仍需批准）",
         TextKey::PublicOptionsHint => "公开选项会保存在本机并随技能发送给模型，请勿填写密钥。",
         TextKey::AdditionalInstructions => "补充说明",
         TextKey::AgentInstructionsHint => "仅用于此智能体，限 4 KB，请勿填写密钥",
@@ -1083,6 +1129,8 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::CollaborationFailed => "协作失败",
         TextKey::AwaitingConfirmation => "等待确认",
         TextKey::Succeeded => "成功",
+        TextKey::Skipped => "已跳过",
+        TextKey::AutomaticallyBlocked => "已自动拦截，未执行",
         TextKey::DeniedNotRun => "已拒绝，未执行",
         TextKey::ApprovalUnavailable => "无法审批，未执行",
         TextKey::ConnectionExpiredNotSent => "连接失效，未发送",
@@ -1097,6 +1145,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Response => "响应",
         TextKey::UsageUnavailable => "已收到，服务未报告用量",
         TextKey::StrategyHint => "策略提示",
+        TextKey::ReusedApproval => "已自动复用授权",
         TextKey::Approval => "审批",
         TextKey::NotApproved => "未批准",
         TextKey::ReadOnlyWorkflow => "只读流程",
@@ -1828,7 +1877,7 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         // skills
         FormatKey::SkillTools(tools) => format!("工具 {tools}"),
         FormatKey::DirectToolSuffix(tool) => format!(" · 命令直调 {tool}"),
-        FormatKey::ApprovalRequired(scripts) => format!("逐次审批 · {scripts}"),
+        FormatKey::ApprovalRequired(scripts) => format!("需要审批 · {scripts}"),
         FormatKey::PythonModules(modules) => format!("Python 标准库 · {modules}"),
         FormatKey::NodeModules(modules) => format!("Node.js 内置模块 · {modules}"),
         FormatKey::AgentBinding { name, status } => format!("{name}（{status}）"),

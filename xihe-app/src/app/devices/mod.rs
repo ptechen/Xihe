@@ -161,14 +161,6 @@ impl Link {
     }
 }
 
-fn reveal(id: &str) {
-    if let Some(element) = document().get_element_by_id(id) {
-        let options = web_sys::ScrollIntoViewOptions::new();
-        options.set_block(web_sys::ScrollLogicalPosition::Nearest);
-        element.scroll_into_view_with_scroll_into_view_options(&options);
-    }
-}
-
 fn illustration() -> impl IntoView {
     view! {
             <svg class="device-intro" viewBox="0 0 344 146" fill="none" stroke="currentColor"
@@ -250,7 +242,26 @@ pub(super) fn DevicesPage(ui: Ui) -> impl IntoView {
             }
         });
     });
+    let jump = move |selector: &str| {
+        ui.mobile.set(false);
+        if let Ok(Some(node)) = document().query_selector(selector) {
+            if node.tag_name() == "DETAILS" {
+                let _ = node.set_attribute("open", "");
+            }
+            node.scroll_into_view();
+        }
+    };
     view! {
+      <sidebar::SectionLinks ui>
+        <button on:click=move|_|jump(".devices-page .desk-top")>{icon("devices")}{tr(MeshTitle)}</button>
+        <Show when=move||enabled.get()>
+            <Show when=move||link.state.with(|s|!s.peers.is_empty())>
+                <button on:click=move|_|jump(".mesh-peer")>{icon("computer")}{tr(MeshPeers)}</button>
+                <button on:click=move|_|jump(".mesh-send")>{icon("up")}{tr(MeshSend)}</button>
+            </Show>
+            <button on:click=move|_|jump(".mesh-options")>{icon("tune")}{tr(MeshMore)}</button>
+        </Show>
+      </sidebar::SectionLinks>
       <section class="scroll center devices-page">
       <div class="content">
         <div class="desk-top">

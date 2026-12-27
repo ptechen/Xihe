@@ -1,4 +1,5 @@
 //! 按任务族伸缩副本。宿主适配部署后端并按任期隔离旧的扩缩容命令。
+
 use super::*;
 use crate::ecs_schedule::StopToken;
 
@@ -151,7 +152,8 @@ impl Coordinator {
             return pg.backlog(cap).await;
         }
         let capability = cap.to_owned();
-        self.transaction(move|tx,_|tx.query_row("SELECT COUNT(*) FROM xihe_jobs WHERE capability=?1 AND state IN ('queued','running')",[capability],|r|r.get(0)).map_err(error)).await
+        self.transaction(move |tx, _| tx.backlog(xihe_sqlite::params![capability]).map_err(error))
+            .await
     }
 }
 

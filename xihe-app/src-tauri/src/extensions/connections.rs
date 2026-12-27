@@ -259,6 +259,26 @@ impl Page {
 }
 
 impl Toolbox {
+    // Only classify host-defined operations. A plugin with a similar name
+    // cannot opt itself out of an approval.
+    pub(crate) fn is_builtin_read(&self, call: &ToolCall) -> bool {
+        match call.name.as_str() {
+            "read_skill_file" => true, // Reserved by the skill reader.
+            "read_page" => self.extras.browser.as_ref().is_some_and(|page| {
+                page.request["actions"].as_array().is_some_and(|steps| {
+                    steps.iter().all(|step| {
+                        matches!(
+                            step["op"].as_str(),
+                            Some("wait" | "read" | "snapshot" | "screenshot")
+                        )
+                    })
+                })
+            }),
+            "device_node" => self.extras.nodes.is_read(call),
+            _ => false,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) async fn connect(
         &mut self,
@@ -388,6 +408,27 @@ impl ExtraTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_registered_read_actions_skip_manual_approval() {
+        let mut tools = Toolbox::default();
+        let page = ToolCall::new("1", "read_page", json!({}));
+        let node =
+            |action| ToolCall::new("2", "device_node", json!({"node":"office","action":action}));
+        assert!(!tools.is_builtin_read(&page));
+        assert!(!tools.is_builtin_read(&node("note")));
+        tools.extras.nodes.register(&["office".into()]).unwrap();
+        assert!(tools.is_builtin_read(&node("status")));
+        assert!(tools.is_builtin_read(&node("note")));
+        assert!(!tools.is_builtin_read(&node("ask")));
+        for (op, allowed) in [("wait", true), ("click", false), ("fill", false)] {
+            tools.extras.browser = Some(Page {
+                node: PathBuf::new(),
+                request: json!({"actions":[{"op":op},{"op":"read"}]}),
+            });
+            assert_eq!(tools.is_builtin_read(&page), allowed);
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[tokio::test]

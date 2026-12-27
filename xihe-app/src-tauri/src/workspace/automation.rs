@@ -1,4 +1,5 @@
 //! Session-only event endpoint. No web-facing listener or remote approvals.
+
 use super::*;
 use axum::{
     Json, Router,
@@ -23,7 +24,7 @@ impl Workspace {
     ) -> Result<Value> {
         if !enabled {
             let mut slot = self.hook.lock().map_err(|_| "事件触发已停止")?;
-            self.query(|db| db.execute("DELETE FROM grants WHERE route LIKE 'hook:%'", []))?;
+            self.mail()?.clear_hooks([])?;
             if let Some(task) = slot.take() {
                 task.abort()
             }
@@ -103,20 +104,8 @@ impl Workspace {
 
     pub(super) fn diagnose(&self) -> Result<Value> {
         let s = self.lock()?;
-        let check = self.query(|db| {
-            db.query_row(
-                "SELECT (SELECT quick_check FROM pragma_quick_check LIMIT 1),(SELECT
-                count(*) FROM inbound WHERE state IN ('new','interrupted')),(SELECT
-                count(*) FROM outbox WHERE status IN ('failed','unknown'))",
-                [],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, usize>(1)?,
-                        r.get::<_, usize>(2)?,
-                    ))
-                },
-            )
+        let check = self.mail()?.diagnose_dispatch([], |r| {
+            Ok((r.get::<String>(0)?, r.get::<usize>(1)?, r.get::<usize>(2)?))
         })?;
         let library = &s.saved.data;
         let paused = library

@@ -38,27 +38,22 @@ impl Advisor {
 }
 
 impl Advisor {
-    fn branch(&self, assignment: String, status: BranchStatus) -> Consultation {
+    pub(super) fn branch(&self, assignment: String, status: BranchStatus) -> Consultation {
         Consultation {
             name: self.agent.name.clone(),
             peer: format!("{}:{}", self.agent.id, self.model.id),
             assignment,
             reply: String::new(),
             status,
+            stoppable: false,
             tools: vec![],
         }
     }
 
-    async fn contribute(
-        &self,
-        text: &str,
-        assignment: &str,
-        market: &Market,
-        invoked: &Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<(String, Vec<String>)> {
-        let input = json!({"question":text,"assignment":assignment}).to_string();
+    async fn contribute(&self, input: String, leader: &Job, index: usize) -> Result<String> {
         let Some(execution) = &self.execution else {
-            return Ok((self.ask(&self.system, input).await?, vec![]));
+            let system = format!("{}{}", self.system, leader.mode.guidance());
+            return self.ask(&system, input).await;
         };
         // No shared history, authority, local adapter or recursive delegation.
         let (_session, mut child) = Session::create(
@@ -68,17 +63,33 @@ impl Advisor {
             execution.packages.clone(),
             History::default(),
             input,
-            market.clone(),
+            leader.market.clone(),
         );
-        child.invoked.clone_from(invoked);
+        child.invoked.clone_from(&leader.invoked);
+        child.tool_log = ToolLog {
+            turn: leader.progress.clone(),
+            branch: Some(index),
+        };
+        // Share the approval UI, never the leader's file or tool grants.
+        if leader.manual.is_some() {
+            child.manual.clone_from(&leader.manual);
+            child.gate.clone_from(&leader.gate);
+        }
         child.system.clone_from(&self.system);
         child.interactive = false;
         child.desk.connections = execution.connections.clone();
         child.file_tools.clone_from(&execution.files);
+        child.set_mode(leader.mode);
         Box::pin(child.generate()).await?;
         let output = child.progress.lock().unwrap();
-        Ok((output.answer.clone(), output.tools.clone()))
+        Ok(output.answer.clone())
     }
+}
+
+pub(super) struct BranchWork<'a> {
+    pub index: usize,
+    pub peer: &'a Advisor,
+    pub input: String,
 }
 
 impl Job {
@@ -174,65 +185,32 @@ impl Job {
         range: std::ops::Range<usize>,
         evidence: Option<String>,
     ) -> Result<()> {
-        let mut branches = self.progress.lock().unwrap().consulted.clone();
-        // Write each result back as soon as it arrives, retaining input order.
-        let mut pending = futures::stream::FuturesUnordered::new();
-        for index in range.clone() {
-            let peer = &self.peers[index];
-            let branch = &mut branches[index];
-            if branch.status == BranchStatus::Completed {
-                self.trace(RunEvent::Branch {
-                    index,
-                    reused: true,
-                });
-                continue;
-            }
-            branch.status = BranchStatus::Running;
-            let mut assignment = branch.assignment.clone();
-            if let Some(data) = &evidence {
-                assignment.push_str(data)
-            }
-            let id = branch.peer.clone();
-            let (tx, rx) = oneshot::channel();
-            if self.can_retry_team {
-                self.branches.lock().unwrap().insert(id.clone(), tx);
-            }
-            pending.push(async move {
-                let result = tokio::select! {
-                    result=peer.contribute(text,&assignment,&self.market,&self.invoked)=>Some(result),
-                    Ok(())=rx, if self.can_retry_team=>None,
-                };
-                self.branches.lock().unwrap().remove(&id);
-                (index, result)
-            });
-        }
-        self.progress.lock().unwrap().consulted = branches;
-        while let Some((index, result)) = pending.next().await {
+        let mut work = Vec::new();
+        {
             let mut turn = self.progress.lock().unwrap();
-            let branch = &mut turn.consulted[index];
-            match result {
-                Some(Ok((reply, tools))) => {
-                    branch.reply = reply.chars().take(6000).collect();
-                    branch.tools = tools;
-                    branch.status = if evidence.is_some()
-                        && branch.reply.lines().next().map(str::trim) != Some("PASS")
-                    {
-                        BranchStatus::Failed
-                    } else {
-                        BranchStatus::Completed
-                    };
+            for index in range.clone() {
+                let branch = &mut turn.consulted[index];
+                if branch.status == BranchStatus::Completed {
+                    turn.trace.push(RunEvent::Branch {
+                        index,
+                        reused: true,
+                    });
+                    continue;
                 }
-                Some(Err(message)) => {
-                    branch.status = BranchStatus::Failed;
-                    branch.reply = message
+                branch.status = BranchStatus::Running;
+                let mut assignment = branch.assignment.clone();
+                if let Some(data) = &evidence {
+                    assignment.push_str(data);
                 }
-                None => branch.status = BranchStatus::Interrupted,
+                work.push(BranchWork {
+                    index,
+                    peer: &self.peers[index],
+                    input: json!({"question":text,"assignment":assignment}).to_string(),
+                });
             }
-            turn.trace.push(RunEvent::Branch {
-                index,
-                reused: false,
-            });
         }
+        self.run_branches(work, evidence.is_some(), self.can_retry_team)
+            .await;
         let mut turn = self.progress.lock().unwrap();
         if turn.consulted[range]
             .iter()
@@ -242,5 +220,62 @@ impl Job {
             return Err("部分协作者未完成，已保留其他意见，未汇总或推送。".into());
         }
         Ok(())
+    }
+
+    // Keep work attached to the parent future so stopping the turn drops all branches.
+    pub(super) async fn run_branches(
+        &self,
+        work: Vec<BranchWork<'_>>,
+        review: bool,
+        stoppable: bool,
+    ) {
+        let mut pending = futures::stream::FuturesUnordered::new();
+        for BranchWork { index, peer, input } in work {
+            let id = self.progress.lock().unwrap().consulted[index].peer.clone();
+            let (tx, mut rx) = oneshot::channel();
+            if stoppable {
+                self.branches.lock().unwrap().insert(id.clone(), tx);
+            }
+            pending.push(async move {
+                let result = tokio::select! {
+                    biased;
+                    Ok(()) = &mut rx, if stoppable => return (index, None),
+                    result = peer.contribute(input, self, index) => result,
+                };
+                // A stop accepted while the final response was being polled
+                // already removed the sender. Never overwrite it with success.
+                if stoppable && self.branches.lock().unwrap().remove(&id).is_none() {
+                    return (index, None);
+                }
+                (index, Some(result))
+            });
+        }
+        while let Some((index, result)) = pending.next().await {
+            let mut turn = self.progress.lock().unwrap();
+            let branch = &mut turn.consulted[index];
+            match result {
+                Some(Ok(reply)) => {
+                    branch.reply = reply.chars().take(6000).collect();
+                    branch.status =
+                        if review && branch.reply.lines().next().map(str::trim) != Some("PASS") {
+                            BranchStatus::Failed
+                        } else {
+                            BranchStatus::Completed
+                        };
+                }
+                Some(Err(message)) => {
+                    branch.status = BranchStatus::Failed;
+                    branch.reply = message
+                }
+                None => {
+                    branch.status = BranchStatus::Interrupted;
+                    turn.interrupt_tools(Some(index));
+                }
+            }
+            turn.trace.push(RunEvent::Branch {
+                index,
+                reused: false,
+            });
+        }
     }
 }

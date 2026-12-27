@@ -4,10 +4,11 @@ use super::{
     strategy::{Outcome, PromptPolicy, StrategySearch},
 };
 use crate::{ChatClient, agent_learning::ModelPrice, agent_llm::TokenUsage};
-use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Instant};
+use xihe_sqlite::HostStore as _;
+use xihe_sqlite::{OptionalExtension, Store, params};
 
 /// 一个获准访问的推理端点。不同端点必须使用不同身份。
 pub struct ModelRoute {
@@ -71,7 +72,7 @@ pub struct Answer {
 
 /// 一个任务域共享一个 SQLite 连接，客户端和问题不写入路由表。
 pub struct ModelRouter {
-    db: Connection,
+    db: Store,
     policy: RoutingPolicy,
     routes: Vec<(Vec<u8>, ModelRoute)>,
 }
@@ -138,11 +139,7 @@ impl ModelRouter {
             })
             .collect();
         let db = database(root.as_ref(), "routing.db")?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS scores(
-            route BLOB, difficulty INTEGER, attempts INTEGER, hits INTEGER,
-            seconds REAL, cost REAL, PRIMARY KEY(route,difficulty))",
-        )?;
+        db.init_routing()?;
         Ok(Self { db, routes, policy })
     }
 
@@ -154,14 +151,8 @@ impl ModelRouter {
         seconds: f64,
         cost: Option<f64>,
     ) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO scores VALUES(?,?,1,?,?,?)
-            ON CONFLICT(route,difficulty) DO UPDATE SET attempts=attempts+1,hits=hits+excluded.hits,
-            seconds=0.8*seconds+0.2*excluded.seconds,
-            cost=CASE WHEN excluded.cost IS NULL THEN cost WHEN cost IS NULL THEN excluded.cost
-            ELSE 0.8*cost+0.2*excluded.cost END",
-            params![key, difficulty, accepted, seconds, cost],
-        )?;
+        self.db
+            .record_score(params![key, difficulty, accepted, seconds, cost])?;
         Ok(())
     }
 
@@ -240,14 +231,11 @@ impl RankModels for ModelRouter {
             return Err("invalid difficulty or cost ceiling".into());
         }
         let mut rows = Vec::new();
-        let mut lookup = self.db.prepare_cached(
-            "SELECT attempts,hits,seconds,cost FROM scores WHERE route=? AND difficulty=?",
-        )?;
+
         for (key, route) in &self.routes {
-            let (attempts, hits, seconds, cost): (u64, u64, f64, Option<f64>) = lookup
-                .query_row(params![key, difficulty], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })
+            let (attempts, hits, seconds, cost): (u64, u64, f64, Option<f64>) = self
+                .db
+                .route_score(params![key, difficulty])
                 .optional()?
                 .unwrap_or((0, 0, route.price.latency.as_secs_f64(), None));
             let cost = cost.unwrap_or(route.price.estimate);

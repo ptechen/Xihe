@@ -78,9 +78,9 @@ impl Workspace {
             next.previous = true;
             return self.change_default(&mut s, idx, next, Some(installation));
         }
-        let mut data = s.saved.data.clone();
+        let mut data = s.saved.data.configuration();
         data.addons.push(next);
-        self.commit(&mut s, data)?;
+        self.commit_configuration(&mut s, data)?;
         installation.keep();
         Ok(())
     }
@@ -104,7 +104,7 @@ impl Workspace {
             }
         }
         let mut state = self.lock()?;
-        let mut data = state.saved.data.clone();
+        let mut data = state.saved.data.configuration();
         if !data.versions_of(id).eq(original.iter()) {
             return Err("扩展已变化，请重新检查依赖".into());
         }
@@ -120,7 +120,7 @@ impl Workspace {
                 }
             }
         }
-        self.commit(&mut state, data)
+        self.commit_configuration(&mut state, data)
     }
 
     pub(in crate::workspace) async fn check_update(
@@ -218,7 +218,7 @@ impl Workspace {
         mut next: Addon,
         installation: Option<Installation>,
     ) -> Result<()> {
-        let mut data = s.saved.data.clone();
+        let mut data = s.saved.data.configuration();
         let id = next.id.clone();
         // A global update changes only the default for future bindings.
         // Retain all snapshots, including paused bindings. Reuse an identical
@@ -235,7 +235,7 @@ impl Workspace {
             publish = None;
         }
         history.push(std::mem::replace(&mut data.addons[idx], next));
-        self.commit(s, data)?;
+        self.commit_configuration(s, data)?;
         s.staged.remove(&id);
         if let Some(install) = publish {
             install.keep()

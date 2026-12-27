@@ -28,6 +28,11 @@ impl Nodes {
                 "question":{"type":"string","maxLength":4000}
             },"required":["node","action"],"additionalProperties":false})))
     }
+    pub(super) fn is_read(&self, call: &ToolCall) -> bool {
+        matches!(call.arguments["action"].as_str(), Some("status" | "note"))
+            && self.payload(call).is_ok()
+    }
+
     fn payload<'a>(&self, call: &'a ToolCall) -> Result<(&'a str, String)> {
         let node = call.arguments["node"].as_str().ok_or("缺少设备")?;
         let action = call.arguments["action"].as_str().ok_or("缺少动作")?;

@@ -164,10 +164,10 @@ fn runtime_restores_only_the_saved_sequence_in_a_fresh_process() {
 fn cluster_grants_are_independent_and_events_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("queue.db");
-    rusqlite::Connection::open(&path).unwrap().execute_batch(
-        "CREATE TABLE xihe_jobs(id TEXT PRIMARY KEY, capability TEXT, prompt TEXT, attempts INTEGER,
-        state TEXT, attempt INTEGER DEFAULT 0, worker TEXT, deadline INTEGER, output TEXT)"
-    ).unwrap();
+    xihe_sqlite::Store::open(&path)
+        .unwrap()
+        .seed_jobs()
+        .unwrap();
     let invoke = |flags: &[&str], actions: &[Value]| {
         let mut args = vec!["--cluster", path.to_str().unwrap(), "qa"];
         args.extend_from_slice(flags);

@@ -5,9 +5,10 @@ use crate::{
     ecs_schedule::{SysResult, SystemError},
     sql_worker::DatabaseWorker,
 };
-use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
+use xihe_sqlite::OperationsStore as _;
+use xihe_sqlite::{OptionalExtension, Store, params};
 
 /// 账本只存操作键、请求指纹和凭据摘要。未知结果不自动重试。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,22 +33,12 @@ impl OperationLedger {
         if budget == 0 || capacity == 0 {
             return Err(db_error("positive limits required"));
         }
-        let c = Connection::open(path).map_err(db_error)?;
-        c.execute_batch("PRAGMA synchronous=FULL;
-          CREATE TABLE IF NOT EXISTS operation_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1), budget INTEGER, capacity INTEGER, paused INTEGER NOT NULL DEFAULT 0);
-          CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, request TEXT NOT NULL, receipt TEXT);
-          CREATE TABLE IF NOT EXISTS revoked_operations(id TEXT PRIMARY KEY);").map_err(db_error)?;
-        c.execute(
-            "INSERT OR IGNORE INTO operation_policy(singleton,budget,capacity) VALUES(1,?,?)",
-            params![budget, capacity],
-        )
-        .map_err(db_error)?;
+        let c = Store::open(path).map_err(db_error)?;
+        c.init_operations().map_err(db_error)?;
+        c.configure_operations(params![budget, capacity])
+            .map_err(db_error)?;
         let matches: bool = c
-            .query_row(
-                "SELECT budget=? AND capacity=? FROM operation_policy WHERE singleton=1",
-                params![budget, capacity],
-                |r| r.get(0),
-            )
+            .check_policy(params![budget, capacity])
             .map_err(db_error)?;
         if !matches {
             return Err(db_error("operation policy changed"));
@@ -58,11 +49,8 @@ impl OperationLedger {
     pub async fn pause(&self, paused: bool) -> SysResult {
         self.0
             .submit(move |c| {
-                c.execute(
-                    "UPDATE operation_policy SET paused=? WHERE singleton=1",
-                    [paused],
-                )
-                .map_err(db_error)?;
+                c.pause_operations(xihe_sqlite::params![paused])
+                    .map_err(db_error)?;
                 Ok(())
             })
             .await
@@ -71,7 +59,7 @@ impl OperationLedger {
     pub async fn revoke(&self, id: String) -> SysResult {
         self.0
             .submit(move |c| {
-                c.execute("INSERT OR IGNORE INTO revoked_operations VALUES(?)", [id])
+                c.revoke_operation(xihe_sqlite::params![id])
                     .map_err(db_error)?;
                 Ok(())
             })
@@ -82,8 +70,8 @@ impl OperationLedger {
         let id = id.to_owned();
         self.0
             .submit(move |c| {
-                c.query_row("SELECT receipt FROM operations WHERE id=?", [id], |r| {
-                    Ok(match r.get::<_, Option<String>>(0)? {
+                c.operation_receipt(xihe_sqlite::params![id], |r| {
+                    Ok(match r.get::<Option<String>>(0)? {
                         None => OperationStatus::Pending,
                         Some(v) if v.is_empty() => OperationStatus::NotApplied,
                         Some(v) => OperationStatus::Completed(v),
@@ -98,12 +86,9 @@ impl OperationLedger {
     pub async fn pending(&self) -> SysResult<Vec<(String, String)>> {
         self.0
             .submit(|c| {
-                let mut q = c
-                    .prepare("SELECT id,request FROM operations WHERE receipt IS NULL ORDER BY id")
-                    .map_err(db_error)?;
-                q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                c.pending_operations([])
                     .map_err(db_error)?
-                    .collect::<rusqlite::Result<_>>()
+                    .collect::<xihe_sqlite::Result<_>>()
                     .map_err(db_error)
             })
             .await
@@ -119,11 +104,8 @@ impl OperationLedger {
         let id = id.to_owned();
         self.0
             .submit(move |c| {
-                Ok(c.execute(
-                    "UPDATE operations SET receipt=? WHERE id=? AND receipt IS NULL",
-                    params![digest, id],
-                )
-                .map_err(db_error)?
+                Ok(c.reconcile_operation(params![digest, id])
+                    .map_err(db_error)?
                     == 1)
             })
             .await
@@ -152,14 +134,7 @@ impl OperationLedger {
         self.0
             .submit(move |c| {
                 let changed = c
-                    .execute(
-                        "INSERT OR IGNORE INTO operations(id,request)
-                SELECT ?1,?2 FROM operation_policy WHERE singleton=1 AND paused=0
-                AND NOT EXISTS (SELECT 1 FROM revoked_operations WHERE id=?1)
-                AND (SELECT count(*) FROM operations)<budget
-                AND (SELECT count(*) FROM operations WHERE receipt IS NULL)<capacity",
-                        params![id, request],
-                    )
+                    .reserve_operation(params![id, request])
                     .map_err(db_error)?;
                 Ok(changed == 1)
             })

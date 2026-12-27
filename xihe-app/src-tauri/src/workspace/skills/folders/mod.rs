@@ -388,7 +388,7 @@ impl SkillFolders for Workspace {
             .find(|f| f.folder == folder && f.local.is_some())
             .ok_or("工作空间技能已变化，请刷新")?;
         if enable && !entry.enabled {
-            let mut candidate = s.saved.data.clone();
+            let mut candidate = s.saved.data.configuration();
             let owner = candidate
                 .agents
                 .iter_mut()

@@ -253,7 +253,7 @@ impl WorkspaceProfiles for Workspace {
                 replace(&files, render(agent))?;
                 undo.push((files, before));
             }
-            self.store(saved)
+            self.persist(saved, Some(old), None, None)
         })();
         if result.is_err() {
             for (files, body) in undo {

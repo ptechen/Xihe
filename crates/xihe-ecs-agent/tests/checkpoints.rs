@@ -186,12 +186,10 @@ async fn legacy_pending_keys_migrate_with_colons_in_both_names_and_call_ids() {
         .insert_resource(LlmService::from_provider(provider.clone()));
     original.add(ReactPlugin::default()).await.unwrap();
     original.run(2).await.unwrap();
-    let conn = rusqlite::Connection::open(&path).unwrap();
+    let conn = xihe_sqlite::Store::open(&path).unwrap();
     for version in [0, 1] {
         db.save(original.world()).await.unwrap();
-        let bytes: Vec<u8> = conn
-            .query_row("SELECT payload FROM xihe_checkpoints", [], |r| r.get(0))
-            .unwrap();
+        let bytes: Vec<u8> = conn.raw_payload([], |r| r.get(0)).unwrap();
         let mut state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let journal = &mut state["journal"];
         journal["correlation_version"] = json!(version);
@@ -199,11 +197,8 @@ async fn legacy_pending_keys_migrate_with_colons_in_both_names_and_call_ids() {
         let record = pending.values().next().unwrap().clone();
         pending.clear();
         pending.insert(format!("{worker}:0:{call}"), record);
-        conn.execute(
-            "UPDATE xihe_checkpoints SET payload=?1",
-            [serde_json::to_vec(&state).unwrap()],
-        )
-        .unwrap();
+        conn.inject_payload(xihe_sqlite::params![serde_json::to_vec(&state).unwrap()])
+            .unwrap();
 
         let mut app = App::new();
         app.insert_resource(tools(&count))
@@ -482,12 +477,10 @@ async fn missing_and_unsupported_slots_leave_world_untouched() {
     db.save(&world).await.unwrap();
     let other = SqliteCheckpoint::open(&path, "other").unwrap();
     assert!(other.restore(&mut world).await.is_err());
-    let conn = rusqlite::Connection::open(path).unwrap();
-    conn.execute("UPDATE xihe_checkpoints SET version=2", [])
-        .unwrap();
+    let conn = xihe_sqlite::Store::open(path).unwrap();
+    conn.unsupported_version([]).unwrap();
     assert!(db.restore(&mut world).await.is_err());
-    conn.execute("UPDATE xihe_checkpoints SET version=1,payload=x'ff'", [])
-        .unwrap();
+    conn.corrupt_payload([]).unwrap();
     assert!(db.restore(&mut world).await.is_err());
     assert_eq!(world.resource::<u32>(), Some(&42));
     assert!(world.resource::<Work>().is_none());
@@ -789,12 +782,9 @@ async fn failed_intent_write_prevents_automatic_tool_execution() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("failed-write.db");
     let db = SqliteCheckpoint::open(&path, "run").unwrap();
-    rusqlite::Connection::open(&path)
+    xihe_sqlite::Store::open(&path)
         .unwrap()
-        .execute_batch(
-            "CREATE TRIGGER reject_save BEFORE INSERT ON xihe_checkpoints
-             BEGIN SELECT RAISE(ABORT, 'reject intent'); END;",
-        )
+        .reject_save()
         .unwrap();
     let count = Arc::new(AtomicUsize::new(0));
     let mut registry = ToolRegistry::new();
@@ -857,21 +847,13 @@ async fn manual_save_and_restore_protect_approval_without_rewriting_the_snapshot
                 .await
                 .unwrap()["job"];
         }
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TRIGGER reject_full BEFORE INSERT ON xihe_checkpoints
-            BEGIN SELECT RAISE(ABORT, 'unexpected full save'); END;",
-        )
-        .unwrap();
+        let conn = xihe_sqlite::Store::open(&path).unwrap();
+        conn.reject_full().unwrap();
         assert!(app.world_mut().get_mut::<ReactAgent>(id).unwrap().approve());
         app.run(1).await.unwrap();
         assert_eq!(calls.load(SeqCst), 1);
         drop(app);
-        let marked: String = conn
-            .query_row("SELECT agent FROM xihe_effects WHERE slot='run'", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
+        let marked: String = conn.effect_agent([], |r| r.get(0)).unwrap();
         assert_eq!(marked, "job");
         let mut restored = World::new();
         let id = SqliteCheckpoint::open(&path, "run")
@@ -903,12 +885,9 @@ async fn rejected_intent_prevents_a_tool_even_with_a_valid_baseline() {
         .world_mut()
         .spawn_with((ReactAgent::new("job", "").ask("go"),));
     db.save(app.world()).await.unwrap();
-    rusqlite::Connection::open(&path)
+    xihe_sqlite::Store::open(&path)
         .unwrap()
-        .execute_batch(
-            "CREATE TRIGGER deny BEFORE INSERT ON xihe_effects
-         BEGIN SELECT RAISE(ABORT, 'blocked intent'); END;",
-        )
+        .deny_intent()
         .unwrap();
     app.add(ReactPlugin::default()).await.unwrap();
     app.run(1).await.unwrap();
@@ -942,12 +921,8 @@ async fn snapshot_and_intent_cleanup_commit_together() {
     db.save(app.world()).await.unwrap();
     app.run(2).await.unwrap();
     assert_eq!(calls.load(SeqCst), 1);
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TRIGGER reject_cleanup BEFORE DELETE ON xihe_effects
-        BEGIN SELECT RAISE(ABORT, 'keep old snapshot'); END;",
-    )
-    .unwrap();
+    let conn = xihe_sqlite::Store::open(&path).unwrap();
+    conn.reject_cleanup().unwrap();
     assert!(db.save(app.world()).await.is_err());
     let mut old = World::new();
     let id = SqliteCheckpoint::open(&path, "run")
@@ -959,7 +934,7 @@ async fn snapshot_and_intent_cleanup_commit_together() {
         old.get::<ReactAgent>(id).unwrap().status(),
         AgentStatus::Failed
     );
-    conn.execute_batch("DROP TRIGGER reject_cleanup;").unwrap();
+    conn.allow_cleanup().unwrap();
     db.save(app.world()).await.unwrap();
     let mut current = World::new();
     let id = db.restore(&mut current).await.unwrap()["job"];
@@ -1028,23 +1003,14 @@ async fn automatic_checkpoint_writes_one_snapshot_for_a_batch_with_a_baseline() 
     app.world_mut()
         .spawn_with((ReactAgent::new("job", "").ask("go"),));
     db.save(app.world()).await.unwrap();
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE audit(kind TEXT);
-         CREATE TRIGGER full_save AFTER UPDATE ON xihe_checkpoints
-         BEGIN INSERT INTO audit VALUES ('full'); END;
-         CREATE TRIGGER marker BEFORE INSERT ON xihe_effects
-         BEGIN INSERT INTO audit VALUES ('marker'); END;",
-    )
-    .unwrap();
+    let conn = xihe_sqlite::Store::open(&path).unwrap();
+    conn.audit_writes().unwrap();
     app.add(ReactPlugin::new(1)).await.unwrap();
     app.add_system(SystemSpec::new("checkpoint", db));
     app.run(1).await.unwrap();
     assert_eq!(calls.load(SeqCst), 8);
     let events = conn
-        .prepare("SELECT kind FROM audit ORDER BY rowid")
-        .unwrap()
-        .query_map([], |r| r.get::<_, String>(0))
+        .audit_log([], |r| r.get::<String>(0))
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
@@ -1228,10 +1194,8 @@ async fn old_graph_checkpoints_without_task_ids_neither_recycle_nor_redispatch()
         .add_system(SystemSpec::new("graph", GraphDriver));
     app.run(1).await.unwrap();
     db.save(app.world()).await.unwrap();
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    let bytes: Vec<u8> = conn
-        .query_row("SELECT payload FROM xihe_checkpoints", [], |r| r.get(0))
-        .unwrap();
+    let conn = xihe_sqlite::Store::open(&path).unwrap();
+    let bytes: Vec<u8> = conn.graph_payload([], |r| r.get(0)).unwrap();
     let mut snapshot: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     for entry in snapshot["agents"].as_array_mut().unwrap() {
         let agent = entry["agent"].as_object_mut().unwrap();
@@ -1241,11 +1205,8 @@ async fn old_graph_checkpoints_without_task_ids_neither_recycle_nor_redispatch()
     let job = snapshot["graph"]["nodes"]["job"].as_object_mut().unwrap();
     job.remove("assigned_task");
     job.remove("checked");
-    conn.execute(
-        "UPDATE xihe_checkpoints SET payload=?1",
-        [serde_json::to_vec(&snapshot).unwrap()],
-    )
-    .unwrap();
+    conn.patch_graph(xihe_sqlite::params![serde_json::to_vec(&snapshot).unwrap()])
+        .unwrap();
     let mut restored = App::new();
     let calls = Arc::new(AtomicUsize::new(0));
     let model = MockProvider::tool_then_answer("read", json!({}), "unexpected");
@@ -1294,11 +1255,8 @@ async fn old_graph_checkpoints_without_task_ids_neither_recycle_nor_redispatch()
             entry["entity"] = json!(replacement);
         }
     }
-    conn.execute(
-        "UPDATE xihe_checkpoints SET payload=?1",
-        [serde_json::to_vec(&snapshot).unwrap()],
-    )
-    .unwrap();
+    conn.patch_legacy(xihe_sqlite::params![serde_json::to_vec(&snapshot).unwrap()])
+        .unwrap();
     let mut world = World::new();
     let id = db.restore(&mut world).await.unwrap()["child/job"];
     assert_eq!(
@@ -1826,15 +1784,8 @@ async fn protected_payload_survives_reopen_and_rejects_wrong_key_and_slot() {
     let mut w = World::new();
     w.spawn_with((ReactAgent::new("reader", "secret instruction").ask("private message"),));
     db.save(&w).await.unwrap();
-    let raw = rusqlite::Connection::open(&path).unwrap();
-    let bytes = || {
-        raw.query_row(
-            "SELECT payload FROM xihe_checkpoints WHERE slot='one'",
-            [],
-            |r| r.get::<_, Vec<u8>>(0),
-        )
-        .unwrap()
-    };
+    let raw = xihe_sqlite::Store::open(&path).unwrap();
+    let bytes = || raw.protected_bytes([], |r| r.get::<Vec<u8>>(0)).unwrap();
     let before = bytes();
     assert!(!String::from_utf8_lossy(&before).contains("private message"));
     db.save(&w).await.unwrap();
@@ -1849,7 +1800,7 @@ async fn protected_payload_survives_reopen_and_rejects_wrong_key_and_slot() {
             .await
             .is_err()
     );
-    raw.execute("INSERT INTO xihe_checkpoints SELECT 'two',version,payload FROM xihe_checkpoints WHERE slot='one'",[]).unwrap();
+    raw.copy_slot([]).unwrap();
     assert!(open("two", 1).restore(&mut restored).await.is_err());
     assert!(
         open("one", 1)
@@ -1860,7 +1811,6 @@ async fn protected_payload_survives_reopen_and_rejects_wrong_key_and_slot() {
     );
     let mut tampered = bytes();
     *tampered.last_mut().unwrap() ^= 1;
-    raw.execute("UPDATE xihe_checkpoints SET payload=?1", [tampered])
-        .unwrap();
+    raw.patch_protected(xihe_sqlite::params![tampered]).unwrap();
     assert!(open("one", 1).restore(&mut World::new()).await.is_err());
 }

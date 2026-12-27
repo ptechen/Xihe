@@ -1,6 +1,5 @@
 //! 直接调用公开 Rust API。仅使用本地临时库和脚本化模型。
 #![cfg(feature = "host")]
-use rusqlite::Connection;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -17,6 +16,7 @@ use xihe_ecs_agent::{
     agent_learning::ModelPrice,
     agent_llm::{GenerationRequest, GenerationResponse, LlmError, Provider, TokenUsage},
 };
+use xihe_sqlite::Store;
 
 fn route(name: &str, model: impl Provider) -> ModelRoute {
     ModelRoute {
@@ -200,11 +200,8 @@ async fn no_question_reuse_late_promotion_or_unreviewed_rollback() -> Result<()>
     assert_eq!(applied.prompt, "check\nagain");
     s.observe(applied, false)?;
     assert_eq!(s.apply("after")?.prompt, "after");
-    let db = Connection::open(dir.path().join("strategies.db"))?;
-    assert_eq!(
-        db.query_row("SELECT outcome FROM trials", [], |r| r.get::<_, String>(0))?,
-        "rollback"
-    );
+    let db = Store::open(dir.path().join("strategies.db"))?;
+    assert_eq!(db.trial_outcome([], |r| r.get::<String>(0))?, "rollback");
     assert!(StrategySearch::open(dir.path(), vec!["other".into()], policy()).is_err());
     Ok(())
 }
@@ -444,12 +441,8 @@ async fn disagreement_pause_and_incomplete_practice_do_not_publish_or_score() ->
         s.tick(&never, extract, &check, None).await?,
         StudyOutcome::Idle
     );
-    let db = Connection::open(dir.path().join("study.db"))?;
-    assert_eq!(
-        db.query_row("SELECT sum(misses)+count(answer) FROM agenda", [], |r| r
-            .get::<_, u64>(0))?,
-        0
-    );
+    let db = Store::open(dir.path().join("study.db"))?;
+    assert_eq!(db.study_score([], |r| r.get::<u64>(0))?, 0);
     Ok(())
 }
 

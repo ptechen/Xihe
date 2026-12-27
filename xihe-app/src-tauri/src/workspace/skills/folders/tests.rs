@@ -129,6 +129,7 @@ async fn migration_is_once_only_and_markers_win_over_legacy_switches() {
     );
     let root = host.root.clone();
     drop(host);
+    Workspace::stage_legacy(&root);
     fs::write(
         root.join("library.json"),
         serde_json::to_vec(&legacy).unwrap(),
@@ -143,8 +144,7 @@ async fn migration_is_once_only_and_markers_win_over_legacy_switches() {
         reference(&second).unwrap().disabled_skills,
         BTreeSet::from(["two".into()])
     );
-    let stored: Value =
-        serde_json::from_slice(&fs::read(root.join("library.json")).unwrap()).unwrap();
+    let stored: Value = host.persisted();
     assert!(stored["agents"][0]["bindings"].is_null());
     assert!(!stored["extension_grants"].to_string().contains("disabled"));
     assert_eq!(snapshot(&host).skill_menu["main"][0].name, "one");
@@ -276,8 +276,8 @@ async fn failed_store_rolls_back_reference_and_marker() {
     host.dispatch(toggle(&addon.id, true)).await.unwrap();
     let dir = host.root.join("agents/main/skills/one");
     let source = fs::read(dir.join(SOURCE)).unwrap();
-    let manifest = host.root.join("library.json");
-    fs::rename(&manifest, host.root.join("saved.json")).unwrap();
+    let manifest = host.root.join("library.sqlite");
+    fs::rename(&manifest, host.root.join("saved.sqlite")).unwrap();
     fs::create_dir(manifest).unwrap();
     for forget in [false, true] {
         assert!(

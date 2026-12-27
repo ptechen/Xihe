@@ -150,6 +150,7 @@ async fn chain_forwards_only_data_resets_files_and_stops_on_tool_errors() {
     .await;
     host.dispatch(toggle(&missing.id, true)).await.unwrap();
     let send = |text: &str| Request::Send {
+        mode: Default::default(),
         agent: "main".into(),
         room: String::new(),
         text: text.into(),

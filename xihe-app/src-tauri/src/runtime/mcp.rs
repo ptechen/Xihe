@@ -1,97 +1,26 @@
+use super::approval::{Operation, Permit};
 use super::*;
+use crate::workspace::FileDecision;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use uuid::Uuid;
 use xihe_ecs_agent::agent_llm::ToolCall;
 
-/// A decision is single-use and scoped to a running room. Keep the arguments
-/// out of the persisted turn, even if the task is cancelled during approval.
-#[derive(Clone, Default)]
-pub(super) struct Gate(Arc<Mutex<Option<Pending>>>);
-struct Pending {
-    id: String,
-    reply: oneshot::Sender<bool>,
-}
-
-impl Session {
-    pub(crate) fn decide(&self, id: &str, allow: bool) -> Result<()> {
-        let mut pending = self.gate.0.lock().unwrap();
-        if pending.as_ref().is_none_or(|p| p.id != id) {
-            return Err("审批已失效".into());
-        }
-        pending
-            .take()
-            .unwrap()
-            .reply
-            .send(allow)
-            .map_err(|_| "请求已结束".into())
-    }
-}
-
 impl Job {
-    async fn approve(&self, label: &str, call: &ToolCall) -> std::result::Result<(), ToolState> {
-        self.await_approval(label, call, std::time::Duration::from_secs(90))
-            .await
-    }
-
-    async fn await_approval(
-        &self,
-        label: &str,
-        call: &ToolCall,
-        timeout: std::time::Duration,
-    ) -> std::result::Result<(), ToolState> {
-        let arguments = call.arguments.to_string();
-        if arguments.len() > 32000 {
-            return Err(ToolState::Refused);
-        }
-        self.confirm(label, &call.name, arguments, timeout).await
-    }
-
-    async fn confirm(
-        &self,
-        label: &str,
-        tool: &str,
-        arguments: String,
-        timeout: std::time::Duration,
-    ) -> std::result::Result<(), ToolState> {
-        if !self.interactive {
-            return Err(ToolState::Unavailable);
-        }
-        let id = Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-        *self.gate.0.lock().unwrap() = Some(Pending {
-            id: id.clone(),
-            reply: tx,
-        });
-        self.progress.lock().unwrap().approval = Some(ToolApproval {
-            id,
-            name: label.into(),
-            arguments,
-        });
-        let decision = match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(true)) => Ok(()),
-            Ok(Ok(false)) => Err(ToolState::Refused),
-            Ok(Err(_)) => Err(ToolState::Cancelled),
-            Err(_) => Err(ToolState::Expired),
-        };
-        self.gate.0.lock().unwrap().take();
-        let mut turn = self.progress.lock().unwrap();
-        turn.approval = None;
-        turn.trace.push(RunEvent::Approval {
-            name: tool.into(),
-            allowed: decision.is_ok(),
-        });
-        decision
-    }
-
     async fn authorize(
         &self,
         tools: &Toolbox,
         call: &ToolCall,
-    ) -> std::result::Result<(), ToolState> {
+    ) -> std::result::Result<Permit, ToolState> {
         if !tools.descriptors.iter().any(|t| t.name == call.name)
             || call.raw_arguments.as_ref().is_some_and(|raw| {
                 serde_json::from_str::<Value>(raw).ok().as_ref() != Some(&call.arguments)
             })
+        {
+            return Err(ToolState::Refused);
+        }
+        if self.mode == PermissionMode::Plan
+            && !tools.local_tools.contains_key(&call.name)
+            && !tools.agent_tools.contains_key(&call.name)
+            && call.name != "read_skill_file"
         {
             return Err(ToolState::Refused);
         }
@@ -106,11 +35,11 @@ impl Job {
                     .ok_or(ToolState::Unavailable)?
             );
             let preview = ToolCall::new(&call.id, &call.name, json!({"脚本":script}));
-            let decision = self.approve(&label, &preview).await;
+            let decision = self.approve(Operation::Script, &label, &preview).await;
             self.progress.lock().unwrap().skill_log.push(format!(
                 "{label} · {}",
                 if decision.is_ok() {
-                    "已批准一次"
+                    "已批准"
                 } else {
                     "未批准"
                 }
@@ -118,18 +47,34 @@ impl Job {
             return decision;
         }
         let Some(route) = tools.route(&call.name) else {
-            return Ok(());
+            // File operations are checked against their own grants below.
+            if self.manual.is_some()
+                && !tools.local_tools.contains_key(&call.name)
+                && !tools.agent_tools.contains_key(&call.name)
+                && !tools.is_builtin_read(call)
+            {
+                return self.approve(Operation::Tool, &call.name, call).await;
+            }
+            return Ok(Permit::Once);
         };
-        if !route.automatic
-            && let Err(reason) = self.approve(&route.label, call).await
-        {
-            self.progress
-                .lock()
-                .unwrap()
-                .mcp_log
-                .push(format!("{} · 未批准", route.label));
-            return Err(reason);
-        }
+        let ask = if self.manual.is_some() {
+            !route.read_only
+        } else {
+            !route.automatic
+        };
+        let permit = if ask {
+            self.approve(Operation::Tool, &route.label, call)
+                .await
+                .inspect_err(|_| {
+                    self.progress
+                        .lock()
+                        .unwrap()
+                        .mcp_log
+                        .push(format!("{} · 未批准", route.label));
+                })?
+        } else {
+            Permit::Once
+        };
         match route
             .client
             .check_idle(std::time::Duration::from_secs(30))
@@ -150,7 +95,7 @@ impl Job {
                 return Err(ToolState::Disconnected);
             }
         }
-        Ok(())
+        Ok(permit)
     }
 
     async fn dispatch_tool(&self, tools: &Toolbox, call: &ToolCall) -> Result<Value> {
@@ -229,6 +174,91 @@ impl Invocation {
     }
 }
 
+impl ToolLog {
+    fn begin(&self, name: &str) {
+        let mut turn = self.turn.lock().unwrap();
+        if let Some(index) = self.branch {
+            turn.consulted[index].tools.push(name.to_owned());
+        } else {
+            turn.tools.push(name.to_owned());
+        }
+        turn.trace.push(RunEvent::Tool {
+            branch: self.branch,
+            name: name.to_owned(),
+            state: ToolState::Waiting,
+            reused_approval: false,
+            issue: None,
+        });
+    }
+
+    // Calls are serial within a branch. Other branches may move their
+    // completed entries to the end of the log while this call is awaiting I/O.
+    fn active(&self, turn: &Turn) -> usize {
+        turn.trace
+            .iter()
+            .rposition(|event| {
+                matches!(event,
+                    RunEvent::Tool { branch, state: ToolState::Waiting | ToolState::Running, .. }
+                        if *branch == self.branch
+                )
+            })
+            .expect("a tool must begin before its state changes")
+    }
+
+    fn running(&self, reused: bool) {
+        let mut turn = self.turn.lock().unwrap();
+        let index = self.active(&turn);
+        if let RunEvent::Tool {
+            state,
+            reused_approval,
+            ..
+        } = &mut turn.trace[index]
+        {
+            *state = ToolState::Running;
+            *reused_approval = reused;
+        }
+    }
+
+    fn finish(&self, result: ToolState, issue: Option<FileIssue>) {
+        let mut turn = self.turn.lock().unwrap();
+        let index = self.active(&turn);
+        let mut event = turn.trace.remove(index);
+        if let RunEvent::Tool {
+            state,
+            issue: reason,
+            ..
+        } = &mut event
+        {
+            *state = result;
+            *reason = issue;
+        }
+        turn.trace.push(event);
+    }
+}
+
+impl Turn {
+    // Stopping a single contributor must leave its siblings' requests alone.
+    // Only a cancelled leader prompt counts against the leader's learning task.
+    pub(super) fn interrupt_tools(&mut self, only: Option<usize>) -> bool {
+        let mut leader_denied = false;
+        for event in &mut self.trace {
+            if let RunEvent::Tool { state, branch, .. } = event
+                && (only.is_none() || only == *branch)
+            {
+                match state {
+                    ToolState::Waiting => {
+                        *state = ToolState::Cancelled;
+                        leader_denied |= branch.is_none();
+                    }
+                    ToolState::Running => *state = ToolState::Unknown,
+                    _ => {}
+                }
+            }
+        }
+        leader_denied
+    }
+}
+
 impl Job {
     pub(super) async fn invoke_one(
         &mut self,
@@ -239,65 +269,71 @@ impl Job {
         self.invoked
             .store(true, std::sync::atomic::Ordering::Relaxed);
         steps.budget.record_call()?;
-        let index = {
-            let mut turn = self.progress.lock().unwrap();
-            turn.tools.push(call.name.clone());
-            turn.trace.push(RunEvent::Tool {
-                name: call.name.clone(),
-                state: ToolState::Waiting,
-                issue: None,
-            });
-            turn.trace.len() - 1
-        };
-        let update = |next| {
-            let mut turn = self.progress.lock().unwrap();
-            if let RunEvent::Tool { state, .. } = &mut turn.trace[index] {
-                *state = next;
-            }
-        };
+        self.tool_log.begin(&call.name);
         let files = self
             .file_tools
             .as_ref()
             .zip(tools.local_tools.get(&call.name));
-        let needs_approval = files.is_some_and(|(access, name)| access.needs_approval(name, call));
-        let authorization = match self.authorize(tools, call).await {
-            Ok(()) if needs_approval => {
+        let decision = files.map(|(access, name)| access.permission(name, call));
+        let mut file_approval = None;
+        let authorization = match (self.authorize(tools, call).await, files) {
+            (Ok(_), _) if decision == Some(FileDecision::Deny) => Err(ToolState::Refused),
+            (Ok(_), Some((access, name)))
+                if decision == Some(FileDecision::Ask)
+                    || (self.manual.is_some() && !FileTools::is_read(name)) =>
+            {
                 let label = format!("文件操作 · {}", call.name);
-                self.approve(&label, call).await
+                match access.approval_scope(name, &call.arguments) {
+                    Ok(scope) => {
+                        let bound = file_approval.insert(scope);
+                        self.approve(Operation::File(bound), &label, call).await
+                    }
+                    Err(_) => Err(ToolState::Unavailable),
+                }
             }
-            other => other,
+            (other, _) => other,
         };
         let mut issue = None;
         let result = match (authorization, files) {
             (Err(state), _) => Invocation::blocked(state),
-            (Ok(()), Some((access, name))) => {
-                update(ToolState::Running);
-                Invocation::executed(access.execute(name, call, needs_approval).map_err(|error| {
-                    issue = error.issue;
-                    error.message
-                }))
+            (Ok(permit), Some((access, name))) => {
+                self.tool_log.running(authorization == Ok(Permit::Reused));
+                Invocation::executed(
+                    access
+                        .execute(name, call, file_approval.as_ref())
+                        .map(|out| {
+                            if permit != Permit::Once
+                                && let Some(id) = out.created_agent
+                            {
+                                self.remember_created_agent(access, &id);
+                            }
+                            out.payload
+                        })
+                        .map_err(|error| {
+                            issue = error.issue;
+                            error.message
+                        }),
+                )
             }
-            (Ok(()), None) => {
-                update(ToolState::Running);
-                Invocation::executed(self.dispatch_tool(tools, call).await)
+            (Ok(_), None) => {
+                self.tool_log.running(authorization == Ok(Permit::Reused));
+                if let Some(&tool) = tools.agent_tools.get(&call.name) {
+                    self.invoke_agent(tool, call)
+                        .await
+                        .unwrap_or_else(|e| Invocation::executed(Err(e)))
+                } else {
+                    Invocation::executed(self.dispatch_tool(tools, call).await)
+                }
             }
         };
-        {
-            let mut turn = self.progress.lock().unwrap();
-            turn.trace.remove(index);
-            turn.trace.push(RunEvent::Tool {
-                name: call.name.clone(),
-                state: result.state,
-                issue,
-            });
-        }
+        self.tool_log.finish(result.state, issue);
         steps.tool_error |= result.failed();
         if let Some(task) = &mut self.learning {
             match result.state {
                 ToolState::Completed | ToolState::Failed => {
                     task.record_tool(&call.name, !result.failed())
                 }
-                ToolState::Disconnected => {}
+                ToolState::Disconnected | ToolState::Interrupted | ToolState::Skipped => {}
                 _ => task.record_denial(),
             }
         }
@@ -387,34 +423,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn unavailable_and_expired_approvals_never_dispatch() {
-        let root = tempfile::tempdir().unwrap();
-        let (session, mut job) = Session::create(
-            Agent::default(),
-            Model::default(),
-            None,
-            vec![],
-            History::default(),
-            String::new(),
-            Market::new(root.path().to_owned()),
-        );
-        let call = ToolCall::new("id", "test", json!({}));
-        job.interactive = false;
-        assert_eq!(
-            job.approve("test", &call).await,
-            Err(ToolState::Unavailable)
-        );
-        assert!(session.progress.lock().unwrap().approval.is_none());
-        job.interactive = true;
-        let decision = job
-            .await_approval("test", &call, std::time::Duration::ZERO)
-            .await;
-        assert_eq!(decision, Err(ToolState::Expired));
-        assert!(session.gate.0.lock().unwrap().is_none());
-        assert!(session.progress.lock().unwrap().approval.is_none());
-    }
-
     #[test]
     fn media_is_local_and_resource_links_are_inert() {
         let mut turn = Turn::default();
@@ -431,24 +439,5 @@ mod tests {
         assert!(!data.to_string().contains("=="));
         assert_eq!(data["content"][0]["text"], "hello");
         assert_eq!(data["content"][4]["uri"], "https://example.invalid/doc");
-    }
-
-    #[tokio::test]
-    async fn decisions_are_bound_to_one_pending_call() {
-        let (tx, rx) = oneshot::channel();
-        let session = Session {
-            branches: Default::default(),
-            gate: Gate::default(),
-            progress: Default::default(),
-            cancel: None,
-        };
-        *session.gate.0.lock().unwrap() = Some(Pending {
-            id: "first".into(),
-            reply: tx,
-        });
-        assert!(session.decide("old", true).is_err());
-        session.decide("first", false).unwrap();
-        assert!(!rx.await.unwrap());
-        assert!(session.decide("first", true).is_err());
     }
 }

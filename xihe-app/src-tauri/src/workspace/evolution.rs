@@ -73,6 +73,7 @@ impl Workspace {
         review: Review,
     ) -> Result<Option<(Arc<Worker>, Value)>> {
         let mut s = self.lock()?;
+        self.hydrate(&mut s, room)?;
         let (_, turn) = s.turn(room, index)?;
         let Some(origin) = turn.evolution.as_ref().filter(|e| e.release.is_some()) else {
             return Ok(None);
@@ -147,15 +148,15 @@ impl Workspace {
         let reset = new.is_none();
         {
             let mut s = self.lock()?;
-            let mut data = s.saved.data.clone();
+            let mut configs = s.saved.data.evolution.clone();
             if let Some(config) = new {
-                data.evolution.insert(id.into(), config);
+                configs.insert(id.into(), config);
             } else {
-                data.evolution.remove(id);
+                configs.remove(id);
             }
-            let previous = std::mem::replace(&mut s.saved.data, data);
+            let previous = std::mem::replace(&mut s.saved.data.evolution, configs);
             if let Err(e) = self.store(&s.saved) {
-                s.saved.data = previous;
+                s.saved.data.evolution = previous;
                 return Err(e);
             }
             if let Some(worker) = worker {
@@ -201,7 +202,10 @@ impl Workspace {
                 Import { jsonl } if jsonl.len() <= 4 * 1024 * 1024 => {
                     json!({"op":"import","jsonl":jsonl.as_str().examples()?})
                 }
-                Capture { room, index } => s.sample(id, room, *index)?,
+                Capture { room, index } => {
+                    self.hydrate(&mut s, room)?;
+                    s.sample(id, room, *index)?
+                }
                 Refresh => json!({"op":"status"}),
                 Rollback => json!({"op":"rollback"}),
                 _ => return Err("请检查操作，单次导入限 4 MB".into()),
@@ -221,7 +225,20 @@ impl Workspace {
                 .and_then(|t| t.evolution.as_mut())
             {
                 source.submitted = true;
-                self.store(&s.saved)?;
+                if let Err(e) = self.persist(&s.saved, None, Some((&room, index)), None) {
+                    if let Some(v) = s
+                        .saved
+                        .data
+                        .rooms
+                        .iter_mut()
+                        .find(|r| r.id == room)
+                        .and_then(|r| r.turns.get_mut(index))
+                        .and_then(|t| t.evolution.as_mut())
+                    {
+                        v.submitted = false;
+                    }
+                    return Err(e);
+                }
             }
         }
         Ok(())

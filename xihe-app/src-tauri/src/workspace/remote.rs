@@ -1,8 +1,9 @@
 //! Remote commands are handled outside the model. Every grant has a private task and learning scope.
+
 use super::board::BoardPermissions;
 use super::*;
-use rusqlite::{OptionalExtension, params};
 use xihe_ecs_agent::agent_host::desk::{self, RemoteTasks, TaskOutput};
+use xihe_sqlite::{OptionalExtension, params};
 
 const HELP: &str = "Xihe · 飞书可回复自己的 UTF-8 文本附件并发送 /file 任务描述（需作业授权，限 64 KiB） · /task 任务描述（换行附资料） · /jobs · /status ID · /result ID 页码 · /approve、/deny、/accept、/reject、/resume、/cancel ID 版本号";
 pub(super) fn command(text: &str) -> bool {
@@ -194,50 +195,21 @@ impl Workspace {
             .data
             .approved_profile(&self.market, &a.id, &a.model, kind)?;
         let token = Uuid::new_v4().to_string();
-        self.query(|db| {
-            let tx = db.unchecked_transaction()?;
-            tx.execute(
-                "INSERT INTO grants VALUES(?,?,?,?)",
-                params![target.route, token, a.id, a.model],
-            )?;
-            tx.execute(
-                "INSERT INTO permissions VALUES(?,?,?)",
-                params![token, kind, profile],
-            )?;
-            tx.commit()
-        })?;
+        self.mail()?
+            .authorize_route(&target.route, &token, &a.id, &a.model, kind, &profile)?;
         self.changed();
         Ok(())
     }
     pub(super) fn revoke_route(&self, route: &str) -> Result<()> {
-        self.query(|db| {
-            let tx = db.unchecked_transaction()?;
-            tx.execute(
-                "DELETE FROM outbox WHERE route=?1 AND status!='sent' AND (task IN(SELECT
-                task FROM origins WHERE route=?1) OR task='')",
-                [route],
-            )?;
-            tx.execute(
-                "DELETE FROM permissions WHERE token IN (SELECT token FROM grants WHERE route=?)",
-                [route],
-            )?;
-            tx.execute("DELETE FROM grants WHERE route=?", [route])?;
-            tx.execute("DELETE FROM origins WHERE route=?", [route])?;
-            tx.execute("DELETE FROM followups WHERE route=?", [route])?;
-            tx.commit()
-        })?;
+        self.mail()?.revoke_route(route)?;
         self.changed();
         Ok(())
     }
     fn remote_board(&self, s: &mut State, route: &str) -> Result<(desk::Desk, Uuid)> {
-        let found: Option<(String, String, String)> = self.query(|db| {
-            db.query_row(
-                "SELECT token,agent,model FROM grants WHERE route=?",
-                [route],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-        })?;
+        let found: Option<(String, String, String)> = self
+            .mail()?
+            .channel_binding(xihe_sqlite::params![route])
+            .optional()?;
         let (token, agent, model) = found.ok_or("请先在电脑端授权远程任务")?;
         if !route.starts_with("hook:")
             && !route.starts_with("device:")
@@ -265,15 +237,12 @@ impl Workspace {
         let listing = req.action == "jobs";
         let page = req.count;
         if is_chat {
-            let authorized: bool = self.query(|db| {
-                db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM context c JOIN grants g USING(route) WHERE
-                route=?1 AND c.event=?2 AND c.authority=g.token AND (?3 OR EXISTS(SELECT 1
-                FROM origins o WHERE o.task=?4 AND o.route=?1 AND o.topic=c.topic)))",
-                    params![route, event, submitting || listing, req.key],
-                    |r| r.get(0),
-                )
-            })?;
+            let authorized: bool = self.mail()?.context_exists(params![
+                route,
+                event,
+                submitting || listing,
+                req.key
+            ])?;
             if !authorized {
                 return Err("请先在电脑授权，并在原会话或话题操作".into());
             }
@@ -287,14 +256,10 @@ impl Workspace {
         })?;
         if listing {
             let tasks = if is_chat {
-                let ids = self.query(|db| {
-                    db.prepare(
-                        "SELECT o.task FROM origins o JOIN context c USING(route,topic)
-                         WHERE c.route=? AND c.event=? ORDER BY o.rowid DESC LIMIT 10",
-                    )?
-                    .query_map(params![route, event], |r| r.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-                })?;
+                let ids = self
+                    .mail()?
+                    .original_task(params![route, event])?
+                    .collect::<xihe_sqlite::Result<Vec<_>>>()?;
                 board.remote_states(token, &ids)
             } else {
                 board.recent_remote(token)
@@ -311,13 +276,9 @@ impl Workspace {
                 lines.join("\n")
             });
         }
-        let profile: String = self.query(|db| {
-            db.query_row(
-                "SELECT coalesce((SELECT profile FROM permissions WHERE token=?),'default')",
-                [token.to_string()],
-                |r| r.get(0),
-            )
-        })?;
+        let profile: String = self
+            .mail()?
+            .channel_profile(xihe_sqlite::params![token.to_string()])?;
         let row = board.remote_profile(token, req, &profile).map_err(|e| {
             if e.to_string() == "unknown profile" {
                 return "工具配置已改变，请在电脑重新授权";
@@ -346,13 +307,8 @@ impl Workspace {
         }
         let notice = Notice::new(row)?;
         if submitting && is_chat {
-            self.query(|db| {
-                db.execute(
-                    "INSERT OR IGNORE INTO origins SELECT ?,route,event,topic FROM context WHERE
-                route=? AND event=?",
-                    params![notice.id, route, event],
-                )
-            })?;
+            self.mail()?
+                .record_origin(params![notice.id, route, event])?;
         }
         Ok(notice.body)
     }
@@ -376,33 +332,17 @@ impl Workspace {
     }
     pub(super) fn channel_notices(&self, c: &Channel) -> Result<()> {
         self.notices(&c.id, |n, token| {
-            self.query(|db| {
-                let tx = db.unchecked_transaction()?;
-                let id = n.key(token);
-                if n.state == "accepted" {
-                    tx.execute(
-                        "INSERT OR REPLACE INTO followups
-                        SELECT route,topic,?,? FROM origins WHERE task=? AND route=?",
-                        params![
-                            n.question,
-                            n.body.chars().take(1900).collect::<String>(),
-                            n.id,
-                            c.id
-                        ],
-                    )?;
-                }
-                tx.execute(
-                    "INSERT OR IGNORE INTO outbox(id,route,task,service,body,status,created)
-                VALUES(?,?,?,?,?,'queued',?)",
-                    params![id, c.id, n.id, c.info.service, n.body, jobs::now()],
-                )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO replies(id,reply) SELECT ?,event FROM origins WHERE
-                task=? AND route=? AND topic!=''",
-                    params![id, n.id, c.id],
-                )?;
-                tx.commit()
-            })?;
+            let answer =
+                (n.state == "accepted").then(|| n.body.chars().take(1900).collect::<String>());
+            self.mail()?.queue_notice(
+                &n.key(token),
+                &c.id,
+                &n.id,
+                &c.info.service,
+                &n.body,
+                jobs::now(),
+                answer.as_deref().map(|v| (n.question.as_str(), v)),
+            )?;
             self.changed();
             Ok(())
         })
@@ -444,17 +384,14 @@ mod tests {
         )
         .unwrap();
         let token: String = ws
-            .query(|db| {
-                db.query_row("SELECT token FROM grants WHERE route=?", [&c.id], |r| {
-                    r.get(0)
-                })
-            })
+            .mail()
+            .unwrap()
+            .grant_token(xihe_sqlite::params![&c.id], |r| r.get(0))
             .unwrap();
         ws.board(&model, BoardAction::List).unwrap();
         ws.lock().unwrap().boards.clear();
-        let db =
-            rusqlite::Connection::open(ws.board_root().unwrap().join(format!("{model}.sqlite")))
-                .unwrap();
+        let db = xihe_sqlite::Store::open(ws.board_root().unwrap().join(format!("{model}.sqlite")))
+            .unwrap();
         let key = format!("{:032x}", 0);
         let detail = json!({"artifact":" \n", "answer":"答".repeat(1400) + "结尾"});
         // The same topic may also contain a stale origin from a different grant.
@@ -466,18 +403,12 @@ mod tests {
                 "second"
             };
             let grant = if index == 51 { "stale" } else { &token };
-            db.execute(
-                "INSERT INTO tasks VALUES(?,1,?,'question','accepted',?,3)",
-                params![id, format!("remote/{grant}"), detail.to_string()],
-            )
-            .unwrap();
-            ws.query(|db| {
-                db.execute(
-                    "INSERT INTO origins VALUES(?,?,'submit',?)",
-                    params![id, c.id, topic],
-                )
-            })
-            .unwrap();
+            db.seed_task(params![id, format!("remote/{grant}"), detail.to_string()])
+                .unwrap();
+            ws.mail()
+                .unwrap()
+                .seed_origin(params![id, c.id, topic])
+                .unwrap();
         }
         drop(db);
         ws.receive(&c, "list", "/jobs", "first").unwrap();

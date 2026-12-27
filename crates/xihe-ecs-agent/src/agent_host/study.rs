@@ -2,7 +2,6 @@
 use super::{Result, Review, complete, database, fingerprint, generate, normalize, now};
 use crate::ChatClient;
 use reqwest::{Client, Url, redirect::Policy};
-use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -12,6 +11,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
+use xihe_sqlite::HostStore as _;
+use xihe_sqlite::{OptionalExtension, Store as SqliteStore, params};
 
 /// 宿主授权的公开问题，派生问题只能继承原访问范围。
 #[derive(Clone, Serialize, Deserialize)]
@@ -155,7 +156,7 @@ pub enum StudyOutcome {
     Scheduled,
 }
 struct Store {
-    db: Connection,
+    db: SqliteStore,
     topics: BTreeMap<String, Topic>,
     generation: u64,
 }
@@ -212,23 +213,19 @@ impl StudyLoop {
                 return Err("invalid topic, source independence or training grant".into());
             }
         }
-        let mut db = database(root.as_ref(), "study.db")?;
+        let db = database(root.as_ref(), "study.db")?;
+        db.init_study()?;
         let tx = db.transaction()?;
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS gaps(id TEXT,name TEXT,question TEXT,template TEXT,PRIMARY KEY(id,name));
-          CREATE TABLE IF NOT EXISTS campaigns(id TEXT PRIMARY KEY,used INTEGER,paused INTEGER);
-          CREATE TABLE IF NOT EXISTS revoked(id TEXT,name TEXT,PRIMARY KEY(id,name));
-          CREATE TABLE IF NOT EXISTS agenda(id TEXT,name TEXT,policy TEXT,misses INTEGER,due REAL,answer TEXT,evidence TEXT,expires REAL,PRIMARY KEY(id,name));")?;
-        tx.execute("INSERT OR IGNORE INTO campaigns VALUES(?,0,0)", [campaign])?;
+        tx.add_campaign(xihe_sqlite::params![campaign])?;
         let mut topics = templates.clone();
         if policy.max_discovered > 0 {
-            let mut stmt = tx.prepare("SELECT name,question,template FROM gaps WHERE id=?")?;
-            let mut rows = stmt.query([campaign])?;
-            while let Some(row) = rows.next()? {
+            let rows = tx.campaign_gaps(xihe_sqlite::params![campaign])?;
+            for row in rows {
                 let name: String = row.get(0)?;
                 if templates.contains_key(&name) {
                     return Err("reserved topic name".into());
                 }
-                if let Some(t) = templates.get(&row.get::<_, String>(2)?) {
+                if let Some(t) = templates.get(&row.get::<String>(2)?) {
                     topics.insert(
                         name,
                         Topic {
@@ -240,19 +237,13 @@ impl StudyLoop {
             }
         }
         let old = tx
-            .prepare("SELECT name FROM agenda WHERE id=?")?
-            .query_map([campaign], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .agenda_names(xihe_sqlite::params![campaign])?
+            .collect::<xihe_sqlite::Result<Vec<_>>>()?;
         for name in old.iter().filter(|k| !topics.contains_key(*k)) {
-            tx.execute(
-                "DELETE FROM agenda WHERE id=? AND name=?",
-                params![campaign, name],
-            )?;
+            tx.remove_agenda(params![campaign, name])?;
         }
         for (name, topic) in &topics {
-            tx.execute("INSERT INTO agenda VALUES(?,?,?,0,0,NULL,NULL,0)
-              ON CONFLICT(id,name) DO UPDATE SET policy=excluded.policy,misses=0,due=0,answer=NULL,evidence=NULL,expires=0
-              WHERE policy<>excluded.policy",params![campaign,name,fingerprint(&json!(topic),true)])?;
+            tx.add_agenda(params![campaign, name, fingerprint(&json!(topic), true)])?;
         }
         tx.commit()?;
         let study = Self {
@@ -280,21 +271,15 @@ impl StudyLoop {
         fingerprint(&json!([self.campaign, name]), true)
     }
     fn blocked(&self, s: &Store, name: &str, generation: u64) -> Result<bool> {
-        Ok(s.generation != generation
-            || s.db.query_row(
-                "SELECT paused OR EXISTS(SELECT 1 FROM revoked WHERE id=?1 AND name=?2)
-            FROM campaigns WHERE id=?1",
-                params![self.campaign, name],
-                |r| r.get::<_, bool>(0),
-            )?)
+        Ok(s.generation != generation || s.db.study_blocked(params![self.campaign, name])?)
     }
 
     /// 跨存储写入中断后可显式重试。重启时也会重放。
     pub fn sync_revocations(&self) -> Result<()> {
         if let Some(queue) = &self.queue {
             let s = self.lock()?;
-            let mut stmt = s.db.prepare("SELECT name FROM revoked WHERE id=?")?;
-            for name in stmt.query_map([&self.campaign], |r| r.get::<_, String>(0))? {
+
+            for name in s.db.revoked_names(xihe_sqlite::params![&self.campaign])? {
                 queue.revoke(&self.source(&name?))?;
             }
         }
@@ -326,11 +311,7 @@ impl StudyLoop {
             return Ok(Some(name));
         }
         let tx = s.db.transaction()?;
-        let count: u32 = tx.query_row(
-            "SELECT COUNT(*) FROM gaps WHERE id=?",
-            [&self.campaign],
-            |r| r.get(0),
-        )?;
+        let count: u32 = tx.gap_count(xihe_sqlite::params![&self.campaign])?;
         if count >= self.policy.max_discovered.min(self.policy.budget) {
             return Ok(None);
         }
@@ -338,30 +319,24 @@ impl StudyLoop {
             question: public.into(),
             ..t.clone()
         };
-        tx.execute(
-            "INSERT INTO gaps VALUES(?,?,?,?)",
-            params![self.campaign, name, public, template],
-        )?;
-        tx.execute(
-            "INSERT INTO agenda VALUES(?,?,?,1,0,NULL,NULL,0)",
-            params![self.campaign, name, fingerprint(&json!(topic), true)],
-        )?;
+        tx.add_gap(params![self.campaign, name, public, template])?;
+        tx.add_practice(params![
+            self.campaign,
+            name,
+            fingerprint(&json!(topic), true)
+        ])?;
         tx.commit()?;
         s.topics.insert(name.clone(), topic);
         Ok(Some(name))
     }
 
     fn record(&self, s: &Store, name: &str, accepted: bool) -> Result<()> {
-        if s.db.execute(
-            "UPDATE agenda SET misses=CASE WHEN ?1 THEN 0 ELSE misses+1 END,
-            due=CASE WHEN ?1 THEN due ELSE min(due,?2) END WHERE id=?3 AND name=?4",
-            params![
-                accepted,
-                now()? + u64::from(self.policy.cooldown),
-                self.campaign,
-                name
-            ],
-        )? != 1
+        if s.db.record_practice(params![
+            accepted,
+            now()? + u64::from(self.policy.cooldown),
+            self.campaign,
+            name
+        ])? != 1
         {
             return Err("unknown topic".into());
         }
@@ -375,8 +350,11 @@ impl StudyLoop {
             let Some(t) = s.topics.get(name) else {
                 return Ok(None);
             };
-            let data=s.db.query_row("SELECT answer,evidence,expires FROM agenda WHERE id=? AND name=? AND answer IS NOT NULL AND expires>?",
-                params![self.campaign,name,now()?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?))).optional()?;
+            let data =
+                s.db.recall_answer(params![self.campaign, name, now()?], |r| {
+                    Ok((r.get::<String>(0)?, r.get::<String>(1)?, r.get::<f64>(2)?))
+                })
+                .optional()?;
             let Some((answer, sources, expires)) = data else {
                 return Ok(None);
             };
@@ -397,35 +375,24 @@ impl StudyLoop {
     }
 
     fn reserve(&self) -> Result<Option<(String, Topic, u64)>> {
-        let mut s = self.lock()?;
+        let s = self.lock()?;
         let time = now()?;
         let tx = s.db.transaction()?;
-        tx.execute("UPDATE agenda SET answer=NULL,evidence=NULL,expires=0 WHERE id=? AND expires<=? AND answer IS NOT NULL",params![self.campaign,time])?;
-        let next = tx
-            .query_row(
-                "SELECT name FROM agenda a WHERE id=? AND due<=?
-          AND NOT EXISTS(SELECT 1 FROM revoked r WHERE r.id=a.id AND r.name=a.name)
-          ORDER BY misses DESC,due,name LIMIT 1",
-                params![self.campaign, time],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?;
+        tx.expire_answers(params![self.campaign, time])?;
+        let next = tx.due_practice(params![self.campaign, time]).optional()?;
         let Some(name) = next else {
             tx.commit()?;
             return Ok(None);
         };
-        if tx.execute(
-            "UPDATE campaigns SET used=used+1 WHERE id=? AND paused=0 AND used<?",
-            params![self.campaign, self.policy.budget],
-        )? != 1
-        {
+        if tx.use_budget(params![self.campaign, self.policy.budget])? != 1 {
             tx.commit()?;
             return Ok(None);
         }
-        tx.execute(
-            "UPDATE agenda SET due=? WHERE id=? AND name=?",
-            params![time + u64::from(self.policy.cooldown), self.campaign, name],
-        )?;
+        tx.reserve_practice(params![
+            time + u64::from(self.policy.cooldown),
+            self.campaign,
+            name
+        ])?;
         tx.commit()?;
         let topic = s.topics.get(&name).ok_or("unknown study topic")?.clone();
         Ok(Some((name, topic, s.generation)))
@@ -433,14 +400,7 @@ impl StudyLoop {
 
     fn enabled(&self) -> Result<bool> {
         let s = self.lock()?;
-        Ok(s.db.query_row(
-            "SELECT used < ?2 AND paused=0 AND EXISTS(
-                SELECT 1 FROM agenda a WHERE id=?1 AND NOT EXISTS(
-                    SELECT 1 FROM revoked r WHERE r.id=a.id AND r.name=a.name))
-             FROM campaigns WHERE id=?1",
-            params![self.campaign, self.policy.budget],
-            |row| row.get(0),
-        )?)
+        Ok(s.db.practice_enabled(params![self.campaign, self.policy.budget])?)
     }
 
     /// 周期派发。预算耗尽、活动暂停、全部撤权或收到停止信号时结束。
@@ -498,14 +458,11 @@ impl StudyLoop {
             }
             self.record(&s, &name, pass)?;
             if pass {
-                s.db.execute(
-                    "UPDATE agenda SET due=? WHERE id=? AND name=?",
-                    params![
-                        now()?.checked_add(topic.ttl).ok_or("ttl overflow")?,
-                        self.campaign,
-                        name
-                    ],
-                )?;
+                s.db.delay_practice(params![
+                    now()?.checked_add(topic.ttl).ok_or("ttl overflow")?,
+                    self.campaign,
+                    name
+                ])?;
                 return Ok(Mastered);
             }
         }
@@ -542,15 +499,17 @@ impl StudyLoop {
             return Ok(Cancelled);
         }
         let Some((answer, evidence)) = verified else {
-            s.db.execute(
-                "UPDATE agenda SET answer=NULL,evidence=NULL,expires=0 WHERE id=? AND name=?",
-                params![self.campaign, name],
-            )?;
+            s.db.clear_answer(params![self.campaign, name])?;
             return Ok(Unverified);
         };
         let expires = now()?.checked_add(topic.ttl).ok_or("ttl overflow")?;
-        s.db.execute("UPDATE agenda SET answer=?1,evidence=?2,expires=?3,due=?3,misses=0 WHERE id=?4 AND name=?5",
-            params![answer,serde_json::to_string(&evidence)?,expires,self.campaign,name])?;
+        s.db.store_answer(params![
+            answer,
+            serde_json::to_string(&evidence)?,
+            expires,
+            self.campaign,
+            name
+        ])?;
         if topic.train
             && let Some(queue) = &self.queue
             && queue.schedule(&self.source(&name), &topic.question, &answer)?
@@ -564,10 +523,7 @@ impl StudyLoop {
 impl StudyControl for StudyLoop {
     fn pause(&self, paused: bool) -> Result<()> {
         let mut s = self.lock()?;
-        s.db.execute(
-            "UPDATE campaigns SET paused=? WHERE id=?",
-            params![paused, self.campaign],
-        )?;
+        s.db.pause_campaign(params![paused, self.campaign])?;
         s.generation += 1;
         Ok(())
     }
@@ -578,23 +534,13 @@ impl StudyControl for StudyLoop {
         }
         let tx = s.db.transaction()?;
         let mut targets = tx
-            .prepare("SELECT name FROM gaps WHERE id=? AND template=?")?
-            .query_map(params![self.campaign, name], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .matching_gaps(params![self.campaign, name])?
+            .collect::<xihe_sqlite::Result<Vec<_>>>()?;
         targets.push(name.into());
         for target in &targets {
-            tx.execute(
-                "INSERT OR IGNORE INTO revoked VALUES(?,?)",
-                params![self.campaign, target],
-            )?;
-            tx.execute(
-                "UPDATE agenda SET answer=NULL,evidence=NULL,expires=0 WHERE id=? AND name=?",
-                params![self.campaign, target],
-            )?;
-            tx.execute(
-                "DELETE FROM gaps WHERE id=? AND name=?",
-                params![self.campaign, target],
-            )?;
+            tx.revoke_gap(params![self.campaign, target])?;
+            tx.redact_answer(params![self.campaign, target])?;
+            tx.delete_gap(params![self.campaign, target])?;
         }
         tx.commit()?;
         s.generation += 1;

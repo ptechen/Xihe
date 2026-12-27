@@ -1,4 +1,5 @@
 //! Local grading and conservative adjustment of workflow suggestions.
+
 use super::*;
 
 /// The same deliverable is graded, shown to the user and supplied to dependent tasks.
@@ -57,14 +58,9 @@ impl Expected {
     }
 }
 
-pub(super) fn grade(db: &Connection, key: &str, message: &mut Value) -> Result<()> {
-    let check: Option<(String, String, bool)> = db
-        .query_row(
-            "SELECT mode,answer,paused FROM quality WHERE task=?",
-            [key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
+pub(super) fn grade(db: &Store, key: &str, message: &mut Value) -> Result<()> {
+    let check: Option<(String, String, bool)> =
+        db.quality_detail(xihe_sqlite::params![key]).optional()?;
     if let Some((mode, answer, paused)) = check {
         if paused {
             message["suggestions_paused"] = json!(true)
@@ -86,19 +82,13 @@ impl Host {
         }
         let recent = self
             .db
-            .prepare(
-                "SELECT state='accepted',json_type(detail,'$.advice')='object'
-            FROM training JOIN tasks ON tasks.id=training.task WHERE scope=?1
-            AND (channel=?2 OR (channel NOT LIKE 'remote/%' AND ?2 NOT LIKE 'remote/%'))
-            ORDER BY seq DESC LIMIT 8",
-            )?
-            .query_map([scope, channel], |r| {
+            .suggestion_results(xihe_sqlite::params![scope, channel], |r| {
                 Ok((
-                    r.get::<_, bool>(0)?,
-                    r.get::<_, Option<bool>>(1)?.unwrap_or_default(),
+                    r.get::<bool>(0)?,
+                    r.get::<Option<bool>>(1)?.unwrap_or_default(),
                 ))
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .collect::<xihe_sqlite::Result<Vec<_>>>()?;
         Ok(needs_recovery(&recent))
     }
 }
@@ -129,32 +119,22 @@ impl Desk {
         let host = self.lock()?;
         let mut groups = [Stats::default(), Stats::default()];
         let mut windows = [Stats::default(), Stats::default()];
-        let mut query=host.db.prepare("SELECT state='accepted',coalesce(json_type(detail,'$.advice')='object',0),
-            coalesce(json_extract(detail,'$.spend.input_tokens'),0),coalesce(json_extract(detail,'$.spend.output_tokens'),0),
-            json_extract(detail,'$.check.passed'),coalesce(json_extract(detail,'$.suggestions_paused'),0)
-            FROM tasks LEFT JOIN decisions d ON d.task=tasks.id AND d.action IN ('accept','reject')
-            WHERE state IN ('accepted','rejected') ORDER BY ifnull(d.at,created) DESC, d.rowid DESC, tasks.rowid DESC")?;
-        let mut rows = query.query([])?;
-        let mut reviewed = 0;
-        while let Some(r) = rows.next()? {
+
+        let rows = host.db.growth_results([])?;
+        for (reviewed, r) in rows.into_iter().enumerate() {
             let guided: bool = r.get(1)?;
             let check: Option<bool> = r.get(4)?;
             let window = windows.get_mut(reviewed / 20);
             for g in std::iter::once(&mut groups[usize::from(guided)]).chain(window) {
                 g.reviewed += 1;
-                g.accepted += r.get::<_, u64>(0)?;
+                g.accepted += r.get::<u64>(0)?;
                 g.tokens = g.tokens.saturating_add(r.get(2)?).saturating_add(r.get(3)?);
                 g.checked += u64::from(check.is_some());
                 g.matched += u64::from(check == Some(true));
-                g.paused += r.get::<_, u64>(5)?;
+                g.paused += r.get::<u64>(5)?;
             }
-            reviewed += 1;
         }
-        let unresolved: u64 = host.db.query_row(
-            "SELECT count(*) FROM tasks WHERE state IN ('interrupted','blocked','suspended')",
-            [],
-            |r| r.get(0),
-        )?;
+        let unresolved: u64 = host.db.growth_counts([])?;
         Ok(json!({"groups":groups,"windows":windows,"unresolved":unresolved}))
     }
 }
@@ -194,25 +174,15 @@ mod tests {
 
 #[test]
 fn recovery_removes_only_finished_references() -> Result<()> {
-    let db = Connection::open_in_memory()?;
-    db.execute_batch(include_str!("schema.sql"))?;
-    db.execute_batch(
-        "
-        INSERT INTO tasks VALUES ('started',0,'web','','running','{}',0),
-          ('parked',0,'web','','review','{}',0), ('queued',0,'web','','waiting','{}',0),
-          ('previous',0,'web','','blocked','{}',0);
-        INSERT INTO inputs(task,checkpoint) VALUES('parked','{}');
-        INSERT INTO quality SELECT id,'exact','private',0 FROM tasks;",
-    )?;
-    db.execute_batch(include_str!("schema.sql"))?;
+    let db = Store::open_in_memory()?;
+    db.init_board()?;
+    db.seed_recovery()?;
+    db.init_board()?;
     let retained = db
-        .prepare("SELECT task FROM quality ORDER BY task")?
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .quality_keys([], |row| row.get::<String>(0))?
+        .collect::<xihe_sqlite::Result<Vec<_>>>()?;
     assert_eq!(retained, ["parked", "queued"]);
-    let status: String = db.query_row("SELECT state FROM tasks WHERE id='started'", [], |row| {
-        row.get(0)
-    })?;
+    let status: String = db.recovered_state([], |row| row.get(0))?;
     assert_eq!(status, "interrupted");
     Ok(())
 }

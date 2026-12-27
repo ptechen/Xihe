@@ -46,7 +46,17 @@ pub(super) fn preview(ui: Ui) -> impl IntoView {
     </Show>}
 }
 
-pub(super) fn controls(ui: Ui) -> impl IntoView {
+pub(super) fn attach_file(ui: Ui) -> impl IntoView {
+    let attach = move |e| select_files(ui, ui.draft, e, true);
+    view! {
+        <label class="attach" title=tr(TextKey::AttachmentLimit)>
+            {icon("plus")}
+            <input type="file" aria-label=tr(TextKey::AttachFile) multiple accept=".pdf,.docx,.xlsx,.pptx,.md,.csv,.tsv,.json,.txt,.log,image/png,image/jpeg" on:change=attach/>
+        </label>
+    }
+}
+
+pub(super) fn dictation(ui: Ui) -> impl IntoView {
     let listening = RwSignal::new(false);
     let scope = move || {
         (
@@ -55,10 +65,8 @@ pub(super) fn controls(ui: Ui) -> impl IntoView {
             ui.current().model,
         )
     };
-    let attach = move |e| select_files(ui, ui.draft, e, true);
     view! {
-        <label class="attach" title=tr(TextKey::AttachmentLimit)>"＋"<input type="file" aria-label=tr(TextKey::AttachFile) multiple accept=".pdf,.docx,.xlsx,.pptx,.md,.csv,.tsv,.json,.txt,.log,image/png,image/jpeg" on:change=attach/></label>
-        <button class="dictate" disabled=move||listening.get() on:click=move|_|{
+        <button class="dictate" title=tr(TextKey::Dictation) aria-label=tr(TextKey::Dictation) disabled=move||listening.get() on:click=move|_|{
             if !window().confirm_with_message(tr(TextKey::DictateInfo)).unwrap_or(false){return}
             listening.set(true);let here=scope();
             spawn_local(async move{
@@ -67,7 +75,7 @@ pub(super) fn controls(ui: Ui) -> impl IntoView {
                 if scope()!=here{return}
                 if let Some(words)=result{ui.draft.update(|v|v.push_str(&words))}else{ui.error.set(tr(TextKey::VoiceUnavailable).into())}
             })
-        }>{move||if listening.get(){"…"}else{tr(TextKey::Dictation)}}</button>
+        }>{icon("audio")}<span>{move||if listening.get(){"…"}else{tr(TextKey::Dictation)}}</span></button>
     }
 }
 

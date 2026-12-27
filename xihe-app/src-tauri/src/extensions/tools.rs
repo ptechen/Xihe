@@ -58,11 +58,18 @@ impl Host {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum AgentTool {
+    List,
+    Delegate,
+}
+
 #[derive(Default)]
 pub(crate) struct Toolbox {
     pub descriptors: Vec<ToolDescriptor>,
     // Registered model-facing names to built-ins. Plugins may already own e.g. "read".
     pub local_tools: HashMap<String, String>,
+    pub agent_tools: HashMap<String, AgentTool>,
     pub(super) extras: connections::ExtraTools,
     handlers: HashMap<String, usize>,
     hosts: Vec<Host>,

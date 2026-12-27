@@ -10,7 +10,7 @@ description = "Xihe device pairing, libp2p connectivity and durable delivery"
 default = ["runtime"]
 runtime = [
     "dep:bytecodec", "dep:stun_codec", "dep:reqwest",
-    "dep:base64", "dep:futures", "dep:libp2p", "dep:rusqlite",
+    "dep:base64", "dep:futures", "dep:libp2p", "dep:xihe-sqlite",
     "dep:serde_json", "dep:tempfile", "dep:tokio", "dep:uuid",
 ]
 
@@ -20,7 +20,7 @@ serde_json = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["time", "net", "rt-multi-thread"], optional = true }
 base64 = { version = "0.22", optional = true }
-rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+xihe-sqlite = { workspace = true, optional = true }
 tempfile = { version = "3", optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
 libp2p = { version = "0.57.1", default-features = false, optional = true, features = [

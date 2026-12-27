@@ -72,7 +72,7 @@ pub(in crate::app) trait LogText {
 
 impl LogText for str {
     fn skill_log(&self) -> String {
-        if let Some((path, status @ ("已批准一次" | "未批准"))) = self
+        if let Some((path, status @ ("已批准一次" | "已批准" | "未批准"))) = self
             .strip_prefix("技能脚本 ")
             .and_then(|s| s.rsplit_once(" · "))
         {
@@ -618,6 +618,7 @@ fn key(source: &str) -> Option<TextKey> {
         // runtime/mcp
         "审批已失效" => TextKey::ApprovalExpired,
         "脚本" => TextKey::Script,
+        "已批准" => TextKey::MeshApproved,
         "已批准一次" => TextKey::ApprovedOnce,
         "审批超时，未执行，请勿重试" => TextKey::ApprovalTimeoutNoRetry,
         "审批已取消，未执行，请勿重试" => TextKey::ApprovalCancelledNoRetry,

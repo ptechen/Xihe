@@ -79,7 +79,7 @@ async function run() {
         result = { tools: [{ name: "echo", description: "回显示例", inputSchema: { type: "object" } }] };
       if (body.method === "tools/call") {
         mcpCalls++;
-        result = { content: [{ type: "text", text: "已收到回显" }] };
+        result = { content: [{ type: "text", text: "已收到回显 " + body.params.arguments.value }] };
       }
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify({jsonrpc:"2.0",id:body.id,result}));
@@ -113,14 +113,26 @@ async function run() {
           },
         ],
       };
-    if (text === "执行回显" && body.tools?.some(t=>t.function.name==="mcp_docs_echo"))
+    if (["执行回显","换个参数回显"].includes(text) && body.tools?.some(t=>t.function.name==="mcp_docs_echo"))
       message={role:"assistant",content:"",tool_calls:[{id:"echo",type:"function",
-        function:{name:"mcp_docs_echo",arguments:'{"value":42}'}}]};
+        function:{name:"mcp_docs_echo",arguments:JSON.stringify({value:text==="执行回显"?42:73})}}]};
     // Reproduce eight provider rounds and eleven calls before the first successful mkdir.
     const prior = body.messages.at(-1).tool_call_id;
+    if (text === "新建排版助手" || prior === "setup-list" || prior === "setup-create") {
+      const calls = !prior ? [["setup-list","list",{path:"agents"}]]
+        : prior === "setup-list" ? [["setup-create","create",{path:"agents/layout",kind:"directory"}]]
+        : ["agent.json","AGENTS.md","IDENTITY.md"].map((file,i)=>[
+          "setup-file-"+i,"write",{path:"agents/layout/"+file,content:i ? "排版规则" : JSON.stringify({name:"排版助手"})}
+        ]);
+      message={role:"assistant",content:"",tool_calls:calls.map(([id,name,args])=>({
+        id,type:"function",function:{name,arguments:JSON.stringify(args)}
+      }))};
+    }
     if (text === "创建一个校稿助手" || prior?.startsWith("proof-")) {
       const names = body.tools.map(t=>t.function.name);
-      assert.deepEqual(names.filter(n=>n.endsWith("_agent") || n.endsWith("_agents")), []);
+      const step = prior ? Number(prior.split("-")[1])+1 : 0;
+      assert.deepEqual(names.filter(n=>n.endsWith("_agent") || n.endsWith("_agents")), step < 8 ? ["list_agents"] : []);
+      assert.equal(names.includes("delegate_tasks"), step < 8);
       const rounds = [
         [["list",{}]],
         [["list",{path:"agents"}]],
@@ -134,19 +146,55 @@ async function run() {
         [["write",{path:"agents/proofreader/AGENTS.md",content:"保留原意，逐条核实数字。"}]],
         [["list",{path:"agents"}]],
       ];
-      const step = prior ? Number(prior.split("-")[1])+1 : 0;
       message = {role:"assistant",content:"",tool_calls:rounds[step].map(([name,args],i)=>{
         assert(names.includes(name));
         const id=step===rounds.length-1?"create":`proof-${step}-${i}`;
         return {id,type:"function",function:{name,arguments:JSON.stringify(args)}};
       })};
     }
+    if (text === "@校稿员 核对周五的交付日期" || text === "找一位合适的同伴核对周五的交付日期") {
+      const direct = text.startsWith("@");
+      const delegate = body.tools.find(t=>t.function.name==="delegate_tasks");
+      assert(delegate);
+      assert.equal(body.tools.some(t=>t.function.name==="list_agents"), !direct);
+      assert.equal(delegate.function.description.includes("proofreader"), direct);
+      message={role:"assistant",content:"",tool_calls:[{id:"invite",type:"function",
+        function:{name:"delegate_tasks",arguments:JSON.stringify({tasks:[{agent:direct?"@校稿员":"proofreader",task:"核对周五的交付日期"}]})}}]};
+    }
+    if (text === JSON.stringify({assignment:"核对周五的交付日期"})) {
+      assert(body.messages[0].content.includes("保留原意，逐条核实数字。"));
+      assert(!body.tools?.some(t=>t.function.name==="delegate_tasks"));
+      message.content = "周五与计划一致";
+    }
+    if (text === "拟定校稿计划") {
+      assert(body.messages[0].content.includes("Plan 模式"));
+      assert.deepEqual(body.tools.map(t=>t.function.name).sort(),
+        ["delegate_tasks", "list", "list_agents", "read", "search"]);
+      message.content = "先核对规则，再补充校稿步骤。";
+    }
+    if (text.startsWith("请按上一条回复中的计划执行")) {
+      assert(body.messages.some(m=>m.content==="先核对规则，再补充校稿步骤。"));
+      assert(!body.messages[0].content.includes("Plan 模式"));
+      assert(body.tools.some(t=>t.function.name==="write"));
+      message.content = "已按计划完成校稿";
+    }
     if (text === "写入一次文件")
       message={role:"assistant",content:"",tool_calls:[{id:"confirm",type:"function",
         function:{name:"write",arguments:JSON.stringify({path:"AGENTS.md",append:true,content:"仅一次。"})}}]};
-    if (text === "追加校稿规则" && body.tools?.some(t=>t.function.name==="write"))
-      message={role:"assistant",content:"",tool_calls:[{id:"append",type:"function",
-        function:{name:"write",arguments:JSON.stringify({path:"AGENTS.md",append:true,content:"交付前核实日期。"})}}]};
+    if (text === "追加校稿规则" || text === "继续修改校稿规则") {
+      const rule = "交付前核实日期。";
+      const path = "workspace/review.txt";
+      const actions = text === "追加校稿规则" ? [
+        ["write", {path:"AGENTS.md",append:true,content:rule}],
+        ["create", {path,content:"待校稿"}],
+        ["edit", {root:"self",path,old_text:"待校稿",content:"已校稿"}],
+      ] : [
+        ["edit", {path:"agents/main/AGENTS.md",old_text:rule,content:rule.repeat(2)}],
+      ];
+      message={role:"assistant",content:"",tool_calls:actions.map(([name,args],i)=>({
+        id:"review-"+i,type:"function",function:{name,arguments:JSON.stringify(args)}
+      }))};
+    }
     if (text === "读取校稿规则" && body.tools?.some(t=>t.function.name==="read"))
       message={role:"assistant",content:"",tool_calls:[{id:"read",type:"function",
         function:{name:"read",arguments:JSON.stringify({path:"AGENTS.md"})}}]};
@@ -155,6 +203,15 @@ async function run() {
         body.messages.at(-1).tool_call_id === "echo"
         ? (text.includes("未批准") ? "本次操作未批准，未向服务发送请求。" : text)
         : "时钟返回 " + text;
+    if (prior === "setup-file-2") {
+      assert(body.messages.slice(-3).every(m=>JSON.parse(m.content).saved));
+      message.content = "排版助手已创建，配置和角色文件已写入。";
+    }
+    if (prior === "invite") {
+      const reply = JSON.parse(text);
+      assert.equal(reply.isError, false);
+      message.content = "校稿结果 · " + reply.results[0].reply;
+    }
     if (body.stream) {
       assert(!message.tool_calls);
       res.setHeader("content-type", "text/event-stream");
@@ -236,8 +293,52 @@ async function run() {
     }, !!process.env.XIHE_DEVICES_ONLY);
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).first().click();
-    const shot = async (name) =>
-      p.screenshot({ path: "target/" + name + ".png", animations: "disabled" });
+    const approval = p.locator(".mcp-approval");
+    const allowMenu = approval.getByRole("button", {name:"允许", exact:true});
+    const checkApprovalMenu = async () => {
+      const menu = approval.getByRole("menu");
+      await approval.locator('[role="menuitem"]:focus').waitFor();
+      assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), ["允许一次","允许相同操作"]);
+      assert(await menu.evaluate(el => {
+        const [first, second] = el.querySelectorAll("i");
+        const bounds = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth &&
+          el.closest(".mcp-approval").scrollTop === 0 &&
+          first.getBoundingClientRect().left === second.getBoundingClientRect().left &&
+          bounds.bottom <= el.closest("#messages").getBoundingClientRect().bottom &&
+          bounds.top >= el.parentElement.getBoundingClientRect().bottom;
+      }));
+    };
+    const decideApproval = async name => {
+      if (name === "拒绝") return approval.getByRole("button", {name}).click();
+      await allowMenu.click();
+      await approval.getByRole("menuitem", {name, exact:true}).click();
+    };
+    const checkComposerLayout = async () => {
+      const bar = await p.locator(".tools").boundingBox();
+      const order = ["attach", "mode-trigger", "route", "skill-trigger", "dictate", "send"];
+      const controls = await p.locator(".tools > :is(.attach, button)").evaluateAll((nodes, order) =>
+        nodes.map(el => {
+          const {left, right} = el.getBoundingClientRect();
+          return {left, right, name: order.find(name => el.classList.contains(name))};
+        }), order,
+      );
+      assert.deepEqual(controls.map(c => c.name), order);
+      const [attach, mode, , , dictate, send] = controls;
+      assert(Math.abs(attach.left - bar.x) < 1);
+      assert(controls.every((c, i) => !i || c.left >= controls[i - 1].right));
+      assert(send.left - dictate.right <= 10);
+      assert(Math.abs(send.right - bar.x - bar.width) < 1);
+      const menu = await p.locator('[data-cat="modes"]').boundingBox();
+      const compose = await p.locator(".compose").boundingBox();
+      assert(menu.x >= compose.x && menu.x + menu.width <= compose.x + compose.width);
+      assert(menu.x <= mode.left + 1 && menu.x + menu.width >= mode.right);
+      if (compose.width > 430) assert(Math.abs(menu.x - mode.left) < 16);
+    };
+    const shot = async (name) => {
+      if (process.env.XIHE_SHOTS && !name.startsWith(process.env.XIHE_SHOTS)) return;
+      await p.screenshot({ path: "target/" + name + ".png", animations: "disabled" });
+    };
     const dialog = () =>
       p.locator('[role="dialog"]').waitFor({ state: "hidden" });
     const checkIllustration = async (page, palette) => {
@@ -335,12 +436,14 @@ async function run() {
       console.log("PASS two device UIs without a local model");
       return;
     }
+    await click("本机环境");
     await click("检查应用更新");
     await p.getByText("已是最新版本。").waitFor();
     await click("关闭");
     await p.evaluate(() => {
       window.appUpdate = { version: "0.1.2", notes: "Release notes", installable: true };
     });
+    await click("本机环境");
     await click("检查应用更新");
     await p.getByText("发现新版本 · 0.1.2").waitFor();
     assert.equal(await p.evaluate(() => window.installVersion), undefined);
@@ -368,10 +471,11 @@ async function run() {
     await p.getByText("Hi, I’m Xihe", { exact: true }).waitFor();
     assert.equal(await p.locator("html").getAttribute("lang"), "en");
     assert.equal(await p.getByLabel("Message", { exact: true }).inputValue(), draft);
+    await click("Local workspace");
     await click("Check app updates");
     assert(await p.getByRole("button", {name: "Install and restart"}).isDisabled());
     await click("Close");
-    assert.deepEqual(await p.locator("nav button").allTextContents(),
+    assert.deepEqual(await p.locator("nav button").evaluateAll(nodes=>nodes.map(b=>b.getAttribute("aria-label"))),
       ["Chat", "Tasks", "Devices", "Agents", "Memory & learning", "Marketplace", "Models"]);
     await click("Tasks");
     await click("Add model");
@@ -387,6 +491,15 @@ async function run() {
     assert(await p.locator("#market").evaluate(el => el.scrollWidth <= el.clientWidth));
     await p.reload();
     await p.getByText("Xihe Assistant", { exact: true }).first().waitFor();
+    await p.getByLabel("Message", {exact:true}).press("Shift+Tab");
+    assert.equal(await p.locator(".mode-trigger").innerText(), "Accept edits");
+    assert(await p.locator(".tools").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await p.locator(".mode-trigger").click();
+    await p.getByText("Permission mode",{exact:true}).waitFor();
+    await checkComposerLayout();
+    assert(await p.locator('[data-cat="modes"]').evaluate(el=>el.scrollHeight<=el.clientHeight));
+    await shot("permission-modes-en");
+    await p.keyboard.press("Escape");
     await click("Brainstorm");
     assert.match(await p.getByLabel("Message", { exact: true }).inputValue(), /five distinct ideas/);
     await click("Switch language");
@@ -395,13 +508,31 @@ async function run() {
     await p.getByText("羲和助手", { exact: true }).first().waitFor();
     assert.equal(await p.evaluate(() => localStorage.getItem("xihe.language")), "zh-CN");
     await shot("home");
-    assert.deepEqual(await p.locator("nav button").allTextContents(),
+    const rail = p.locator(".rail");
+    const pane = p.locator(".side-pane");
+    assert.equal((await rail.boundingBox()).width, 48);
+    assert.equal((await pane.boundingBox()).width, 216);
+    assert.equal((await rail.innerText()).trim(), "");
+    assert(await rail.locator("nav button").evaluateAll(nodes =>
+      nodes.every(b => b.title === b.getAttribute("aria-label") && b.querySelector("svg"))));
+    const divider = p.getByRole("separator", {name:"调整侧栏宽度"});
+    const handle = await divider.boundingBox();
+    await p.mouse.move(handle.x + 3, handle.y + 150);
+    await p.mouse.down();
+    await p.mouse.move(handle.x + 53, handle.y + 150);
+    await p.mouse.up();
+    assert.equal((await pane.boundingBox()).width, 266);
+    await divider.press("ArrowLeft");
+    assert.equal((await pane.boundingBox()).width, 258);
+    await divider.dblclick();
+    assert.equal((await pane.boundingBox()).width, 216);
+    assert.deepEqual(await p.locator("nav button").evaluateAll(nodes=>nodes.map(b=>b.getAttribute("aria-label"))),
       ["对话","任务中心","设备互联","智能体","记忆与学习","扩展市场","模型服务"]);
     await click("记忆与学习");
     await click("长期记忆");
     await p.getByLabel("文件内容").waitFor();
     await checkIllustration("memory", "ember");
-    assert.equal(await p.locator("nav .picked").innerText(),"记忆与学习");
+    assert.equal(await p.locator("nav .picked").getAttribute("aria-label"),"记忆与学习");
     await click("任务中心");
     await p.getByText("先为当前智能体选择模型").waitFor();
     await click("添加模型");
@@ -416,7 +547,8 @@ async function run() {
     await p.getByText("羲和助手", { exact: true }).first().waitFor();
     await shot("silver");
     await click("收起侧栏");
-    assert(!(await p.locator("aside").isVisible()));
+    assert(!(await p.locator(".side-pane").isVisible()));
+    assert(await p.locator(".rail").isVisible());
     await click("打开导航");
     await click("头脑风暴");
     assert.match(await p.getByLabel("消息").inputValue(), /创意/);
@@ -529,7 +661,7 @@ async function run() {
       await click("信任并安装");
       await dialog();
     }
-    await p.locator(".tabs button").filter({ hasText: "已安装" }).click();
+    await p.locator(".side-links button:visible, #market .tabs button:visible").filter({ hasText: "已安装" }).click();
     await shot("skill-library");
     await click("技能与版本");
     await p.locator(".skill-details").getByText("/review", {exact:true}).waitFor();
@@ -578,14 +710,14 @@ async function run() {
     await click("Skills");
     assert.equal(await p.getByRole("button", {name:"/方案评审"}).locator("small").innerText(), "方案评审");
     await click("Marketplace");
-    await p.locator(".tabs button").filter({hasText:"Installed"}).click();
+    await p.locator(".side-links button:visible, #market .tabs button:visible").filter({hasText:"Installed"}).click();
     const builtInReview = p.locator(".installed").getByRole("heading", {name:"Proposal Review", exact:true});
     await builtInReview.waitFor();
     await p.getByLabel("Search extensions").fill("Local");
     await installed.locator(".meta").filter({hasText:"Local"}).waitFor();
     assert.equal(await builtInReview.count(), 0);
     await click("Switch language");
-    await p.locator(".tabs button").filter({hasText:"已安装"}).click();
+    await p.locator(".side-links button:visible, #market .tabs button:visible").filter({hasText:"已安装"}).click();
     fs.appendFileSync(file, "\n新增说明\n");
     await installed.getByText("技能与版本").click();
     await click("检查更新");
@@ -800,7 +932,7 @@ async function run() {
     assert.equal(Number(await extensionBadge.innerText()), marketEnabled);
     await click("工作空间");
     await editor.waitFor();
-    assert.equal(await p.locator("nav .picked").innerText(),"智能体");
+    assert.equal(await p.locator("nav .picked").getAttribute("aria-label"),"智能体");
     assert.equal(await fileNav.getByRole("tab").count(),7);
     const soul = "## 表达风格\n用自然、简洁的中文交流，先说结论。\n需要解释时，用具体的例子说明。\n\n## 判断原则\n- 重要判断先列依据。\n- 有多种方案时，给出建议并解释取舍。\n\n## 行为边界\n- 删除文件或对外发送前，先征得用户同意。\n- 不在群聊中透露用户的私人信息。";
     await editor.fill(soul);
@@ -895,7 +1027,7 @@ async function run() {
     await saveFile();
     await p.setViewportSize({width:390,height:640});
     assert(await p.locator("#space").evaluate(el=>el.scrollWidth <= el.clientWidth));
-    assert.equal(await p.locator("nav .picked").innerText(),"记忆与学习");
+    assert.equal(await p.locator("nav .picked").getAttribute("aria-label"),"记忆与学习");
     await checkIllustration("memory", "ember");
     await shot("daily-mobile");
     await click("工作空间");
@@ -966,15 +1098,27 @@ async function run() {
     assert.equal(requests.at(-1).tools?.length || 0, 0);
     assert.equal(JSON.parse(requests.at(-1).messages.at(-1).content).arguments, "验证交付");
     await click("新对话");
-    await p.locator("textarea").fill("现在几点？");
-    await click("发送");
+    const composer = p.getByLabel("消息", { exact: true });
+    await composer.press("ArrowUp");
+    assert.equal(await composer.inputValue(), "");
+    await composer.fill("现在几点？");
+    await composer.press("Enter");
+    await p.locator(".mcp-approval").filter({hasText:"world_clock"}).waitFor();
+    await composer.press("ArrowUp");
+    assert.equal(await composer.inputValue(), "现在几点？");
+    await allowMenu.press("ArrowDown");
+    await approval.locator('[role="menuitem"]:focus').filter({hasText:"允许一次"}).waitFor();
+    await p.keyboard.press("Enter");
     await p.locator(".answer").filter({ hasText: "时钟返回" }).waitFor();
     assert((await p.locator(".answer").last().innerText()).includes("年"));
+    await composer.press("ArrowDown");
+    assert.equal(await composer.inputValue(), "");
     await shot("chat");
     const askClock = async (n) => {
       await click("新对话");
       await p.getByLabel("消息").fill("查询时间 " + n);
       await click("发送");
+      await decideApproval("允许一次");
       await p.locator(".feedback").waitFor();
       assert.equal(requests.at(-2).messages.length, 2);
       assert.doesNotMatch(requests.at(-1).messages[0].content, /verified tool sequence/);
@@ -1084,8 +1228,27 @@ async function run() {
     await p.getByLabel("搜索会话").fill("没有这条历史");
     await p.getByText("未找到会话").waitFor();
     await p.getByLabel("搜索会话").fill("几点");
-    await p.getByText("现在几点？", { exact: true }).first().waitFor();
+    await p.locator(".recent").getByText("现在几点？", { exact: true }).waitFor();
     await p.keyboard.press("Escape");
+    const activeRow = p.locator('.room:has(.room-link[aria-current])');
+    await activeRow.locator("small").waitFor();
+    await click("今天");
+    assert(!(await activeRow.isVisible()));
+    await click("今天");
+    await activeRow.hover();
+    await activeRow.locator(".room-actions").click();
+    await click("置顶会话");
+    await p.locator(".room-group").first().getByText("已置顶").waitFor();
+    await activeRow.hover();
+    await activeRow.locator(".room-actions").click();
+    await click("重命名");
+    await p.getByLabel("会话名称").fill("时钟测试");
+    await p.getByLabel("会话名称").press("Enter");
+    await activeRow.getByText("时钟测试").waitFor();
+    await activeRow.hover();
+    await activeRow.locator(".room-actions").click();
+    await click("取消置顶");
+    await p.locator(".recent").getByText("已置顶").waitFor({state:"hidden"});
     await click("新对话");
     await p.locator("xihe-orbit[rendered]").waitFor();
     await shot("configured");
@@ -1109,7 +1272,7 @@ async function run() {
         .locator(".scroll")
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     );
-    await p.locator(".tabs button").filter({ hasText: "已安装" }).click();
+    await p.locator(".side-links button:visible, #market .tabs button:visible").filter({ hasText: "已安装" }).click();
     await shot("skill-library-mobile");
     assert(await p.locator("#market").evaluate(el=>el.scrollWidth<=el.clientWidth));
     await click("全局卸载");
@@ -1279,7 +1442,7 @@ async function run() {
     await click("保存计划");
     await dialog();
     await p.getByText("汇总今日交付").waitFor();
-    assert.equal(await p.locator(".section-tabs .selected").innerText(),"任务计划");
+    assert.equal(await p.locator(".side-links .selected").innerText(),"任务计划");
     await click("任务概览");
     await p.locator(".run-line").filter({hasText:"汇总今日交付"}).click();
     await click("暂停计划");
@@ -1318,13 +1481,44 @@ async function run() {
     await p.locator(".run-line").filter({hasText:"审查上线风险"}).click();
     await p.getByText("分析师 · 查看协作意见").waitFor();
     const currentRules = async () => (await p.evaluate(()=>window.rust({op:"read_agent_file",agent:"main",file:"AGENTS.md"}))).Ok.body;
+    const mode = p.locator(".mode-trigger");
+    const pickMode = async name => {
+      await mode.click();
+      await p.locator('[data-cat="modes"]').getByText(name,{exact:true}).click();
+      assert.equal(await mode.innerText(),name);
+    };
+    await click("新对话");
+    assert.equal(await mode.innerText(),"Manual");
+    await mode.click();
+    assert.equal(await p.locator('[data-cat="modes"] button').count(),4);
+    await checkComposerLayout();
+    await shot("permission-modes");
+    await p.keyboard.press("Escape");
+    for (const label of ["Accept edits","Plan","Auto","Manual"]) {
+      await p.getByLabel("消息").press("Shift+Tab");
+      assert.equal(await mode.innerText(), label);
+    }
+    await pickMode("Accept edits");
+    await p.setViewportSize({width:390,height:620});
+    assert(await p.locator(".tools").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await mode.click();
+    await checkComposerLayout();
+    await shot("permission-modes-compact");
+    await p.keyboard.press("Escape");
+    await p.setViewportSize({width:1240,height:824});
+    const initialRules = await currentRules();
+    await p.getByLabel("消息").fill("写入一次文件");
+    await click("发送");
+    await p.locator(".feedback").waitFor();
+    assert.equal(await currentRules(),initialRules+"仅一次。");
+    assert.equal(await p.locator(".mcp-approval").count(),0);
     const beforeChanges = await currentRules();
     for (const decision of ["允许一次","拒绝"]) {
       await click("新对话");
       await p.getByLabel("消息").fill("写入一次文件");
       await click("发送");
       await p.locator(".mcp-approval pre").filter({hasText:"仅一次。"}).waitFor();
-      await click(decision);
+      await decideApproval(decision);
       await p.locator(".feedback").waitFor();
       assert.equal(await currentRules(),beforeChanges+"仅一次。");
     }
@@ -1332,6 +1526,7 @@ async function run() {
     await click("查看羲和助手的详情");
     await click("工具与权限");
     await click("配置工具");
+    assert(await p.getByLabel("主动邀请其他智能体").isChecked());
     assert.equal(await p.getByLabel("对话和手动任务文件权限").inputValue(), "ask");
     await p.getByLabel("对话和手动任务文件权限").selectOption("all");
     assert.equal(await p.getByLabel("无人值守文件权限").inputValue(), "own");
@@ -1369,7 +1564,7 @@ async function run() {
       await click("发送");
       await p.locator(".mcp-approval pre").filter({hasText:"42"}).waitFor();
       assert.equal(mcpCalls,0);
-      await click(decision);
+      await decideApproval(decision);
       await p.locator(".answer").filter({hasText:decision==="拒绝"?"未批准":"已收到回显"}).waitFor();
       const trace = p.locator(".trajectory").last();
       await trace.locator("summary").click();
@@ -1382,6 +1577,79 @@ async function run() {
     }
     assert.equal(mcpCalls,1);
     await click("新对话");
+    await p.getByLabel("消息").fill("执行回显");
+    await click("发送");
+    await p.locator(".mcp-approval pre").filter({hasText:"42"}).waitFor();
+    await p.setViewportSize({width:390,height:620});
+    await allowMenu.click();
+    await checkApprovalMenu();
+    await shot("manual-approval-compact");
+    await approval.locator("pre").click({position:{x:4,y:4}});
+    await approval.getByRole("menu").waitFor({state:"hidden"});
+    assert.equal(mcpCalls,1);
+    await p.setViewportSize({width:1240,height:824});
+    await decideApproval("允许相同操作");
+    await p.locator(".answer").filter({hasText:"已收到回显 42"}).waitFor();
+    await p.getByLabel("消息").fill("换个参数回显");
+    await click("发送");
+    await p.locator(".answer").filter({hasText:"已收到回显 73"}).waitFor();
+    assert.equal(mcpCalls,3);
+    assert.equal(await p.locator(".mcp-approval").count(),0);
+    const unsent = "草稿🌙\n第二行";
+    await composer.fill(unsent);
+    await composer.press("ArrowUp");
+    assert.equal(await composer.inputValue(), unsent);
+    await composer.evaluate(el => el.setSelectionRange(0, 2));
+    await composer.press("ArrowUp");
+    assert.equal(await composer.inputValue(), unsent);
+    await composer.evaluate(el => el.setSelectionRange(4, 4));
+    await composer.dispatchEvent("keydown", {key:"ArrowUp", isComposing:true});
+    assert.equal(await composer.inputValue(), unsent);
+    for (const [key, value] of [
+      ["ArrowUp","换个参数回显"], ["ArrowUp","执行回显"], ["ArrowUp","执行回显"],
+      ["ArrowDown","换个参数回显"], ["ArrowDown",unsent],
+    ]) {
+      await composer.press(key);
+      assert.equal(await composer.inputValue(), value);
+    }
+    assert.equal(await composer.evaluate(el => el.selectionStart), 4);
+    await composer.press("ArrowUp");
+    await composer.press("!");
+    await composer.press("ArrowDown");
+    assert.equal(await composer.inputValue(), "换个参数回显!");
+    await click("新对话");
+    await pickMode("Auto");
+    await p.getByLabel("消息").fill("执行回显");
+    await click("发送");
+    await p.locator(".answer").filter({hasText:"未批准"}).waitFor();
+    assert.equal(mcpCalls,3);
+    assert.equal(await p.locator(".mcp-approval").count(),0);
+    await p.locator(".trajectory summary").click();
+    await p.getByText("mcp_docs_echo · 已自动拦截，未执行",{exact:true}).waitFor();
+    await click("新对话");
+    await pickMode("Plan");
+    const beforePlan = connections;
+    await p.getByLabel("消息").fill("拟定校稿计划");
+    await click("发送");
+    await p.locator(".execute-plan").waitFor();
+    assert.equal(connections,beforePlan);
+    await click("新对话");
+    assert.equal(await mode.innerText(),"Manual");
+    await p.locator('.room [title="拟定校稿计划"]').click();
+    assert.equal(await mode.innerText(),"Plan");
+    await composer.press("ArrowUp");
+    assert.equal(await composer.inputValue(), "拟定校稿计划");
+    await composer.press("ArrowDown");
+    assert.equal(await composer.inputValue(), "");
+    await p.getByLabel("消息").fill("草稿");
+    assert(await p.locator(".execute-plan").isDisabled());
+    await p.getByLabel("消息").fill("");
+    await shot("permission-plan");
+    await p.locator(".execute-plan").click();
+    await p.locator(".answer").filter({hasText:"已按计划完成校稿"}).waitFor();
+    assert.equal(await mode.innerText(),"Manual");
+    await click("新对话");
+    await pickMode("Accept edits");
     await p.getByLabel("消息").fill("创建一个校稿助手");
     await click("发送");
     await p.locator(".answer").filter({hasText:"proofreader"}).waitFor();
@@ -1398,10 +1666,62 @@ async function run() {
     assert.equal(rules.Ok.body, "保留原意，逐条核实数字。");
     assert.match(rules.Ok.directory, /proofreader$/);
     await click("新对话");
-    await p.getByLabel("消息").fill("追加校稿规则");
+    await p.getByLabel("消息").fill("新建排版助手");
     await click("发送");
-    await p.locator(".answer").filter({hasText:"saved"}).waitFor();
-    assert.equal(await p.locator(".mcp-approval").count(), 0);
+    await approval.getByText(/可继续创建智能体/).waitFor();
+    await decideApproval("允许相同操作");
+    await p.locator(".answer").filter({hasText:"排版助手已创建"}).waitFor();
+    const setupTrace = p.locator(".trajectory").last();
+    await setupTrace.locator("summary").click();
+    assert.equal(await setupTrace.getByText("审批", {exact:true}).count(),1);
+    assert.equal(await setupTrace.getByText("write · 成功 · 已自动复用授权",{exact:true}).count(),3);
+    await setupTrace.locator("li").last().scrollIntoViewIfNeeded();
+    await shot("agent-approval-reuse");
+    for (const question of ["@校稿员 核对周五的交付日期","找一位合适的同伴核对周五的交付日期"]) {
+      await click("新对话");
+      await p.getByLabel("消息").fill(question);
+      await click("发送");
+      await p.getByText("校稿结果 · 周五与计划一致",{exact:true}).waitFor();
+      assert.equal(await p.locator(".mcp-approval").count(),0);
+      await p.locator("details.consult summary").click();
+      await p.locator("details.consult").getByText("周五与计划一致",{exact:true}).waitFor();
+    }
+    await click("新对话");
+    // One choice covers a mixed write/create/edit batch, then a different
+    // instruction using a second spelling of the same root.
+    const originalRules = await currentRules();
+    for (let i=0;i<2;i++) {
+      await p.getByLabel("消息").fill(i ? "继续修改校稿规则" : "追加校稿规则");
+      await click("发送");
+      if (!i) {
+        await p.locator(".mcp-approval pre").filter({hasText:"交付前核实日期。"}).waitFor();
+        await approval.getByText(/新建、写入和编辑/).waitFor();
+        assert.equal(await currentRules(),originalRules);
+        await shot("manual-approval");
+        await allowMenu.click();
+        await checkApprovalMenu();
+        await shot("manual-approval-menu");
+        await p.keyboard.press("ArrowDown");
+        await approval.locator('[role="menuitem"]:focus').filter({hasText:"允许相同操作"}).waitFor();
+        await p.keyboard.press("Escape");
+        assert.equal(await allowMenu.getAttribute("aria-expanded"),"false");
+        assert.equal(await currentRules(),originalRules);
+        await decideApproval("允许相同操作");
+      }
+      await p.locator(".answer").filter({hasText:"saved"}).nth(i).waitFor();
+      if (!i) {
+        const batch = requests.at(-1).messages.slice(-3);
+        assert.deepEqual(batch.map(m=>m.tool_call_id), ["review-0","review-1","review-2"]);
+        assert(batch.every(m=>JSON.parse(m.content).saved));
+      }
+      assert.equal(await p.locator(".mcp-approval").count(), 0);
+      assert.equal(await currentRules(),originalRules+"交付前核实日期。".repeat(i+1));
+    }
+    await p.getByLabel("消息").fill("写入一次文件");
+    await click("发送");
+    await p.locator(".answer").filter({hasText:"saved"}).nth(2).waitFor();
+    assert.equal(await p.locator(".mcp-approval").count(),0);
+    assert.equal(await currentRules(),originalRules+"交付前核实日期。".repeat(2)+"仅一次。");
     await click("新对话");
     await p.getByLabel("消息").fill("读取校稿规则");
     await click("发送");
@@ -1417,7 +1737,7 @@ async function run() {
     assert.match(savedConfig, /MCP docs · 上次核对/);
     assert.match(savedConfig, /docs \/ echo · 逐次审批/);
     assert.doesNotMatch(savedConfig, /demo-session/);
-    assert.equal(mcpCalls,1);
+    assert.equal(mcpCalls,3);
     assert.equal(connections,wasConnected);
     await shot("capabilities");
     await click("消息渠道");
@@ -1518,7 +1838,7 @@ async function run() {
     await p.getByRole("button", {name:"暂停计划"}).waitFor();
     assert.deepEqual(errors, []);
     console.log(
-      "PASS Xihe sidebar, agent details, avatar, task overview, execution records, agent workspace, document drafts, conflict resolution, Markdown preview, learning, feedback, validation, rollback, pause, clear, themes, shortcuts, agent/model switching, skill menu, per-agent binding, pinned versions, unbinding, publication, export, reimport, update, rollback, search, marketplace, plugin invocation, mobile layout, uninstall, memory, reviewed drafts, collaboration, scheduling, desktop permissions, MCP discovery, single-call approval and channel configuration",
+      "PASS Xihe sidebar, agent details, avatar, task overview, execution records, agent workspace, document drafts, conflict resolution, Markdown preview, learning, feedback, validation, rollback, pause, clear, themes, shortcuts, agent/model switching, skill menu, per-agent binding, pinned versions, unbinding, publication, export, reimport, update, rollback, search, marketplace, plugin invocation, mobile layout, permission modes, plan execution, uninstall, memory, reviewed drafts, collaboration, scheduling, desktop permissions, MCP discovery, unprompted reads, single-use and reusable operation approvals, and channel configuration",
     );
   } catch (e) {
     if (p && !p.isClosed()) {

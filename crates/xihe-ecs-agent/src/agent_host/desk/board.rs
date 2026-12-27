@@ -1,4 +1,5 @@
 //! Dependencies are immutable links to existing rows. A fresh task cannot form a cycle.
+
 use super::*;
 
 /// Host-only board operations. None of these accept model or program overrides from a task.
@@ -13,13 +14,8 @@ impl Desk {
     /// Check before detaching a model, even after restart without its credential.
     /// Reuse the open board when present, otherwise only read the existing database.
     pub fn has_pending(board: Option<&Self>, path: &Path) -> Result<bool> {
-        fn pending(db: &Connection) -> Result<bool> {
-            Ok(db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE state IN
-                 ('approval','review','suspended','running','waiting'))",
-                [],
-                |r| r.get(0),
-            )?)
+        fn pending(db: &Store) -> Result<bool> {
+            Ok(db.has_pending([])?)
         }
         if let Some(board) = board {
             return pending(&board.lock()?.db);
@@ -27,10 +23,7 @@ impl Desk {
         if !path.try_exists()? {
             return Ok(false);
         }
-        pending(&Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?)
+        pending(&Store::read_only(path)?)
     }
 
     /// Bind a desktop model for this board. Only the non-secret scope enters the database.
@@ -76,9 +69,9 @@ impl TaskBoard for Desk {
         tokio::runtime::Handle::try_current()?;
         let mut h = self.lock()?;
         if h.connection.is_some() {
-            h.db.execute("UPDATE tasks SET state='suspended',revision=revision+1 WHERE state IN ('approval','review') AND id IN (SELECT task FROM decision_window WHERE expires<=?)",[now()?])?;
+            h.db.suspend_expired(xihe_sqlite::params![now()?])?;
         }
-        for key in h.keys("SELECT id FROM tasks WHERE state='waiting' ORDER BY rowid")? {
+        for key in h.db.waiting_tasks()? {
             if h.workers.len() >= LIMIT {
                 break;
             }
@@ -92,11 +85,8 @@ impl TaskBoard for Desk {
                 "accepted" => {}
                 _ => continue,
             }
-            let (mut source, scope): (String, String) = h.db.query_row(
-                "SELECT source,scope FROM inputs WHERE task=?",
-                [&key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
+            let (mut source, scope): (String, String) =
+                h.db.task_input(xihe_sqlite::params![&key])?;
             let Ok(p) = h.profiles.resolve(&row.profile, &row.question) else {
                 Host::set(
                     &h.db,
@@ -126,11 +116,8 @@ impl TaskBoard for Desk {
             };
             let mut data = json!({"history":history});
             let tx = h.db.transaction()?;
-            tx.execute("INSERT INTO quality VALUES(?,'','',?) ON CONFLICT(task) DO UPDATE SET paused=excluded.paused",params![key,paused])?;
-            tx.execute(
-                "UPDATE inputs SET source=?,history=? WHERE task=?",
-                params![source, data.to_string(), key],
-            )?;
+            tx.pause_quality(params![key, paused])?;
+            tx.update_input(params![source, data.to_string(), key])?;
             Host::set(&tx, &key, "running", &row.detail)?;
             tx.commit()?;
             data["question"] = json!(row.question);
@@ -176,11 +163,7 @@ impl Desk {
         {
             return Err("invalid predecessor".into());
         }
-        let count: u32 = h.db.query_row(
-            "SELECT count(*) FROM tasks WHERE state='waiting'",
-            [],
-            |r| r.get(0),
-        )?;
+        let count: u32 = h.db.active_tasks([])?;
         if count >= 128 {
             return Err("too many pending tasks".into());
         }
@@ -205,20 +188,14 @@ async fn expired_decision_is_suspended_and_report_extends_past_the_board() -> Re
     {
         let h = desk.lock()?;
         let db = &h.db;
-        db.execute(
-            "INSERT INTO tasks VALUES('waiting',1,'web','private','approval','{}',2)",
-            [],
-        )?;
-        db.execute("INSERT INTO decision_window VALUES('waiting',0)", [])?;
+        db.seed_approval([])?;
+        db.expire_decision([])?;
         for n in 1..=55 {
-            db.execute(
-                "INSERT INTO tasks VALUES(?,?,'web','private','accepted',?,1)",
-                params![
-                    format!("record-{n}"),
-                    n,
-                    r#"{"spend":{"input_tokens":2,"output_tokens":3}}"#
-                ],
-            )?;
+            db.seed_accepted(params![
+                format!("record-{n}"),
+                n,
+                r#"{"spend":{"input_tokens":2,"output_tokens":3}}"#
+            ])?;
         }
     }
     let request = Request {

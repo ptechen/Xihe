@@ -94,8 +94,45 @@ impl Route {
         }
     }
 
-    pub fn navigation(self, ui: Ui) -> impl IntoView {
+    fn glyph(self) -> &'static str {
+        match self {
+            Overview => "store",
+            Board => "rules",
+            Plans => "date",
+            Runs => "history",
+            Agents => "bot",
+            Profile => "person",
+            Workspace => "folder",
+            Skills => "pack",
+            Tools => "tune",
+            Channels => "plug",
+            Memory => "brain",
+            Journal => "book",
+            Learning => "bulb",
+            Review => "check",
+            Evaluation => "trend",
+            _ => "doc",
+        }
+    }
+
+    pub(super) fn section_buttons(self, ui: Ui, vertical: bool) -> impl IntoView {
         let selected = if self == SharedMemory { Memory } else { self };
+        let agents = (vertical && self.section() == Agents).then_some((Agents, TextKey::AllAgents));
+        agents.into_iter().chain(self.tabs().iter().copied()).map(|(page, title)|view!{
+            <button class:selected=selected==page aria-current=(selected==page).then_some("page")
+                on:click=move|_|ui.goto(page)>
+                {vertical.then(|| super::icon(page.glyph()))}{tr(title)}
+                {(page==Review).then(||view!{ {move||{
+                    let agent = ui.current();
+                    let n=ui.state.with(|s|s.data.desk(&agent.id,&agent.model)
+                        .map_or(0,|d|d.entries.iter().filter(|e|!e.pending.is_empty()).count()));
+                    (n>0).then(||view!{<small aria-label=tr(TextKey::PendingReviews)>{n}</small>})
+                }} })}
+            </button>
+        }).collect_view()
+    }
+
+    pub fn navigation(self, ui: Ui) -> impl IntoView {
         request_animation_frame(|| {
             if let Ok(Some(tab)) = document().query_selector(".section-tabs .selected")
                 && let Some(row) = tab.parent_element()
@@ -109,17 +146,7 @@ impl Route {
         });
         view! {
             <div class="section-tabs" role="group" aria-label=tr(TextKey::PageNavigation)>
-                {self.tabs().iter().copied().map(|(page, title)|view!{
-                    <button class:selected=selected==page aria-current=(selected==page).then_some("page")
-                        on:click=move|_|ui.goto(page)>{tr(title)}
-                        {(page==Review).then(||view!{ {move||{
-                            let agent = ui.current();
-                            let n=ui.state.with(|s|s.data.desk(&agent.id,&agent.model)
-                                .map_or(0,|d|d.entries.iter().filter(|e|!e.pending.is_empty()).count()));
-                            (n>0).then(||view!{<small aria-label=tr(TextKey::PendingReviews)>{n}</small>})
-                        }} })}
-                    </button>
-                }).collect_view()}
+                {self.section_buttons(ui, false)}
             </div>
         }
     }

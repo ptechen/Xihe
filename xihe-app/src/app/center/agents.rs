@@ -1,6 +1,15 @@
 use super::*;
 use crate::app::forms::CardIcon;
 
+impl DelegationScope {
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::Off => TextKey::Off,
+            Self::Automatic => TextKey::AutomaticCall,
+        })
+    }
+}
+
 impl ChatFileScope {
     fn label(self) -> &'static str {
         tr(match self {
@@ -45,6 +54,7 @@ pub(super) fn tools(ui: Ui, c: Connections) -> impl IntoView {
         <div class="desk-line"><div><h3>{icon("plug")}{tr(TextKey::ToolPermissions)}</h3><p>{tr(TextKey::ToolPermissionsHint)}</p></div>
         <button class="on" on:click=move|_|ui.panel(Panel::Connect)>{tr(TextKey::ConfigureTools)}</button></div>
         {[
+            ("bot",tr(TextKey::AgentDelegation),c.delegation.label().into()),
             ("bot",tr(TextKey::ChatFileAccess),c.chat_files.label().into()),
             ("bot",tr(TextKey::AutomaticAgentWrites),c.agent_writes.label().into()),
             ("code",tr(TextKey::FileRoots),if c.file_roots.is_empty(){tr(TextKey::Unauthorized).into()}else{c.file_roots.join(tr(TextKey::ListSeparator))}),
@@ -185,6 +195,11 @@ fn capabilities(ui: Ui, agent: &Agent) -> impl IntoView + use<> {
                     c.file_roots.len()
                 ));
             }
+            rows.push(format!(
+                "{} · {}",
+                tr(TextKey::AgentDelegation),
+                c.delegation.label()
+            ));
             if c.chat_files != ChatFileScope::Ask {
                 rows.push(format!(
                     "{} · {}",

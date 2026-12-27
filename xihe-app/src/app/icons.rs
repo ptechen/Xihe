@@ -36,6 +36,8 @@ pub(super) fn icon(name: &'static str) -> impl IntoView {
         "delete" => "M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
         "search" => "M17 17l5 5 M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
         "menu" => "M3 6h18 M3 12h18 M3 18h18",
+        "dots" => "M5 12h.2 M12 12h.2 M19 12h.2",
+        "pin" => "m14 3 7 7-5 1-3 4-1 5-8-8 5-1 4-3Z M3 21l5-5",
         "panel" => {
             "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M9 4v16"
         }

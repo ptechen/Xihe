@@ -19,6 +19,11 @@ pub(in crate::workspace) fn validate_grants(studio: &Path, roots: &mut [String])
     Ok(())
 }
 
+pub(super) fn directory<'a>(roots: &'a [String], root: &str) -> Option<&'a str> {
+    let slot = root.strip_prefix("dir:")?.parse::<usize>().ok()?;
+    roots.get(slot.checked_sub(1)?).map(String::as_str)
+}
+
 // Store the canonical destination at grant time and re-resolve it on every
 // access. A symlink retargeted after authorization must not broaden the grant.
 pub(super) fn external(studio: &Path, raw: &str) -> Result<PathBuf> {

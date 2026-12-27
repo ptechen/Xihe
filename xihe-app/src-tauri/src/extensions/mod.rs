@@ -11,7 +11,7 @@ mod sandbox;
 pub(crate) mod skills;
 mod tools;
 use sandbox::Isolate;
-pub(crate) use tools::Toolbox;
+pub(crate) use tools::{AgentTool, Toolbox};
 
 use crate::{
     Result,

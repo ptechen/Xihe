@@ -1,0 +1,14 @@
+CREATE TABLE IF NOT EXISTS history(digest TEXT PRIMARY KEY, data BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS vault(id TEXT PRIMARY KEY,slot TEXT UNIQUE,model TEXT,agent TEXT,preferred INTEGER);
+CREATE TABLE IF NOT EXISTS grants(route TEXT PRIMARY KEY, token TEXT UNIQUE, agent TEXT, model TEXT);
+CREATE TABLE IF NOT EXISTS permissions(token TEXT PRIMARY KEY,kind TEXT,profile TEXT);
+CREATE TABLE IF NOT EXISTS inbound(route TEXT, event TEXT, body TEXT, state TEXT, room TEXT, PRIMARY KEY(route,event));
+CREATE TABLE IF NOT EXISTS context(route TEXT,event TEXT,topic TEXT,authority TEXT,PRIMARY KEY(route,event));
+CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY,reply TEXT,receipt TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS followups(route TEXT,topic TEXT,question TEXT,answer TEXT,PRIMARY KEY(route,topic));
+CREATE TABLE IF NOT EXISTS origins(task TEXT PRIMARY KEY,route TEXT,event TEXT,topic TEXT);
+CREATE INDEX IF NOT EXISTS origin_topic ON origins(route,topic);
+CREATE INDEX IF NOT EXISTS incoming ON inbound(route,state);
+CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, route TEXT, task TEXT, service TEXT, body TEXT, status TEXT, created INTEGER, attempts INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS outgoing ON outbox(route,status);
+CREATE TABLE IF NOT EXISTS cursors(route TEXT PRIMARY KEY, since INTEGER);

@@ -28,8 +28,8 @@ use xihe_ecs_agent::agent_llm::{FinishReason, LlmError, TokenUsage};
 struct Error(&'static str);
 type Result<T> = std::result::Result<T, Error>;
 
-impl From<rusqlite::Error> for Error {
-    fn from(_: rusqlite::Error) -> Self {
+impl From<xihe_sqlite::Error> for Error {
+    fn from(_: xihe_sqlite::Error) -> Self {
         Self("无法写入或读取会话，请检查数据库权限和占用情况")
     }
 }

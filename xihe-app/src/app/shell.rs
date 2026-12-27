@@ -43,90 +43,6 @@ impl Appearance for web_sys::Window {
 }
 
 #[component]
-pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
-    let filter = RwSignal::new(String::new());
-    let matches = RwSignal::new(Vec::<String>::new());
-    let limit = RwSignal::new(50usize);
-    Effect::new(move || {
-        let query = filter.get().trim().to_lowercase();
-        limit.set(50);
-        matches.set(vec![]);
-        if !query.is_empty() && ui.state.with(|s| !s.archived.is_empty()) {
-            spawn_local(async move {
-                TimeoutFuture::new(200).await;
-                if filter.get_untracked().trim().to_lowercase() != query {
-                    return;
-                }
-                if let Ok(ids) = call::<Vec<String>>(Request::SearchRooms {
-                    query: query.clone(),
-                })
-                .await
-                    && filter.get_untracked().trim().to_lowercase() == query
-                {
-                    matches.set(ids)
-                }
-            })
-        }
-    });
-    let field = NodeRef::<leptos::html::Input>::new();
-    let search = move |_| {
-        ui.searching.update(|active| *active = !*active);
-        filter.set(String::new());
-        request_animation_frame(move || {
-            if let Some(input) = field.get_untracked() {
-                let _ = input.focus();
-            }
-        });
-    };
-    view! {
-      <aside>
-        <div class="brand">
-          <div class="sign"><img src="public/mark.svg" alt="Xihe"/></div>
-          <div class="word" aria-hidden="true" inner_html=include_str!("word.svg")></div>
-          <button class="fold" aria-label=tr(TextKey::CollapseSidebar) title=tr(TextKey::CollapseSidebar) on:click=move|_|{ui.compact.set(true);ui.mobile.set(false)}>{icon("panel")}</button>
-        </div>
-        <button class="create" aria-label=tr(TextKey::NewChat) on:click=move|_|ui.open(String::new(),ui.agent.get_untracked())>{icon("plus")}{tr(TextKey::NewChat)}<kbd>"⌘ N"</kbd></button>
-        <nav aria-label=tr(TextKey::MainNavigation)>{Route::SIDEBAR.into_iter().map(|(page,label,glyph)|view!{
-            <button class:picked=move||ui.page.get().section()==page
-                aria-current=move||(ui.page.get().section()==page).then_some("page")
-                on:click=move|_|ui.goto(page)>{icon(glyph)}{tr(label)}</button>
-        }).collect_view()}</nav>
-        <div class="records">
-          <Show when=move||ui.searching.get() fallback=||tr(TextKey::RecentChats)>
-            <input class="filter" type="search" aria-label=tr(TextKey::SearchChats) placeholder=tr(TextKey::SearchChats) node_ref=field on:input=move|e|filter.set(event_target_value(&e))/>
-          </Show>
-          <button aria-label=move||if ui.searching.get(){tr(TextKey::CloseSearch)}else{tr(TextKey::SearchChats)} on:click=search>
-            {move||icon(if ui.searching.get(){"close"}else{"search"})}
-          </button>
-        </div>
-        <div class="recent">
-        {move||{
-            let keyword=if ui.searching.get(){filter.get().trim().to_lowercase()}else{String::new()};
-            let rooms=ui.state.with(|s|s.data.rooms.iter()
-                .filter(|r|keyword.is_empty() || matches.with(|ids|ids.contains(&r.id)) || r.title.to_lowercase().contains(&keyword) ||
-                    r.turns.iter().any(|t|t.question.to_lowercase().contains(&keyword)||t.answer.to_lowercase().contains(&keyword)))
-                .map(|r|(r.id.clone(),r.agent.clone(),r.title.clone(),s.busy.contains(&r.id))).collect::<Vec<_>>());
-            if rooms.is_empty(){return view!{<p>{if keyword.is_empty(){tr(TextKey::NoChats)}else{tr(TextKey::NoChatsFound)}}</p>}.into_any()}
-            let more=rooms.len()>limit.get();
-            let list=rooms.into_iter().take(limit.get()).map(|(id,agent,title,busy)|{
-                let key=id.clone();let del=id.clone();let name=title.clone();
-                view!{<div class="room" class:active=move||ui.room.get()==key&&ui.page.get()==Route::Chat>
-                    <button title=title.clone() on:click=move|_|ui.open(id.clone(),agent.clone())>{icon(if busy{"clock"}else{"chat"})}<span class="cut">{title.clone()}</span></button>
-                    <button class="remove" aria-label=tr(TextKey::DeleteChat) on:click=move|_|ui.edit(Edit::Delete("room".into(),del.clone(),name.clone()))>{icon("delete")}</button>
-                </div>}
-            }).collect_view();
-            view!{{list}{more.then(||view!{<button on:click=move|_|limit.update(|n|*n+=50)>{tr(TextKey::OlderRooms)}</button>})}}.into_any()
-        }}</div>
-        <div class="workspace">
-          <div class="terminal">{icon("computer")}</div>
-          <div>{tr(TextKey::LocalWorkspace)}<updater::CheckButton ui/></div>
-          <button title=tr(TextKey::Models) aria-label=tr(TextKey::ConfigureModels) on:click=move|_|ui.goto(Route::Models)>{icon("tune")}</button>
-        </div>
-      </aside>
-    }
-}
-
-#[component]
 pub(super) fn Header(ui: Ui) -> impl IntoView {
     let opened = move || ui.menu.get() == Menu::Agents;
     let extensions = Memo::new(move |_| {
@@ -135,7 +51,10 @@ pub(super) fn Header(ui: Ui) -> impl IntoView {
     });
     view! {
       <header>
-        <button aria-label=tr(TextKey::OpenNavigation) class="unfold" on:click=move|_|{ui.compact.set(false);ui.mobile.set(true)}>{icon("panel")}</button>
+        <button aria-label=tr(TextKey::OpenNavigation) class="unfold" on:click=move|_|{
+            ui.compact.set(false);
+            ui.mobile.set(window().inner_width().ok().and_then(|w|w.as_f64()).is_some_and(|w|w<=960.));
+        }>{icon("panel")}</button>
         <div class="agent-picker">
           <button class="who menu-trigger" aria-label=tr(TextKey::CurrentAgent) aria-expanded=move||opened().to_string() on:click=move|_|ui.toggle(Menu::Agents)>
             <div class="cube">{icon("model")}</div>

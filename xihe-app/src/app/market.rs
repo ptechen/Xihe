@@ -485,6 +485,27 @@ impl Catalog {
         self.visible.set(BATCH);
     }
 
+    fn tabs(self, ui: Ui, vertical: bool) -> impl IntoView {
+        [
+            (Tab::All, TextKey::All, "store"),
+            (Tab::Skills, TextKey::Skills, "skill"),
+            (Tab::Plugins, TextKey::Plugin, "plug"),
+            (Tab::Installed, TextKey::Installed, "pack"),
+        ]
+        .into_iter()
+        .map(|(tab,title,glyph)| {
+            let active = move || self.tab.get() == tab;
+            view! {
+                <button class:current=active aria-current=move||active().then_some("page")
+                    on:click=move|_|{self.select(tab);ui.mobile.set(false)}>
+                    {vertical.then(||icon(glyph))}{tr(title)}
+                    {(tab==Tab::Installed).then(||view!{<small>{move||ui.state.with(|s|s.data.addons.len())}</small>})}
+                </button>
+            }
+        })
+        .collect_view()
+    }
+
     fn select(self, tab: Tab) {
         if let Some(section) = document().get_element_by_id("market") {
             section.set_scroll_top(0);
@@ -678,6 +699,7 @@ pub(super) fn Market(ui: Ui) -> impl IntoView {
     let local_filter = move || typed() && !c.active().any(|f| f.started);
     let scroll = NodeRef::<leptos::html::Section>::new();
     view! {
+      <sidebar::SectionLinks ui>{c.tabs(ui,true)}</sidebar::SectionLinks>
       <section class="scroll" id="market" node_ref=scroll on:scroll=move|_|{
           if let Some(el) = scroll.get_untracked()
               && el.scroll_top()>0 && el.scroll_height()-el.scroll_top()-el.client_height()<440 {
@@ -699,11 +721,7 @@ pub(super) fn Market(ui: Ui) -> impl IntoView {
           <button class="import" on:click=move|_|ui.edit(Edit::Local)>{icon("plus")}{tr(TextKey::LocalImport)}</button>
         </div>
         <div class="tabs">
-          {[(Tab::All,tr(TextKey::All)),(Tab::Skills,tr(TextKey::Skills)),(Tab::Plugins,tr(TextKey::Plugin)),(Tab::Installed,tr(TextKey::Installed))].into_iter().map(|(tab,title)|view!{
-            <button class:current=move||c.tab.get()==tab on:click=move|_|c.select(tab)>{title}
-              {(tab==Tab::Installed).then(||view!{<small>{move||ui.state.with(|s|s.data.addons.len())}</small>})}
-            </button>
-          }).collect_view()}
+          {c.tabs(ui,false)}
           <span></span><button class="sort" on:click=move|_|c.by_name.update(|v|*v = !*v)>{move||if c.by_name.get(){tr(TextKey::SortByName)}else{tr(TextKey::SortRecommended)}}{icon("down")}</button>
         </div>
         <Show when=move||c.tab.get()!=Tab::Installed fallback=move||view!{<div class="catalog-status">

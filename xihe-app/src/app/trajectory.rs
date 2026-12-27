@@ -27,6 +27,8 @@ impl ToolState {
             Self::Waiting => tr(TextKey::AwaitingConfirmation),
             Self::Running => tr(TextKey::InProgress),
             Self::Completed => tr(TextKey::Succeeded),
+            Self::Interrupted => tr(TextKey::Interrupted),
+            Self::Skipped => tr(TextKey::Skipped),
             Self::Failed => tr(TextKey::RunFailed),
             Self::Refused => tr(TextKey::DeniedNotRun),
             Self::Unavailable => tr(TextKey::ApprovalUnavailable),
@@ -56,10 +58,16 @@ impl FileIssue {
 
 impl RunEvent {
     pub(super) fn describe(&self, turn: &Turn) -> (&'static str, String) {
+        let tool_label =
+            |name: &str, branch: &Option<usize>| match branch.and_then(|i| turn.consulted.get(i)) {
+                Some(peer) => format!("{} · {name}", peer.name),
+                None => name.to_owned(),
+            };
         match self {
-            Self::Started { model, scene } => {
-                (tr(TextKey::Model), format!("{} · {model}", scene.label()))
-            }
+            Self::Started { model, scene } => (
+                tr(TextKey::Model),
+                format!("{} · {model} · {}", scene.label(), turn.mode.label()),
+            ),
             Self::Context {
                 step,
                 skill,
@@ -127,19 +135,43 @@ impl RunEvent {
                 tr(TextKey::StrategyHint),
                 tr(FormatKey::WorkflowHint(*version)),
             ),
-            Self::Approval { name, allowed } => (
+            Self::Approval {
+                branch,
+                name,
+                allowed,
+                remember,
+            } => (
                 tr(TextKey::Approval),
                 format!(
-                    "{name} · {}",
-                    if *allowed {
+                    "{} · {}",
+                    tool_label(name, branch),
+                    if *remember {
+                        tr(TextKey::AllowSame)
+                    } else if *allowed {
                         tr(TextKey::AllowOnce)
                     } else {
                         tr(TextKey::NotApproved)
                     }
                 ),
             ),
-            Self::Tool { name, state, issue } => {
-                let mut detail = format!("{name} · {}", state.label());
+            Self::Tool {
+                branch,
+                name,
+                state,
+                issue,
+                reused_approval,
+            } => {
+                let status = match (state, turn.mode) {
+                    (ToolState::Refused, PermissionMode::Auto | PermissionMode::Plan) => {
+                        tr(TextKey::AutomaticallyBlocked)
+                    }
+                    _ => state.label(),
+                };
+                let mut detail = format!("{} · {status}", tool_label(name, branch));
+                if *reused_approval {
+                    detail.push_str(" · ");
+                    detail.push_str(tr(TextKey::ReusedApproval));
+                }
                 if let Some(reason) = issue {
                     detail.push_str(" · ");
                     detail.push_str(reason.label());
@@ -262,7 +294,11 @@ pub(super) fn timeline(ui: Ui, turn: &Turn, index: Option<usize>) -> AnyView {
         Some(event) => event.describe(turn).1,
         None => tr(FormatKey::RequestCounts {
             calls,
-            tools: turn.tools.len(),
+            tools: turn
+                .trace
+                .iter()
+                .filter(|event| matches!(event, RunEvent::Tool { .. }))
+                .count(),
         }),
     };
     let lines = turn
@@ -290,4 +326,39 @@ pub(super) fn timeline(ui: Ui, turn: &Turn, index: Option<usize>) -> AnyView {
         {retry.map(|i|view!{<button class="retry-team" disabled=move||ui.pending.get()
             on:click=move|_|ui.retry_team(room.clone(),i)>{icon("refresh")}{tr(TextKey::RetryCollaborationHint)}</button>})}
     }.into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contributor_events_are_attributed_without_relabeling_legacy_calls() {
+        let turn = Turn {
+            consulted: vec![Consultation {
+                peer: "a:p".into(),
+                name: "作者".into(),
+                status: BranchStatus::Interrupted,
+                stoppable: false,
+                assignment: String::new(),
+                reply: String::new(),
+                tools: vec!["write".into()],
+            }],
+            ..Default::default()
+        };
+        for raw in [
+            r#"{"kind":"approval","name":"write","allowed":true}"#,
+            r#"{"kind":"tool","name":"write","state":"completed","reused_approval":true}"#,
+        ] {
+            let mut json: serde_json::Value = serde_json::from_str(raw).unwrap();
+            let old: RunEvent = serde_json::from_value(json.clone()).unwrap();
+            assert!(old.describe(&turn).1.starts_with("write · "));
+            json["branch"] = 0.into();
+            let event: RunEvent = serde_json::from_value(json).unwrap();
+            assert_eq!(
+                event.describe(&turn).1,
+                format!("作者 · {}", old.describe(&turn).1)
+            );
+        }
+    }
 }

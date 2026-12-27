@@ -3,16 +3,26 @@
 use super::*;
 use FileCommand::*;
 
-pub(super) fn uses_mount(args: &Value) -> bool {
+pub(super) fn requires_all(name: &str, args: &Value) -> bool {
     let root = args["root"].as_str().unwrap_or("self");
     let path = args["path"].as_str().unwrap_or_default();
     root == "agents"
         || root.starts_with("agent:")
-        || (root == "self" && (mounted(path) || path.eq_ignore_ascii_case(profiles::CONFIG)))
+        || (root == "self"
+            && (mounted(path)
+                || (!FileTools::is_read(name) && path.eq_ignore_ascii_case(profiles::CONFIG))))
 }
 
 fn mounted(path: &str) -> bool {
     path == "agents" || path.starts_with("agents/")
+}
+
+pub(super) fn mount_path<'a>(root: &str, path: &'a str) -> Option<&'a str> {
+    match root {
+        "self" if mounted(path) => Some(path.strip_prefix("agents/").unwrap_or("")),
+        "agents" => Some(path),
+        _ => None,
+    }
 }
 
 impl FileCommand {
@@ -33,17 +43,11 @@ impl FileCommand {
         let list = matches!(self, List { .. } | Search { .. });
         let (root, path) = self.location();
         let selected = root.as_deref().unwrap_or("self");
-        let relative = match selected {
-            "self" if mounted(path) => path.strip_prefix("agents/").unwrap_or(""),
-            "agents" => path.as_str(),
-            _ => {
-                if selected == "self"
-                    && matches!(self, Move {destination,..} if mounted(destination))
-                {
-                    return Err("只能在同一工作空间内移动文件".into());
-                }
-                return Ok(None);
+        let Some(relative) = mount_path(selected, path) else {
+            if selected == "self" && matches!(self, Move {destination,..} if mounted(destination)) {
+                return Err("只能在同一工作空间内移动文件".into());
             }
+            return Ok(None);
         };
         if !all {
             return Err(FileError::new(
@@ -122,7 +126,11 @@ impl FileAccess<'_> {
         Ok(json!({"entries":entries,"occupied":occupied,"truncated":truncated,"models":models}))
     }
 
-    pub(super) fn directory_entry(&self, state: &mut State, cmd: FileCommand) -> FileResult<Value> {
+    pub(super) fn directory_entry(
+        &mut self,
+        state: &mut State,
+        cmd: FileCommand,
+    ) -> FileResult<Value> {
         let data = &state.saved.data;
         let find = |name: &str| {
             data.agents
@@ -159,7 +167,7 @@ impl FileAccess<'_> {
                     model: self.actor.model.clone(),
                     ..Default::default()
                 };
-                self.host.save_agent(state, agent)?;
+                self.created_agent = Some(self.host.save_agent(state, agent)?.id);
                 Ok(
                     json!({"created":format!("agents/{path}"), "existing_files":["agent.json","IDENTITY.md","SOUL.md","AGENTS.md"]}),
                 )

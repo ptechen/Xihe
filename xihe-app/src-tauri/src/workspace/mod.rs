@@ -1,8 +1,14 @@
-pub(crate) use file_tools::{FileTools, UseFiles, allowed_name as allowed_workspace_name};
+pub(crate) use file_tools::{
+    FileApproval, FileDecision, FileTools, UseFiles, allowed_name as allowed_workspace_name,
+};
+use xihe_sqlite::DispatchStore as _;
+use xihe_sqlite::library::PendingDeliveries as _;
 mod automation;
 mod board;
 mod channels;
 mod conditions;
+mod delegation;
+pub(crate) use delegation::{Delegation, Recruit};
 mod devices;
 mod directories;
 mod documents;
@@ -28,7 +34,7 @@ use crate::{
     evolution::{LocalEvolution, TrainingTarget, Worker},
     extensions::{ExtensionIcons, LocalPackages, Market, Packages, Toolbox},
     learning::{DesktopLearning, Profile},
-    runtime::{History, Inference, Session},
+    runtime::{History, Inference, ManualGrants, Session},
     shared::*,
 };
 use channels::Channel;
@@ -48,7 +54,7 @@ use std::{
 };
 use uuid::Uuid;
 
-// Keep the original library.json layout. Only this structure is written to disk.
+// The v1 import/export format and in-memory domain model.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct LibraryFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,24 +71,6 @@ struct LibraryFile {
     previous_addons: HashMap<String, Addon>,
 }
 
-impl LibraryFile {
-    fn decode(raw: &[u8]) -> serde_json::Result<Self> {
-        // Only the old layout needs conversion. Leave its samples and releases
-        // in the original directory, outside the current model's LoRA store.
-        if let Ok(saved) = serde_json::from_slice(raw) {
-            return Ok(saved);
-        }
-        let mut doc: Value = serde_json::from_slice(raw)?;
-        if let Some(configs) = doc.get_mut("evolution").and_then(Value::as_object_mut) {
-            configs.retain(|_, config| {
-                !(config["teacher"].is_string()
-                    && (config["student"].is_string() || config["target"].is_string()))
-            });
-        }
-        serde_json::from_value(doc)
-    }
-}
-
 #[derive(Default)]
 struct State {
     bootstrapping: std::collections::HashSet<String>,
@@ -93,19 +81,32 @@ struct State {
     keys: HashMap<String, String>,
     config: HashMap<(String, String), Value>,
     running: HashMap<String, Session>,
+    manual_grants: HashMap<String, ManualGrants>,
     workers: HashMap<String, Arc<Worker>>,
 }
+// Keep this guard last in Workspace so the database closes before we unlock.
+struct WorkspaceLock(fs::File);
+
+impl Drop for WorkspaceLock {
+    fn drop(&mut self) {
+        // A concurrent tool launch can momentarily inherit a duplicate handle.
+        // Closing our copy alone would leave the lock held until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 pub(crate) struct Workspace {
     root: PathBuf,
     state: Mutex<State>,
-    db: Mutex<rusqlite::Connection>,
+    db: Mutex<xihe_sqlite::Store>,
+    library: Mutex<xihe_sqlite::library::LibraryStore>,
     revision: std::sync::atomic::AtomicU64,
     hook: Mutex<Option<tokio::task::JoinHandle<()>>>,
     devices: Mutex<devices::Hub>,
     market: Market,
     lifecycle: tokio::sync::Mutex<()>,
-    // library.json is atomically replaced, so lock a stable sibling for the full lifetime.
-    _ownership: fs::File,
+    // Hold ownership across conversion, dispatch recovery and all writes.
+    _ownership: WorkspaceLock,
 }
 
 impl Workspace {
@@ -124,26 +125,50 @@ impl Workspace {
             }
             std::fs::TryLockError::Error(e) => format!("无法锁定工作空间，{e}"),
         })?;
+        let ownership = WorkspaceLock(ownership);
         fs::create_dir_all(root.join("packages")).map_err(|e| e.to_string())?;
-        let library = fs::read(root.join("library.json"));
-        let fresh = matches!(&library, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-        let mut saved = match library {
-            Ok(raw) => LibraryFile::decode(&raw).map_err(|_| "工作空间文件损坏，已停止写入")?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => LibraryFile {
-                data: Library {
-                    agents: vec![Agent {
-                        id: "main".into(),
-                        name: "羲和助手".into(),
+        let (existing, mut saved, fresh) = if let Some((db, saved)) = history::read_existing(&root)?
+        {
+            (Some(db), saved, false)
+        } else {
+            let path = root.join("library.json");
+            if path.is_symlink() {
+                return Err("旧资料库路径无效".into());
+            }
+            match fs::read(&path) {
+                Ok(raw) => {
+                    let mut saved =
+                        LibraryFile::decode(&raw).map_err(|_| "工作空间文件损坏，已停止写入")?;
+                    if !saved.room_refs.is_empty() {
+                        let archive = root.join("dispatch.sqlite");
+                        if archive.is_symlink() {
+                            return Err("会话库路径无效".into());
+                        }
+                        let reader = xihe_sqlite::Store::read_only(archive)
+                            .map_err(|_| "会话库不完整，请恢复配套的 dispatch.sqlite")?;
+                        saved.load_rooms(&reader)?;
+                    }
+                    history::backup_legacy(&root, &saved)?;
+                    (None, saved, false)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+                    None,
+                    LibraryFile {
+                        data: Library {
+                            agents: vec![Agent {
+                                id: "main".into(),
+                                name: "羲和助手".into(),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        },
                         ..Default::default()
-                    }],
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            Err(e) => return Err(e.to_string()),
+                    },
+                    true,
+                ),
+                Err(e) => return Err(e.to_string()),
+            }
         };
-        let db = Self::open_mail(&root)?;
-        saved.load_rooms(&db)?;
         let legacy_profiles = saved
             .data
             .agents
@@ -189,7 +214,30 @@ impl Workspace {
                 addon.missing = vec![e];
             }
         }
+        let library = match existing {
+            Some(db) => db,
+            None => {
+                let db = history::install(&root, &saved)?;
+                for room in saved
+                    .data
+                    .rooms
+                    .iter_mut()
+                    .skip(50)
+                    .filter(|r| r.task.is_none())
+                {
+                    room.last_sent_at = room.last_sent_at();
+                    room.last_mode = room.last_mode();
+                    room.turns = Vec::new();
+                }
+                db
+            }
+        };
+        let db = Self::open_mail(&root)?;
+        library
+            .transfer_deliveries(&db)
+            .map_err(|e| e.to_string())?;
         let workspace = Self {
+            library: Mutex::new(library),
             db: Mutex::new(db),
             revision: std::sync::atomic::AtomicU64::new(1),
             hook: Mutex::default(),
@@ -228,43 +276,14 @@ impl Workspace {
         }
     }
 
-    fn store(&self, data: &LibraryFile) -> Result<()> {
-        let mut manifest = self.stage_rooms(data)?.unwrap_or_else(|| data.clone());
-        manifest.separate_grants();
-        let data = &manifest;
-        let mut file = tempfile::NamedTempFile::new_in(&self.root).map_err(|e| e.to_string())?;
-        {
-            let mut writer = std::io::BufWriter::new(&mut file);
-            serde_json::to_writer(&mut writer, data).map_err(|e| e.to_string())?;
-            writer.flush().map_err(|e| e.to_string())?;
-        }
-        file.flush()
-            .and_then(|_| file.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        file.persist(self.root.join("library.json"))
-            .map_err(|e| e.to_string())?;
-        self.prune_rooms(&data.room_refs);
-        self.changed();
-        Ok(())
-    }
     fn snapshot(&self) -> Result<Value> {
         let s = self.skill_state()?;
         let revision = self.version();
-        let mut data = s.saved.data.clone();
-        let mut archived = vec![];
-        for room in data.rooms.iter_mut().skip(50) {
-            if room.task.is_none() && !room.turns.is_empty() {
-                archived.push(room.id.clone());
-                room.turns.clear();
-            }
-        }
+        let (data, archived) = self.visible(&s.saved.data)?;
         let (grants, deliveries) = self.mail_snapshot()?;
+        let pending_mail = self.mail()?.pending_events([])?;
         Ok(json!(Snapshot {
-            pending_mail: self.query(|db| db.query_row(
-                "SELECT count(*) FROM inbound WHERE state IN ('new','interrupted')",
-                [],
-                |r| r.get(0)
-            ))?,
+            pending_mail,
             grants,
             deliveries,
             revision,
@@ -288,7 +307,7 @@ impl Workspace {
                 .map(|a| (a.id.clone(), a.skill_folders.clone()))
                 .collect(),
             skill_menu: s.saved.skill_menu(),
-            skill_stats: s.saved.data.skill_stats(),
+            skill_stats: self.skill_stats()?,
             data,
             archived,
             channels: s.channels.values().map(|c| c.info.clone()).collect(),
@@ -322,7 +341,17 @@ impl Workspace {
         if let Request::SaveAgent { agent } = request {
             return self.save_agent(s, agent).map(|_| ());
         }
-        let mut data = s.saved.data.clone();
+        match &request {
+            Request::RateSkill { room, .. } | Request::Review { room, .. } => {
+                self.hydrate(s, room)?
+            }
+            Request::Learning {
+                agent,
+                action: LearningAction::Clear | LearningAction::Rollback,
+            } => self.hydrate_agent(s, agent)?,
+            _ => {}
+        }
+        let mut data = s.saved.data.draft(&request);
         let mut key_change = None;
         let mut remove_package = None;
         let mut previous = None;
@@ -482,7 +511,13 @@ impl Workspace {
             }
             Request::Delete { kind, id } => match kind.as_str() {
                 "room" if !s.running.contains_key(&id) => {
+                    // The reply can be durable before the completion task forwards it.
+                    // Hold the state lock so no new turn can start during deletion.
+                    self.library()?
+                        .transfer_room_deliveries(&*self.mail()?, &id)
+                        .map_err(|e| format!("回复尚未加入投递队列，会话已保留。{e}"))?;
                     data.rooms.retain(|r| r.id != id);
+                    s.manual_grants.remove(&id);
                     for task in data.desks.iter_mut().flat_map(|d| &mut d.schedules) {
                         if task.last_room == id {
                             task.last_room.clear();
@@ -558,7 +593,7 @@ impl Workspace {
             },
             _ => return Err("无效操作".into()),
         }
-        let old = std::mem::replace(&mut s.saved.data, data);
+        let mut old = std::mem::replace(&mut s.saved.data, data);
         if let Err(e) = self.store_changes(&old, &s.saved) {
             s.saved.data = old;
             if let Some((id, profile)) = previous {
@@ -569,44 +604,35 @@ impl Workspace {
             }
             return Err(e);
         }
+        s.saved.data.reuse_transcripts(&mut old);
         self.forget_removed_credentials(&old, &s.saved.data);
         let active = |agent: &str, model: &str| {
             s.saved.data.agents.iter().any(|a| a.id == agent)
                 && s.saved.data.models.iter().any(|m| m.id == model)
         };
-        let removed: Vec<String> = self.query(|db| {
-            db.prepare("SELECT id,agent,model FROM vault WHERE agent!=''")?
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                    ))
-                })?
-                .filter_map(|r| match r {
-                    Ok((_, a, m)) if active(&a, &m) => None,
-                    other => Some(other.map(|t| t.0)),
-                })
-                .collect()
-        })?;
+        let mut removed: std::collections::BTreeSet<String> = self
+            .mail()?
+            .vault_bindings([], |r| {
+                Ok((
+                    r.get::<String>(0)?,
+                    r.get::<String>(1)?,
+                    r.get::<String>(2)?,
+                ))
+            })?
+            .filter_map(|r| match r {
+                Ok((_, a, m)) if active(&a, &m) => None,
+                other => Some(other.map(|t| t.0)),
+            })
+            .collect::<xihe_sqlite::Result<_>>()?;
+        removed.extend(
+            s.channels
+                .values()
+                .filter(|c| !active(&c.info.agent, &c.info.model))
+                .map(|c| c.id.clone()),
+        );
         for id in removed {
-            self.forget(&id)?;
-            self.clear_channel(&id)?
+            self.disconnect_locked(s, &id)?;
         }
-        let retained = s
-            .channels
-            .iter()
-            .filter(|(_, c)| active(&c.info.agent, &c.info.model))
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        s.channels.retain(|id, c| {
-            let keep = retained.contains(id);
-            if !keep {
-                let _ = self.clear_channel(&c.id);
-                c.cancel.send_replace(true);
-            }
-            keep
-        });
         if let Some((id, key)) = key_change {
             if key.is_empty() {
                 s.boards.remove(&id);
@@ -655,30 +681,11 @@ impl Workspace {
                     return Err("每次最多读取 50 个会话".into());
                 }
                 let s = self.lock()?;
-                return Ok(json!(
-                    s.saved
-                        .data
-                        .rooms
-                        .iter()
-                        .filter(|r| ids.contains(&r.id))
-                        .collect::<Vec<_>>()
-                ));
+                return Ok(json!(self.page(&s.saved.data.rooms, &ids)?));
             }
             Request::SearchRooms { query } => {
-                let text = query.to_lowercase();
-                let s = self.lock()?;
                 return Ok(json!(
-                    s.saved
-                        .data
-                        .rooms
-                        .iter()
-                        .filter(|r| r.title.to_lowercase().contains(&text)
-                            || r.turns
-                                .iter()
-                                .any(|t| t.question.to_lowercase().contains(&text)
-                                    || t.answer.to_lowercase().contains(&text)))
-                        .map(|r| &r.id)
-                        .collect::<Vec<_>>()
+                    self.library()?.search(&query).map_err(|e| e.to_string())?
                 ));
             }
             Request::Changes { revision } if revision == self.version() => {
@@ -769,12 +776,17 @@ impl Workspace {
                 self.market.forget_mcp(&credential)?;
                 return Ok(Value::Null);
             }
-            Request::DecideMcp { room, id, allow } => {
+            Request::DecideMcp {
+                room,
+                id,
+                allow,
+                remember,
+            } => {
                 self.lock()?
                     .running
                     .get(&room)
                     .ok_or("请求已结束")?
-                    .decide(&id, allow)?;
+                    .decide(&id, allow, remember)?;
                 return Ok(Value::Null);
             }
             Request::ProbeMcp { entry } => return Ok(json!(self.market.discover(&entry).await?)),
@@ -929,6 +941,7 @@ impl Workspace {
                 installed.keep();
             }
             Request::Vision {
+                mode,
                 agent,
                 room,
                 text,
@@ -952,10 +965,15 @@ impl Workspace {
                         text: content.text,
                         ..Default::default()
                     },
-                    Origin::Vision(content.image),
+                    Origin::Vision(content.image, mode),
                 );
             }
-            Request::Send { agent, room, text } => {
+            Request::Send {
+                agent,
+                room,
+                text,
+                mode,
+            } => {
                 return self.start(
                     agent,
                     room,
@@ -963,7 +981,7 @@ impl Workspace {
                         text,
                         ..Default::default()
                     },
-                    Origin::Chat,
+                    Origin::Chat(mode),
                 );
             }
             Request::Status { room } => {
@@ -999,11 +1017,19 @@ impl Workspace {
         plan: Plan,
         origin: Origin,
     ) -> Result<Value> {
+        let mode = match &origin {
+            Origin::Chat(mode) | Origin::Vision(_, mode) => *mode,
+            _ => PermissionMode::Manual,
+        };
+        let planning = mode == PermissionMode::Plan;
         let text = plan.text.clone();
         if text.trim().is_empty() || text.len() > 64000 {
             return Err("请输入消息，单次限 64 KB".into());
         }
         let mut s = self.skill_state()?;
+        if !room.is_empty() {
+            self.hydrate(&mut s, &room)?;
+        }
         let a = match &origin {
             Origin::Scheduled(model, _) | Origin::Incoming(model, ..) => s.pinned(&agent, model)?,
             _ => s
@@ -1058,34 +1084,19 @@ impl Workspace {
         };
         let mut peers = s.peers(&a, &plan, &origin)?;
         for peer in &mut peers {
-            peer.system = self.role(&peer.agent)?;
-            if !plan.review_last
-                && a.scene == Scene::Standard
-                && let Some(files) = FileTools::bind(self, &s.saved.data, &peer.agent, false)
-            {
-                // Ordinary branches get their own file grants, never the leader's
-                // plugins. Only explicit one-off permission adds external tools.
-                let execution = peer
-                    .execution
-                    .get_or_insert_with(|| crate::runtime::PeerTools {
-                        connections: Connections::default(),
-                        packages: vec![],
-                        files: None,
-                    });
-                execution.files = Some(files);
-            }
+            self.prepare_peer(&s, peer, !plan.review_last && a.scene == Scene::Standard)?;
         }
         let delivery = if plan.deliver {
             Some(s.destination(&a, &origin)?)
         } else {
             None
         };
-        if matches!(origin, Origin::Vision(_)) && (m.anthropic || m.gateway()) {
+        if matches!(origin, Origin::Vision(..)) && (m.anthropic || m.gateway()) {
             return Err("图片需使用支持视觉的 OpenAI 兼容直连模型".into());
         }
-        let incoming = matches!(origin, Origin::Incoming(..) | Origin::Vision(_));
+        let incoming = matches!(origin, Origin::Incoming(..) | Origin::Vision(..));
         let isolated = a.scene == Scene::Isolated;
-        let worker = if incoming || isolated {
+        let worker = if incoming || isolated || planning {
             None
         } else {
             s.worker(&self.root, &m.id)?
@@ -1100,8 +1111,10 @@ impl Workspace {
                 .unwrap_or_default()
         };
         let mut system = self.role(&a)?;
-        let private =
-            matches!(origin, Origin::Chat | Origin::Manual(_) | Origin::Retry(..)) && !plan.deliver;
+        let private = matches!(
+            origin,
+            Origin::Chat(_) | Origin::Manual(_) | Origin::Retry(..)
+        ) && !plan.deliver;
         if private && !isolated {
             let memory = !s
                 .saved
@@ -1111,8 +1124,9 @@ impl Workspace {
             self.files(&a)?
                 .attach_personal(&mut system, &mut desk, memory)?;
         }
-        let bootstrap = if !isolated
-            && matches!(origin, Origin::Chat)
+        let bootstrap = if !planning
+            && !isolated
+            && matches!(origin, Origin::Chat(_))
             && !text.trim_start().starts_with('/')
             && !s.bootstrapping.contains(&agent)
         {
@@ -1127,7 +1141,7 @@ impl Workspace {
         let history = if let Origin::Incoming(_, route, event) = &origin
             && !isolated
         {
-            self.channel_history(route, event, &m, &s.saved.data)?
+            self.channel_history(route, event, &m)?
         } else if fresh {
             History::default()
         } else {
@@ -1149,7 +1163,7 @@ impl Workspace {
         } else {
             s.packages(&a)
         };
-        if a.scene == Scene::Knowledge {
+        if planning || a.scene == Scene::Knowledge {
             for (addon, _) in &mut packages {
                 addon.executable = false;
                 addon
@@ -1158,10 +1172,14 @@ impl Workspace {
             }
         }
         if !incoming {
-            s.saved.check_command(&a, &desk, &packages, &plan)?
+            s.saved.check_command(&a, &desk, &packages, &plan)?;
+            if !isolated {
+                // A failed lookup must leave the schedule and any delivery unclaimed.
+                desk.history(self, &room)?;
+            }
         }
         if fresh {
-            let mut data = s.saved.data.clone();
+            let mut data = s.saved.data.configuration();
             if let Origin::Scheduled(ref model, ref token) = origin {
                 let entry = data
                     .desk_mut(&agent, model)
@@ -1180,14 +1198,16 @@ impl Workspace {
                             scheduled: matches!(origin, Origin::Scheduled(..)),
                             started: jobs::now(),
                         }),
-                        Origin::Chat
-                        | Origin::Vision(_)
+                        Origin::Chat(_)
+                        | Origin::Vision(..)
                         | Origin::Incoming(..)
                         | Origin::Retry(..) => None,
                     },
                     id: room.clone(),
                     agent: agent.clone(),
                     title: text.chars().take(30).collect(),
+                    last_sent_at: None,
+                    last_mode: None,
                     turns: vec![],
                 },
             );
@@ -1198,26 +1218,23 @@ impl Workspace {
             {
                 self.prepare_delivery(c, &room)?;
             }
-            if let Err(error) = self.commit(&mut s, data) {
-                let _ = self.query(|db| {
-                    db.execute(
-                        "DELETE FROM outbox WHERE id=? AND status='preparing'",
-                        [&room],
-                    )
-                });
+            if let Err(error) = self.commit_configuration(&mut s, data) {
+                let _ = self
+                    .mail()
+                    .and_then(|db| db.cancel_preparation(xihe_sqlite::params![&room]));
                 return Err(error);
             }
             if let Origin::Incoming(_, route, event) = &origin {
-                self.query(|db| {
-                    db.execute(
-                        "UPDATE inbound SET room=? WHERE route=? AND event=? AND state='started'",
-                        rusqlite::params![room, route, event],
-                    )
-                })?;
+                self.mail()?
+                    .attach_room(xihe_sqlite::params![room, route, event])?;
             }
         }
-        let interactive = matches!(origin, Origin::Manual(_) | Origin::Retry(..) | Origin::Chat);
+        let interactive = matches!(
+            origin,
+            Origin::Manual(_) | Origin::Retry(..) | Origin::Chat(_)
+        );
         let file_tools = FileTools::bind(self, &s.saved.data, &a, interactive);
+        let delegation = Delegation::bind(self, &a, &s.saved.data, &origin, &plan);
         let (session, mut job) = Session::create(
             a,
             m.clone(),
@@ -1227,7 +1244,8 @@ impl Workspace {
             text,
             self.market.clone(),
         );
-        if !incoming
+        if !planning
+            && !incoming
             && !matches!(origin, Origin::Scheduled(..))
             && let Ok(other) = s.model(&m.fallback)
             && (!other.needs_key || s.keys.contains_key(&other.id))
@@ -1235,14 +1253,11 @@ impl Workspace {
         {
             job.fallback = Some((other.clone(), s.keys.get(&other.id).cloned()));
         }
-        if let Origin::Vision(image) = &origin {
+        if let Origin::Vision(image, _) = &origin {
             job.image = Some(image.clone())
         }
         job.system = system;
         job.desk = desk;
-        if !incoming && !isolated {
-            job.desk.history(&s.saved.data, &room);
-        }
         job.can_retry_team = matches!(origin, Origin::Manual(_) | Origin::Retry(..))
             && !plan.execute_peers
             && !plan.deliver
@@ -1254,6 +1269,13 @@ impl Workspace {
         job.peers = peers;
         job.interactive = interactive;
         job.file_tools = file_tools;
+        job.set_mode(mode);
+        if matches!(origin, Origin::Chat(PermissionMode::Manual)) {
+            job.manual = Some(s.manual_grants.entry(room.clone()).or_default().clone());
+        } else if mode != PermissionMode::Manual {
+            s.manual_grants.remove(&room);
+        }
+        job.delegation = delegation;
         job.evolution = worker.map(|w| (w, room.clone()));
         if !incoming && !isolated {
             job.learning = s.saved.learning.entry(agent.clone()).or_default().begin();
@@ -1265,8 +1287,11 @@ impl Workspace {
         let host = self.clone();
         let id = room.clone();
         tokio::spawn(async move {
+            let sent_at = jobs::now();
             let mut turn = job.run().await;
+            turn.sent_at = Some(sent_at);
             let mut send = None;
+            let mut persisted = false;
             if let Ok(mut s) = host.lock() {
                 let mut delivery = delivery;
                 if turn.review_last
@@ -1342,7 +1367,28 @@ impl Workspace {
                 if let Some(r) = s.saved.data.rooms.iter_mut().find(|r| r.id == id) {
                     r.turns.push(turn);
                 }
-                if let Err(e) = host.store(&s.saved) {
+                let event = if let Origin::Incoming(_, _, event) = &origin {
+                    Some(event.as_str())
+                } else {
+                    None
+                };
+                let delivery_id = send
+                    .as_ref()
+                    .map(|(c, _)| event.map_or_else(|| id.clone(), |e| format!("{}:{e}", c.id)));
+                let intent = send
+                    .as_ref()
+                    .zip(delivery_id.as_deref())
+                    .filter(|((c, _), _)| !*c.cancel.borrow())
+                    .map(|((c, text), key)| xihe_sqlite::library::Delivery {
+                        id: key,
+                        route: &c.id,
+                        room: &id,
+                        service: &c.info.service,
+                        event,
+                        body: text,
+                        created: jobs::now(),
+                    });
+                if let Err(e) = host.persist(&s.saved, None, None, intent.as_ref()) {
                     if let Some((_, text)) = &mut send {
                         *text = "回复未能保存，请在电脑检查磁盘。".into()
                     }
@@ -1360,8 +1406,11 @@ impl Workspace {
                         t.experience = None;
                         t.error = format!("本次回复未写入磁盘，{e}");
                     }
-                } else if success && let Some(first) = bootstrap {
-                    first.finish();
+                } else {
+                    persisted = true;
+                    if success && let Some(first) = bootstrap {
+                        first.finish();
+                    }
                 }
                 s.running.remove(&id);
             }
@@ -1371,7 +1420,12 @@ impl Workspace {
                 } else {
                     None
                 };
-                if let Err(e) = host.queue_answer(&channel, &id, event, &text) {
+                let queued = if persisted {
+                    host.forward_deliveries()
+                } else {
+                    host.queue_answer(&channel, &id, event, &text)
+                };
+                if let Err(e) = queued {
                     host.channel_status(&channel, &e);
                 }
             }

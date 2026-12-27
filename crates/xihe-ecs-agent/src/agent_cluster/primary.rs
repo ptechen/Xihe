@@ -1,4 +1,5 @@
 //! 协调器主备。任期校验与状态变更在同一个写事务内。
+
 use super::*;
 use crate::ecs_schedule::StopToken;
 
@@ -10,11 +11,7 @@ pub(super) fn now() -> SysResult<i64> {
 }
 pub(super) fn check(tx: &Transaction<'_>, term: Option<(i64, i64)>, now: i64) -> SysResult {
     let current = tx
-        .query_row(
-            "SELECT term,deadline FROM xihe_primary WHERE slot=1",
-            [],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-        )
+        .primary_term([], |row| Ok((row.get::<i64>(0)?, row.get::<i64>(1)?)))
         .optional()
         .map_err(error)?;
     match (current, term) {
@@ -39,15 +36,19 @@ impl Coordinator {
         if let Some(pg) = self.pg() {
             return pg.campaign(node, ms).await;
         }
-        let term=self.sqlite()?.submit(move |db|{
-            let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
-            let now=now()?;
-            let term=tx.query_row("INSERT INTO xihe_primary VALUES(1,1,?1,?2)
-                ON CONFLICT(slot) DO UPDATE SET term=term+1,node=excluded.node,deadline=excluded.deadline
-                WHERE deadline<=?3 RETURNING term",params![node,now+ms,now],|r|r.get::<_,i64>(0)).optional().map_err(error)?;
-            tx.commit().map_err(error)?;
-            Ok(term)
-        }).await?;
+        let term = self
+            .sqlite()?
+            .submit(move |db| {
+                let tx = db.immediate().map_err(error)?;
+                let now = now()?;
+                let term = tx
+                    .elect_primary(params![node, now + ms, now])
+                    .optional()
+                    .map_err(error)?;
+                tx.commit().map_err(error)?;
+                Ok(term)
+            })
+            .await?;
         Ok(term.map(|epoch| Self {
             term: Some((epoch, ms)),
             ..self.clone()
@@ -122,11 +123,8 @@ impl Coordinator {
             return pg.renew(ttl).await;
         }
         self.transaction(move |tx, now| {
-            tx.execute(
-                "UPDATE xihe_primary SET deadline=?1 WHERE slot=1",
-                [now + ttl],
-            )
-            .map_err(error)?;
+            tx.renew_primary(xihe_sqlite::params![now + ttl])
+                .map_err(error)?;
             Ok(())
         })
         .await
@@ -140,19 +138,7 @@ impl Coordinator {
         }
         self.transaction(|_, _| Ok(())).await?;
         self.sqlite()?
-            .submit(move |db| {
-                let mut create = std::fs::OpenOptions::new();
-                create.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    create.mode(0o600);
-                }
-                let path = dest.to_str().ok_or_else(|| error("invalid backup path"))?;
-                drop(create.open(&dest).map_err(error)?);
-                db.execute("VACUUM INTO ?1", [path]).map_err(error)?;
-                Ok(())
-            })
+            .submit(move |db| db.backup_to(&dest).map_err(error))
             .await
     }
 }

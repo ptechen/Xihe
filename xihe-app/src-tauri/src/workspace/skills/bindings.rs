@@ -152,7 +152,7 @@ impl Workspace {
         settings: BindingSettings,
     ) -> Result<()> {
         let mut s = self.skill_state()?;
-        let mut data = s.saved.data.clone();
+        let mut data = s.saved.data.configuration();
         let addon = data
             .version(&id, &version)
             .filter(|_| !version.is_empty())
@@ -183,7 +183,7 @@ impl Workspace {
         if a.addons.contains(&id) {
             data.check_conflicts(&agent)?
         }
-        self.commit(&mut s, data)?;
+        self.commit_configuration(&mut s, data)?;
         if changed {
             s.config.remove(&(agent, id));
         }
@@ -197,7 +197,7 @@ impl Workspace {
         forget: bool,
     ) -> Result<()> {
         let mut s = self.skill_state()?;
-        let mut data = s.saved.data.clone();
+        let mut data = s.saved.data.configuration();
         let a = data.agent_mut(&agent)?;
         if !a.bindings.contains_key(&id) {
             return Err("此智能体未绑定该扩展".into());
@@ -206,7 +206,7 @@ impl Workspace {
         if forget {
             a.bindings.remove(&id);
         }
-        self.commit(&mut s, data)?;
+        self.commit_configuration(&mut s, data)?;
         if forget {
             s.config.remove(&(agent, id));
         }
@@ -247,7 +247,7 @@ impl Workspace {
         let key = (agent.clone(), id.clone());
         let (addon, existing, config) = {
             let s = self.skill_state()?;
-            let mut candidate = s.saved.data.clone();
+            let mut candidate = s.saved.data.configuration();
             let a = candidate.agent_mut(&agent)?;
             let prior = a.bindings.get(&id).cloned();
             let version = prior.as_ref().map(|b| b.version.as_str()).unwrap_or("");
@@ -294,7 +294,7 @@ impl Workspace {
             .map(|t| t.name)
             .collect::<Vec<_>>();
         let mut s = self.skill_state()?;
-        let mut data = s.saved.data.clone();
+        let mut data = s.saved.data.configuration();
         if s.config.get(&key) != config.as_ref()
             || data.version(&id, addon.version_id()) != Some(&addon)
         {
@@ -313,6 +313,6 @@ impl Workspace {
         owner.bindings.insert(id.clone(), binding);
         owner.addons.push(id);
         data.check_conflicts(&agent)?;
-        self.commit(&mut s, data)
+        self.commit_configuration(&mut s, data)
     }
 }

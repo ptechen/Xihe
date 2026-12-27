@@ -102,7 +102,16 @@ pub(crate) async fn read_request(conn: &mut tokio::net::TcpStream) -> Value {
 }
 
 pub(crate) async fn send_and_wait(host: &Arc<Workspace>, agent: &str, text: &str) -> String {
-    send_in_room_and_wait(host, agent, "", text).await
+    send_in_room_and_wait(host, agent, "", text, &[]).await
+}
+
+pub(crate) async fn send_with_approvals(
+    host: &Arc<Workspace>,
+    agent: &str,
+    text: &str,
+    expected: &[&str],
+) -> String {
+    send_in_room_and_wait(host, agent, "", text, expected).await
 }
 
 async fn send_in_room_and_wait(
@@ -110,9 +119,11 @@ async fn send_in_room_and_wait(
     agent: &str,
     room: &str,
     text: &str,
+    expected: &[&str],
 ) -> String {
     let id = host
         .dispatch(Request::Send {
+            mode: Default::default(),
             agent: agent.into(),
             room: room.into(),
             text: text.into(),
@@ -122,14 +133,31 @@ async fn send_in_room_and_wait(
         .as_str()
         .unwrap()
         .to_string();
+    let mut approvals = expected.iter();
     for _ in 0..200 {
-        if host
+        let status = host
             .dispatch(Request::Status { room: id.clone() })
             .await
-            .unwrap()
-            .is_null()
-        {
+            .unwrap();
+        if status.is_null() {
+            assert_eq!(approvals.len(), 0, "missing approvals");
             return id;
+        }
+        if !expected.is_empty()
+            && let Some(prompt) = status["approval"]["id"].as_str()
+        {
+            assert_eq!(
+                status["approval"]["name"],
+                *approvals.next().expect("unexpected approval")
+            );
+            host.dispatch(Request::DecideMcp {
+                room: id.clone(),
+                id: prompt.into(),
+                allow: true,
+                remember: false,
+            })
+            .await
+            .unwrap();
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
@@ -197,7 +225,7 @@ async fn agent_model_plugin_round_trip() {
             conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
         }
     });
-    let id = send_and_wait(&host, "main", "time?").await;
+    let id = send_with_approvals(&host, "main", "time?", &["world_clock"]).await;
     let snap = host.dispatch(Request::Load).await.unwrap();
     assert_eq!(
         snap["data"]["rooms"][0]["turns"][0]["answer"], "已查询",
@@ -205,11 +233,7 @@ async fn agent_model_plugin_round_trip() {
     );
     server.await.unwrap();
     assert!(!snap.to_string().contains(key));
-    assert!(
-        !fs::read_to_string(dir.path().join("library.json"))
-            .unwrap()
-            .contains(key)
-    );
+    assert!(!host.persisted().to_string().contains(key));
     drop(host);
     let restart = Arc::new(Workspace::open(dir.path().into()).unwrap());
     let snap = restart
@@ -228,6 +252,7 @@ async fn agent_model_plugin_round_trip() {
     assert!(
         restart
             .dispatch(Request::Send {
+                mode: Default::default(),
                 agent: "main".into(),
                 room: id,
                 text: "again".into()
@@ -538,7 +563,7 @@ async fn streaming_feedback_survives_restart_without_sharing_transcripts() {
             .await
             .is_err()
     );
-    let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let saved: Value = host.persisted();
     assert!(!saved["learning"].to_string().contains("private-"));
     drop(host);
     let host = open();
@@ -828,7 +853,7 @@ async fn desktop_model_evolution() {
     // Room 16 is in the stable 5% canary bucket. With the HTTP provider offline,
     // exercise the workspace system prompt and then the restored conversation.
     let check_reply = async |host: &Arc<Workspace>, question: &str, expected: &str| {
-        send_in_room_and_wait(host, "main", "16", question).await;
+        send_in_room_and_wait(host, "main", "16", question, &[]).await;
         let snap: Snapshot =
             serde_json::from_value(host.dispatch(Request::Load).await.unwrap()).unwrap();
         let room = snap.data.rooms.iter().find(|room| room.id == "16").unwrap();

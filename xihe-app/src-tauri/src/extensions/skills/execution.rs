@@ -99,7 +99,7 @@ impl Toolbox {
             self.descriptors.push(ToolDescriptor::new(
                 name,
                 format!(
-                    "经用户单次批准，在隔离环境运行 /{} 的固定脚本，不接受参数",
+                    "经用户批准，在隔离环境运行 /{} 的固定脚本，不接受参数",
                     info.name
                 ),
             ));

@@ -1,4 +1,5 @@
 //! Route-scoped access to the existing board. The host authenticates the route.
+
 use super::*;
 
 /// A separate, revocable grant for each paired device or channel identity.
@@ -49,11 +50,7 @@ impl RemoteTasks for Desk {
             return Err("unknown remote task".into());
         }
         if matches!(request.action.as_str(), "approve" | "accept") {
-            let until: u64 = h.db.query_row(
-                "SELECT expires FROM decision_window WHERE task=?",
-                [&request.key],
-                |r| r.get(0),
-            )?;
+            let until: u64 = h.db.remote_expiry(xihe_sqlite::params![&request.key])?;
             if now()? > until {
                 return Err("remote approval expired".into());
             }
@@ -66,40 +63,32 @@ impl RemoteTasks for Desk {
     }
     fn recent_remote(&self, grant: Uuid) -> Result<Vec<(String, String, u64)>> {
         let h = self.lock()?;
-        let mut query = h.db.prepare(
-            "SELECT id,state,revision FROM tasks WHERE channel=? ORDER BY rowid DESC LIMIT 50",
-        )?;
-        Ok(query
-            .query_map([format!("remote/{grant}")], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+
+        Ok(h.db
+            .recent_remote(xihe_sqlite::params![format!("remote/{grant}")])?
+            .collect::<xihe_sqlite::Result<_>>()?)
     }
     fn remote_states(&self, grant: Uuid, tasks: &[String]) -> Result<Vec<(String, String, u64)>> {
         let h = self.lock()?;
-        let mut query = h.db.prepare(
-            "SELECT id,state,revision FROM tasks
-             WHERE channel=?1 AND id IN (SELECT value FROM json_each(?2))
-             ORDER BY rowid DESC",
-        )?;
-        Ok(query
-            .query_map(
-                params![format!("remote/{grant}"), serde_json::to_string(tasks)?],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?
-            .collect::<rusqlite::Result<_>>()?)
+
+        Ok(h.db
+            .remote_states(params![
+                format!("remote/{grant}"),
+                serde_json::to_string(tasks)?
+            ])?
+            .collect::<xihe_sqlite::Result<_>>()?)
     }
     fn notices(&self, grant: Uuid) -> Result<Vec<Value>> {
         let h = self.lock()?;
-        let mut q=h.db.prepare("SELECT t.id FROM tasks t LEFT JOIN remote_notice n ON n.task=t.id
-            WHERE t.channel=? AND t.state!='running' AND coalesce(n.revision,-1)<t.revision ORDER BY t.rowid LIMIT 32")?;
-        q.query_map([format!("remote/{grant}")], |r| r.get::<_, String>(0))?
+
+        h.db.pending_notices(xihe_sqlite::params![format!("remote/{grant}")])?
             .map(|key| Ok(serde_json::to_value(h.row(&key?)?)?))
             .collect()
     }
     fn queued(&self, grant: Uuid, task: &str, revision: u64) -> Result<()> {
-        self.lock()?.db.execute("INSERT INTO remote_notice SELECT id,?1 FROM tasks WHERE id=?2 AND channel=?3 AND revision>=?1
-            ON CONFLICT(task) DO UPDATE SET revision=max(revision,excluded.revision)",params![revision,task,format!("remote/{grant}")])?;
+        self.lock()?
+            .db
+            .mark_notified(params![revision, task, format!("remote/{grant}")])?;
         Ok(())
     }
 }

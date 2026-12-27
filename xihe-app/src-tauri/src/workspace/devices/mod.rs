@@ -1,5 +1,6 @@
 //! Peer-to-peer requests never enter Workspace::dispatch. Only the local UI
 //! can grant access, choose a model, approve tools, or import shared text.
+
 mod board;
 mod execute;
 mod push;
@@ -61,11 +62,10 @@ impl Hub {
 impl Workspace {
     fn launch_network(self: &Arc<Self>, hub: &mut Hub) -> Result<()> {
         // Migration may have revoked a device while its outbox was offline.
-        let grants = self.query(|db| {
-            db.prepare("SELECT route FROM grants WHERE route LIKE 'device:%'")?
-                .query_map([], |r| r.get(0))?
-                .collect::<rusqlite::Result<HashSet<String>>>()
-        })?;
+        let grants = self
+            .mail()?
+            .device_routes([])?
+            .collect::<xihe_sqlite::Result<HashSet<String>>>()?;
         hub.stop_notices_matching(|peer| !grants.contains(&format!("device:{peer}")))?;
         let mut network = Network::start(hub.node.db()?)?;
         hub.node.db()?.set("enabled", "1")?;

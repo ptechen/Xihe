@@ -4,7 +4,6 @@ use super::{
     catalog::{Agent, Catalog, Model, valid},
     id,
 };
-use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -14,6 +13,8 @@ use std::{
 };
 use tokio::task::AbortHandle;
 use xihe_ecs_agent::agent_llm::{ChatClient, ChatMessage, GenerationRequest, TokenUsage};
+use xihe_sqlite::WorkbenchStore as _;
+use xihe_sqlite::{OptionalExtension, Store as SqliteStore, params};
 
 fn now() -> u64 {
     SystemTime::now()
@@ -68,7 +69,7 @@ struct Live {
 }
 
 pub(super) struct Store {
-    db: Connection,
+    db: SqliteStore,
     pub catalog: Catalog,
     jobs: HashMap<String, Live>,
 }
@@ -85,14 +86,9 @@ impl Store {
         if path != Path::new(":memory:") {
             opts.open(path).map_err(|_| Error("无法创建工作台数据库"))?;
         }
-        let db = Connection::open(path)?;
-        db.execute_batch("PRAGMA locking_mode=EXCLUSIVE; PRAGMA secure_delete=ON;
-            CREATE TABLE IF NOT EXISTS catalog(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,title TEXT,updated INTEGER,pinned INTEGER,
-                turns INTEGER,tokens INTEGER,data TEXT NOT NULL);")?;
-        let data: Option<String> = db
-            .query_row("SELECT data FROM catalog WHERE id=1", [], |row| row.get(0))
-            .optional()?;
+        let db = SqliteStore::open(path)?;
+        db.init_workbench()?;
+        let data: Option<String> = db.catalog([]).optional()?;
         let catalog = match data {
             Some(data) => serde_json::from_str(&data)?,
             None => Catalog::default(),
@@ -109,10 +105,8 @@ impl Store {
     pub fn update<T>(&mut self, edit: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
         let mut next = self.catalog.clone();
         let result = edit(&mut next)?;
-        self.db.execute(
-            "INSERT OR REPLACE INTO catalog VALUES(1,?)",
-            [serde_json::to_string(&next)?],
-        )?;
+        self.db
+            .save_catalog(xihe_sqlite::params![serde_json::to_string(&next)?])?;
         self.catalog = next;
         Ok(result)
     }
@@ -120,7 +114,7 @@ impl Store {
     fn turns(&self, room: &str) -> Result<Vec<Turn>> {
         let raw: String = self
             .db
-            .query_row("SELECT data FROM rooms WHERE id=?", [room], |r| r.get(0))
+            .room_content(xihe_sqlite::params![room])
             .optional()?
             .ok_or(Error("找不到此会话"))?;
         Ok(serde_json::from_str(&raw)?)
@@ -140,32 +134,23 @@ impl Store {
             .chars()
             .take(38)
             .collect::<String>();
-        self.db.execute(
-            "INSERT INTO rooms VALUES(?1,?2,?3,0,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET
-            updated=?3,turns=?4,tokens=?5,data=?6",
-            params![
-                room,
-                title,
-                now(),
-                turns.len(),
-                total,
-                serde_json::to_string(turns)?
-            ],
-        )?;
+        self.db.save_room(params![
+            room,
+            title,
+            now(),
+            turns.len(),
+            total,
+            serde_json::to_string(turns)?
+        ])?;
         Ok(())
     }
 
     pub fn room_action(&self, key: &str, action: &str, value: &str) -> Result<()> {
         let changed = match action {
-            "pin" => self
-                .db
-                .execute("UPDATE rooms SET pinned=1-pinned WHERE id=?", [key])?,
-            "rename" if valid(value, 200) => self.db.execute(
-                "UPDATE rooms SET title=? WHERE id=?",
-                params![value.trim(), key],
-            )?,
+            "pin" => self.db.pin_room(xihe_sqlite::params![key])?,
+            "rename" if valid(value, 200) => self.db.rename_room(params![value.trim(), key])?,
             "delete" if !self.jobs.values().any(|j| j.room == key) => {
-                self.db.execute("DELETE FROM rooms WHERE id=?", [key])?
+                self.db.delete_room(xihe_sqlite::params![key])?
             }
             _ => return Err(Error("请检查会话标题或先停止生成")),
         };
@@ -176,13 +161,12 @@ impl Store {
     }
 
     pub fn state(&self, room: &str) -> Result<Value> {
-        let mut stmt=self.db.prepare("SELECT id,title,updated,pinned,turns,tokens FROM rooms ORDER BY pinned DESC,updated DESC")?;
-        let rooms=stmt.query_map([],|row|{
+        let rooms=self.db.list_rooms([],|row|{
             let key:String=row.get(0)?;
-            Ok(json!({"id":key,"title":row.get::<_,String>(1)?,"updated":row.get::<_,u64>(2)?,
-                "pinned":row.get::<_,bool>(3)?,"turns":row.get::<_,usize>(4)?,"tokens":row.get::<_,u64>(5)?,
+            Ok(json!({"id":key,"title":row .get::<String>(1)?,"updated":row .get::<u64>(2)?,
+                "pinned":row .get::<bool>(3)?,"turns":row .get::<usize>(4)?,"tokens":row .get::<u64>(5)?,
                 "active":self.jobs.values().filter(|j|j.room==key).count()}))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        })?.collect::<xihe_sqlite::Result<Vec<_>>>()?;
         let mut turns = if rooms.iter().any(|r| r["id"] == room) {
             self.turns(room)?
         } else {

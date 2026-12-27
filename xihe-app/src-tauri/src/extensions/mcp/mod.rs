@@ -22,6 +22,7 @@ pub(super) struct Bindings {
 pub(crate) struct Route {
     pub label: String,
     pub automatic: bool,
+    pub read_only: bool,
     pub client: Arc<McpClient>,
 }
 
@@ -154,6 +155,7 @@ impl Toolbox {
                 Route {
                     label: format!("{} · {}", server.name, t.name),
                     automatic: t.automatic,
+                    read_only: matches!(item.kind, McpKind::Resource | McpKind::Prompt),
                     client: client.clone(),
                 },
             );

@@ -1,4 +1,5 @@
 //! Credentials stay in the host process and are never returned in a snapshot.
+
 mod inbox;
 mod webhook;
 use super::*;
@@ -202,12 +203,8 @@ impl Workspace {
     pub(super) fn primary(&self, id: &str) -> Result<()> {
         let mut s = self.lock()?;
         let key = s.channels.get(id).ok_or("连接已失效")?.key();
-        self.query(|db| {
-            db.execute(
-                "UPDATE vault SET preferred=(id=?1) WHERE agent=?2 AND model=?3",
-                rusqlite::params![id, key.0, key.1],
-            )
-        })?;
+        self.mail()?
+            .prefer_vault(xihe_sqlite::params![id, key.0, key.1])?;
         for c in s.channels.values_mut().filter(|c| c.key() == key) {
             c.info.primary = c.id == id
         }
@@ -216,6 +213,9 @@ impl Workspace {
     }
     pub(super) fn disconnect(&self, id: &str) -> Result<()> {
         let mut s = self.lock()?;
+        self.disconnect_locked(&mut s, id)
+    }
+    pub(super) fn disconnect_locked(&self, s: &mut State, id: &str) -> Result<()> {
         self.forget(id)?;
         if let Some(c) = s.channels.remove(id) {
             c.cancel.send_replace(true);
@@ -256,16 +256,13 @@ impl Workspace {
         {
             return Err("该机器人已绑定其他智能体".into());
         }
-        if let Some(old) = s
+        if let Some(id) = s
             .channels
             .values()
             .find(|old| old.key() == key && old.info.service == c.info.service)
-            .cloned()
+            .map(|old| old.id.clone())
         {
-            self.forget(&old.id)?;
-            self.clear_channel(&old.id)?;
-            old.cancel.send_replace(true);
-            s.channels.remove(&old.id);
+            self.disconnect_locked(&mut s, &id)?;
         }
         c.info.primary = !s
             .channels

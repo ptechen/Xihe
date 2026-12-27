@@ -1,5 +1,6 @@
 //! Inbound text is deliberately dispatched through Origin::Incoming. It cannot
 //! grant itself the desktop's memory, history, tools, adapters or task API.
+
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -469,8 +470,11 @@ impl Channel {
                         }
                         let received = if !wx && msg.body.split_whitespace().next() == Some("/file")
                         {
-                            use rusqlite::OptionalExtension;
-                            let grant=host.query(|db|db.query_row("SELECT token FROM grants WHERE route=?1 AND NOT EXISTS(SELECT 1 FROM inbound WHERE route=?1 AND event=?2)",rusqlite::params![self.id,msg.id],|r|r.get::<_,String>(0)).optional());
+                            use xihe_sqlite::OptionalExtension;
+                            let grant = host.mail().and_then(|db| {
+                                db.fresh_token(xihe_sqlite::params![self.id, msg.id])
+                                    .optional()
+                            });
                             match grant {
                                 Ok(Some(token)) => {
                                     let body = self
@@ -486,7 +490,7 @@ impl Channel {
                                     )
                                 }
                                 Ok(None) => host.receive(&self, &msg.id, "/file", &msg.topic),
-                                Err(e) => Err(e),
+                                Err(e) => Err(e.into()),
                             }
                         } else {
                             host.receive(&self, &msg.id, &msg.body, &msg.topic)
@@ -502,11 +506,8 @@ impl Channel {
                         5
                     } else if !wx && cursor.is_empty() {
                         after = watermark;
-                        let _ = host.query(|db| {
-                            db.execute(
-                                "UPDATE cursors SET since=max(since,?) WHERE route=?",
-                                rusqlite::params![after / 1000, self.id],
-                            )
+                        let _ = host.mail().and_then(|db| {
+                            db.advance_cursor(xihe_sqlite::params![after / 1000, self.id])
                         });
                         5
                     } else {

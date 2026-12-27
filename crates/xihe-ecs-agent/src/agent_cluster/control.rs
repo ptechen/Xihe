@@ -1,4 +1,5 @@
 //! 宿主限定能力和操作权限的集群控制。工具参数不能指定数据库、能力、租约或重派策略。
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -109,21 +110,13 @@ impl Coordinator {
         }
         let cap = cap.to_owned();
         self.transaction(move |tx, now| {
-            tx.execute("INSERT OR IGNORE INTO xihe_streams VALUES(?1,0)", [&cap])
-                .map_err(error)?;
+            tx.watch_stream(xihe_sqlite::params![&cap]).map_err(error)?;
             let latest = tx
-                .query_row("SELECT seq FROM xihe_streams WHERE cap=?1", [&cap], |r| {
-                    r.get(0)
-                })
+                .stream_position(xihe_sqlite::params![&cap])
                 .map_err(error)?;
-            let mut changes = tx
-                .prepare_cached(
-                    "SELECT seq,state,worker FROM xihe_events
-                 WHERE cap=?1 AND seq>?2 ORDER BY seq LIMIT 64",
-                )
-                .map_err(error)?;
-            let events = changes
-                .query_map(params![cap, after], |r| {
+
+            let events = tx
+                .stream_events(params![cap, after], |r| {
                     let seq: i64 = r.get(0)?;
                     let state: String = r.get(1)?;
                     let worker: Option<String> = r.get(2)?;
@@ -132,16 +125,9 @@ impl Coordinator {
                 .map_err(error)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(error)?;
-            let mut nodes = tx
-                .prepare_cached(
-                    "SELECT w.worker,(SELECT COUNT(*) FROM xihe_jobs j
-                  WHERE j.worker=w.worker AND j.capability=w.capability AND j.state='running')
-                 FROM xihe_workers w WHERE w.capability=?1 AND w.seen>=?2
-                 ORDER BY w.worker LIMIT 257",
-                )
-                .map_err(error)?;
-            let workers = nodes
-                .query_map(params![cap, now - 60000], |r| {
+
+            let workers = tx
+                .monitored_workers(params![cap, now - 60000], |r| {
                     let name: String = r.get(0)?;
                     let running: i64 = r.get(1)?;
                     Ok(json!({"name":name,"running":running}))
@@ -183,13 +169,15 @@ impl Coordinator {
             return pg.manage(cap, &id, retry.as_deref()).await;
         }
         let cap = cap.to_owned();
-        self.transaction(move|tx,_|{
-            let n=match retry {
-                None=>tx.execute("UPDATE xihe_jobs SET state='failed',output='cancelled by host',deadline=NULL WHERE id=?1 AND capability=?2 AND state IN ('queued','running')",params![id,cap]),
-                Some(new_id)=>tx.execute("INSERT INTO xihe_jobs(id,capability,prompt,attempts,state) SELECT ?3,capability,prompt,attempts,'queued' FROM xihe_jobs WHERE id=?1 AND capability=?2 AND state='failed' ON CONFLICT(id) DO NOTHING",params![id,cap,new_id])
-            }.map_err(error)?;
-            Ok(n==1)
-        }).await
+        self.transaction(move |tx, _| {
+            let n = match retry {
+                None => tx.cancel_job(params![id, cap]),
+                Some(new_id) => tx.create_managed_job(params![id, cap, new_id]),
+            }
+            .map_err(error)?;
+            Ok(n == 1)
+        })
+        .await
     }
 }
 
@@ -217,10 +205,8 @@ impl ClusterControl {
         if !path.is_file() {
             return Err(error("missing cluster queue"));
         }
-        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(error)?;
-        db.prepare("SELECT id,capability,state FROM xihe_jobs LIMIT 0")
-            .map_err(error)?;
+        let db = Store::read_only(path).map_err(error)?;
+        db.check_job_table().map_err(error)?;
         drop(db);
         Self::new(
             Coordinator::open(path, Duration::from_secs(30))?,
@@ -514,11 +500,8 @@ async fn monitor_retention_is_per_capability_and_does_not_grant_retry() {
     .await
     .unwrap();
     db.transaction(|tx, now| {
-        let mut add = tx
-            .prepare("INSERT INTO xihe_workers VALUES(?1,'qa',?2)")
-            .map_err(error)?;
         for i in 0..257 {
-            add.execute(params![format!("node-{i}"), now])
+            tx.seed_worker(params![format!("node-{i}"), now])
                 .map_err(error)?;
         }
         Ok(())

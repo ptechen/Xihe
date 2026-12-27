@@ -1,4 +1,5 @@
 //! 只传递宿主登记的不可变标识。样本、权重和执行参数由各节点在本地解析。
+
 use super::*;
 
 fn artifact(s: &str) -> bool {
@@ -139,43 +140,28 @@ impl Coordinator {
         self.transaction(move |tx, _| {
             if let Some(revision) = restore
                 && !tx
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM xihe_model_history
-                        WHERE capability=?1 AND revision=?2 AND version=?3)",
-                        params![target, revision, next.version],
-                        |r| r.get::<_, bool>(0),
-                    )
+                    .model_seen(params![target, revision, next.version])
                     .map_err(error)?
             {
                 return Ok(None);
             }
             let n = if let Some(prev) = &parent {
-                tx.execute(
-                    "UPDATE xihe_models SET revision=?2,version=?3
-                            WHERE capability=?1 AND revision=?4 AND version=?5",
-                    params![
-                        target,
-                        next.revision,
-                        next.version,
-                        prev.revision,
-                        prev.version
-                    ],
-                )
+                tx.replace_model(params![
+                    target,
+                    next.revision,
+                    next.version,
+                    prev.revision,
+                    prev.version
+                ])
             } else {
-                tx.execute(
-                    "INSERT INTO xihe_models VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
-                    params![target, next.revision, next.version],
-                )
+                tx.insert_model(params![target, next.revision, next.version])
             }
             .map_err(error)?;
             if n == 1
                 && let Some(prev) = parent
             {
-                tx.execute(
-                    "INSERT INTO xihe_model_history VALUES(?1,?2,?3)",
-                    params![target, prev.revision, prev.version],
-                )
-                .map_err(error)?;
+                tx.remember_model(params![target, prev.revision, prev.version])
+                    .map_err(error)?;
             }
             Ok((n == 1).then_some(next))
         })

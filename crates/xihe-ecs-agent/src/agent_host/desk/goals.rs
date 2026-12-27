@@ -17,11 +17,7 @@ impl Host {
     pub(super) fn goals(&self) -> Result<Vec<Goal>> {
         Ok(self
             .db
-            .prepare(
-                "SELECT id,question,profile,period,remaining,due,paused,last,version
-            FROM goals WHERE remaining>0 ORDER BY due,rowid",
-            )?
-            .query_map([], |r| {
+            .goals([], |r| {
                 Ok(Goal {
                     id: r.get(0)?,
                     question: r.get(1)?,
@@ -34,7 +30,7 @@ impl Host {
                     revision: r.get(8)?,
                 })
             })?
-            .collect::<rusqlite::Result<_>>()?)
+            .collect::<xihe_sqlite::Result<_>>()?)
     }
 
     pub(super) fn goal(&mut self, req: Request) -> Result<Value> {
@@ -53,59 +49,39 @@ impl Host {
                 .count
                 .filter(|c| (1..=10000).contains(c))
                 .ok_or("invalid count")?;
-            if tx.query_row("SELECT COUNT(*) FROM goals WHERE remaining>0", [], |r| {
-                r.get::<_, u64>(0)
-            })? >= 64
-            {
+            if tx.active_goals([])? >= 64 {
                 return Err("agenda full".into());
             }
             let key = Uuid::new_v4().simple().to_string();
-            tx.execute(
-                "INSERT INTO goals VALUES(?,?,?,?,?,?,?,0,NULL,0)",
-                params![
-                    key,
-                    req.question,
-                    req.source,
-                    profile.name,
-                    period,
-                    count,
-                    now()?
-                ],
-            )?;
+            tx.add_goal(params![
+                key,
+                req.question,
+                req.source,
+                profile.name,
+                period,
+                count,
+                now()?
+            ])?;
             key
         } else {
-            let sql = match req.action.as_str() {
-                "remove" => "UPDATE goals SET remaining=0,source='',paused=1,version=version+1",
-                "pause" => "UPDATE goals SET paused=1,version=version+1",
-                "continue" => {
-                    "UPDATE goals SET paused=0,version=version+1,
-                    last=CASE WHEN paused=1 AND EXISTS(
-                        SELECT 1 FROM tasks WHERE tasks.id=goals.last AND state='interrupted'
-                    ) THEN NULL ELSE last END"
-                }
+            let args = params![req.key, req.revision];
+            let changed = match req.action.as_str() {
+                "remove" => tx.remove_goal(args),
+                "pause" => tx.pause_goal(args),
+                "continue" => tx.resume_goal(args),
                 _ => return Err("unknown agenda action".into()),
-            };
-            if tx.execute(
-                &format!("{sql} WHERE id=? AND version=? AND remaining>0"),
-                params![req.key, req.revision],
-            )? != 1
-            {
+            }?;
+            if changed != 1 {
                 return Err("stale goal".into());
             }
             req.key
         };
-        tx.execute(
-            "INSERT INTO events VALUES('agenda',?,?)",
-            params![req.event, key],
-        )?;
+        tx.record_agenda(params![req.event, key])?;
         tx.commit()?;
         Ok(json!({"goal":key}))
     }
     fn pause_goal(&self, key: &str) -> Result<()> {
-        self.db.execute(
-            "UPDATE goals SET paused=1,version=version+1 WHERE id=?",
-            [key],
-        )?;
+        self.db.block_goal(xihe_sqlite::params![key])?;
         Ok(())
     }
 }
@@ -135,11 +111,7 @@ impl ScheduleTasks for Desk {
                 .checked_add(goal.period)
                 .filter(|n| i64::try_from(*n).is_ok())
                 .ok_or("invalid schedule time")?;
-            let source =
-                host.db
-                    .query_row("SELECT source FROM goals WHERE id=?", [&goal.id], |r| {
-                        r.get(0)
-                    })?;
+            let source = host.db.goal_source(xihe_sqlite::params![&goal.id])?;
             // 如果任务已落盘而剩余次数尚未更新，重启后同一事件只读取原记录。
             let req = Request {
                 event: format!("{}-{}", goal.id, goal.remaining),
@@ -153,17 +125,14 @@ impl ScheduleTasks for Desk {
                 host.pause_goal(&goal.id)?;
                 continue;
             };
-            host.db.execute(
-                "UPDATE goals SET remaining=remaining-1,last=?,due=?,version=version+1 WHERE id=?",
-                params![row.id, due, goal.id],
-            )?;
+            host.db.advance_goal(params![row.id, due, goal.id])?;
         }
         Ok(())
     }
     fn recover(&self) -> Result<()> {
         tokio::runtime::Handle::try_current()?;
         let mut host = self.lock()?;
-        for key in host.keys("SELECT id FROM tasks WHERE state='suspended' ORDER BY rowid")? {
+        for key in host.db.suspended_tasks()? {
             if host.workers.len() >= LIMIT {
                 break;
             }

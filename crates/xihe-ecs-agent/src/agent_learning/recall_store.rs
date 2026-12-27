@@ -5,11 +5,12 @@ use crate::{
     ecs_schedule::{SysResult, SystemError},
     sql_worker::DatabaseWorker,
 };
-use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
 };
+use xihe_sqlite::RecallStore as _;
+use xihe_sqlite::{OptionalExtension, Store, params};
 
 fn err(e: impl std::fmt::Display) -> SystemError {
     SystemError::new("recall_store", e.to_string())
@@ -34,11 +35,8 @@ impl RecallStore {
         if dimensions == 0 || encoder.trim().is_empty() {
             return Err(err("invalid encoder"));
         }
-        let db = Connection::open(path).map_err(err)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS recall_votes(ns TEXT,k TEXT,source TEXT,rev INTEGER,value TEXT,PRIMARY KEY(ns,k,source));
-        CREATE TABLE IF NOT EXISTS recall_items(ns TEXT,k TEXT,fact BLOB,vec BLOB,PRIMARY KEY(ns,k));
-        CREATE TABLE IF NOT EXISTS recall_buckets(ns TEXT,t INTEGER,b INTEGER,k TEXT,PRIMARY KEY(ns,t,b,k));
-        CREATE INDEX IF NOT EXISTS recall_by_topic ON recall_buckets(ns,k);").map_err(err)?;
+        let db = Store::open(path).map_err(err)?;
+        db.init_recall().map_err(err)?;
         Ok(Self {
             namespace: serde_json::to_string(&(&scope, encoder, dimensions)).map_err(err)?,
             scope,
@@ -74,22 +72,16 @@ impl RecallStore {
             .db
             .submit(move |db| {
                 if let Some(keys) = changed {
-                    let mut query = db
-                        .prepare_cached("SELECT 1 FROM recall_items WHERE ns=?1 AND k=?2")
-                        .map_err(err)?;
                     let mut existing = BTreeSet::new();
                     for key in keys {
-                        if query.exists(params![ns, key]).map_err(err)? {
+                        if db.contains_item(params![ns, key]).map_err(err)? {
                             existing.insert(key);
                         }
                     }
                     return Ok(existing);
                 }
-                let mut query = db
-                    .prepare_cached("SELECT k FROM recall_items WHERE ns=?1")
-                    .map_err(err)?;
-                query
-                    .query_map([ns], |r| r.get::<_, String>(0))
+
+                db.recall_keys(xihe_sqlite::params![ns])
                     .map_err(err)?
                     .collect::<Result<BTreeSet<_>, _>>()
                     .map_err(err)
@@ -122,12 +114,7 @@ impl RecallStore {
                     let key = &fact.key;
                     let data = serde_json::to_vec(&fact).map_err(err)?;
                     if existing.remove(key) {
-                        tx.execute(
-                            "UPDATE recall_items SET fact=?3
-                                WHERE ns=?1 AND k=?2 AND fact<>?3",
-                            params![ns, key, data],
-                        )
-                        .map_err(err)?;
+                        tx.reconcile_fact(params![ns, key, data]).map_err(err)?;
                         continue;
                     }
                     let Some(v) = additions.get(key) else {
@@ -135,30 +122,14 @@ impl RecallStore {
                         continue;
                     };
                     let bytes: Vec<_> = v.0.iter().flat_map(|x| x.to_le_bytes()).collect();
-                    tx.execute(
-                        "INSERT INTO recall_items VALUES(?1,?2,?3,?4)",
-                        params![ns, key, data, bytes],
-                    )
-                    .map_err(err)?;
+                    tx.index_item(params![ns, key, data, bytes]).map_err(err)?;
                     for (t, b) in RecallIndex::keys(v) {
-                        tx.execute(
-                            "INSERT INTO recall_buckets VALUES(?1,?2,?3,?4)",
-                            params![ns, t, b, key],
-                        )
-                        .map_err(err)?;
+                        tx.add_bucket(params![ns, t, b, key]).map_err(err)?;
                     }
                 }
                 for key in existing {
-                    tx.execute(
-                        "DELETE FROM recall_buckets WHERE ns=?1 AND k=?2",
-                        params![ns, key],
-                    )
-                    .map_err(err)?;
-                    tx.execute(
-                        "DELETE FROM recall_items WHERE ns=?1 AND k=?2",
-                        params![ns, key],
-                    )
-                    .map_err(err)?;
+                    tx.purge_buckets(params![ns, key]).map_err(err)?;
+                    tx.purge_item(params![ns, key]).map_err(err)?;
                 }
                 tx.commit().map_err(err)
             })
@@ -200,13 +171,7 @@ impl RecallStore {
             .submit(move |db| {
                 let tx = db.transaction().map_err(err)?;
                 let updated = tx
-                    .execute(
-                        "INSERT INTO recall_votes VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(ns,k,source) DO UPDATE
-                 SET rev=excluded.rev,value=excluded.value
-                 WHERE excluded.rev>recall_votes.rev",
-                        params![ns, key, source, revision, value],
-                    )
+                    .record_vote(params![ns, key, source, revision, value])
                     .map_err(err)?;
                 if updated == 0 {
                     return Ok(false);
@@ -214,14 +179,8 @@ impl RecallStore {
                 let mut votes = BTreeMap::<String, BTreeSet<String>>::new();
                 let mut total = 0;
                 {
-                    let mut query = tx
-                        .prepare_cached(
-                            "SELECT value,source FROM recall_votes
-                     WHERE ns=?1 AND k=?2 AND value IS NOT NULL",
-                        )
-                        .map_err(err)?;
-                    let mut rows = query.query(params![ns, key]).map_err(err)?;
-                    while let Some(row) = rows.next().map_err(err)? {
+                    let rows = tx.recall_votes(params![ns, key]).map_err(err)?;
+                    for row in rows {
                         votes
                             .entry(row.get(0).map_err(err)?)
                             .or_default()
@@ -231,11 +190,7 @@ impl RecallStore {
                 }
                 let bytes: Vec<u8> = vector.0.iter().flat_map(|x| x.to_le_bytes()).collect();
                 let saved: Option<(bool, bool)> = tx
-                    .query_row(
-                        "SELECT fact IS NOT NULL,vec=?3 FROM recall_items WHERE ns=?1 AND k=?2",
-                        params![ns, key, bytes],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
+                    .recall_match(params![ns, key, bytes])
                     .optional()
                     .map_err(err)?;
                 if total > 0 && saved.is_some_and(|(_, same)| !same) {
@@ -259,33 +214,17 @@ impl RecallStore {
                     .map_err(err)?;
                 let indexed = saved.is_some_and(|(published, _)| published);
                 if indexed && fact.is_none() {
-                    tx.execute(
-                        "DELETE FROM recall_buckets WHERE ns=?1 AND k=?2",
-                        params![ns, key],
-                    )
-                    .map_err(err)?;
+                    tx.clear_buckets(params![ns, key]).map_err(err)?;
                 } else if !indexed && fact.is_some() {
                     for (table, bucket) in RecallIndex::keys(&vector) {
-                        tx.execute(
-                            "INSERT INTO recall_buckets VALUES(?1,?2,?3,?4)",
-                            params![ns, table, bucket, key],
-                        )
-                        .map_err(err)?;
+                        tx.insert_bucket(params![ns, table, bucket, key])
+                            .map_err(err)?;
                     }
                 }
                 if total == 0 {
-                    tx.execute(
-                        "DELETE FROM recall_items WHERE ns=?1 AND k=?2",
-                        params![ns, key],
-                    )
-                    .map_err(err)?;
+                    tx.remove_item(params![ns, key]).map_err(err)?;
                 } else {
-                    tx.execute(
-                        "INSERT INTO recall_items VALUES(?1,?2,?3,?4)
-                     ON CONFLICT(ns,k) DO UPDATE SET fact=excluded.fact",
-                        params![ns, key, fact, bytes],
-                    )
-                    .map_err(err)?;
+                    tx.update_item(params![ns, key, fact, bytes]).map_err(err)?;
                 }
                 tx.commit().map_err(err)?;
                 Ok(true)
@@ -299,20 +238,9 @@ impl RecallStore {
         self.db
             .submit(move |db| {
                 let tx = db.transaction().map_err(err)?;
-                let cleared=tx.execute(
-                "UPDATE recall_votes SET value=NULL WHERE ns=?1 AND k=?2 AND value IS NOT NULL",
-                params![ns,key],
-            ).map_err(err)?;
-                tx.execute(
-                    "DELETE FROM recall_buckets WHERE ns=?1 AND k=?2",
-                    params![ns, key],
-                )
-                .map_err(err)?;
-                tx.execute(
-                    "DELETE FROM recall_items WHERE ns=?1 AND k=?2",
-                    params![ns, key],
-                )
-                .map_err(err)?;
+                let cleared = tx.forget_votes(params![ns, key]).map_err(err)?;
+                tx.forget_buckets(params![ns, key]).map_err(err)?;
+                tx.forget_item(params![ns, key]).map_err(err)?;
                 tx.commit().map_err(err)?;
                 Ok(cleared)
             })
@@ -338,12 +266,7 @@ impl RecallStore {
                 let tx = db.transaction().map_err(err)?;
                 let mut keys = BTreeSet::<String>::new();
                 let buckets = RecallIndex::keys(&q);
-                let mut probe = tx
-                    .prepare_cached(
-                        "SELECT k FROM recall_buckets WHERE ns=?1 AND t=?2 AND b=?3
-                 ORDER BY k LIMIT ?4",
-                    )
-                    .map_err(err)?;
+
                 'probe: for shift in 0..=super::recall_index::BITS {
                     for (t, b) in buckets {
                         let b = if shift == 0 {
@@ -351,9 +274,7 @@ impl RecallStore {
                         } else {
                             b ^ (1 << (shift - 1))
                         };
-                        let rows = probe
-                            .query_map(params![ns, t, b, budget], |r| r.get(0))
-                            .map_err(err)?;
+                        let rows = tx.nearest_keys(params![ns, t, b, budget]).map_err(err)?;
                         for k in rows {
                             keys.insert(k.map_err(err)?);
                             if keys.len() == budget {
@@ -363,13 +284,10 @@ impl RecallStore {
                     }
                 }
                 let mut hits = vec![];
-                let mut get = tx
-                    .prepare_cached("SELECT fact,vec FROM recall_items WHERE ns=?1 AND k=?2")
-                    .map_err(err)?;
+
                 for key in keys {
-                    let (raw, bytes): (Vec<u8>, Vec<u8>) = get
-                        .query_row(params![ns, key], |r| Ok((r.get(0)?, r.get(1)?)))
-                        .map_err(err)?;
+                    let (raw, bytes): (Vec<u8>, Vec<u8>) =
+                        tx.recall_vector(params![ns, key]).map_err(err)?;
                     if bytes.len() != q.dimensions() * 8 {
                         return Err(err("invalid vector"));
                     }
@@ -408,11 +326,7 @@ impl RecallStore {
         self.db
             .submit(move |db| {
                 let tx = db.transaction().map_err(err)?;
-                let mut get = tx
-                    .prepare_cached(
-                        "SELECT fact FROM recall_items WHERE ns=?1 AND k=?2 AND fact IS NOT NULL",
-                    )
-                    .map_err(err)?;
+
                 let mut seen = BTreeSet::from([start.clone()]);
                 let mut queue = VecDeque::from([(start, Vec::new())]);
                 while let Some((node, path)) = queue.pop_front() {
@@ -420,10 +334,8 @@ impl RecallStore {
                         continue;
                     }
                     for relation in &relations {
-                        let Some(raw) = get
-                            .query_row(params![ns, format!("{node}/{relation}")], |r| {
-                                r.get::<_, Vec<u8>>(0)
-                            })
+                        let Some(raw) = tx
+                            .recall_fact(params![ns, format!("{node}/{relation}")])
                             .optional()
                             .map_err(err)?
                         else {

@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS operation_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1), budget INTEGER, capacity INTEGER, paused INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, request TEXT NOT NULL, receipt TEXT);
+CREATE TABLE IF NOT EXISTS revoked_operations(id TEXT PRIMARY KEY);

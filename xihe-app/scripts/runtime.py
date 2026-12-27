@@ -193,6 +193,9 @@ def tool_training(root, call, model, addon):
         },
     )
     room = call("send", agent="main", room="16", text="live clock")
+    prompt = wait(lambda: (call("status", room=room) or {}).get("approval"))
+    assert prompt["name"] == "world_clock"
+    call("decide_mcp", room=room, id=prompt["id"], allow=True)
     wait(lambda: room not in call("load")["busy"])
     turn = next(t for t in call("load")["data"]["rooms"] if t["id"] == room)["turns"][0]
     assert not turn["error"], turn
@@ -263,6 +266,11 @@ def test(root, port):
         )
         return next(t for t in tasks if question in t["question"])
 
+    # Exercise legacy import with a stable canary bucket in the disposable workspace.
+    (root / "library.json").write_text(json.dumps({
+        "agents": [{"id": "main", "name": "羲和助手"}],
+        "rooms": [{"id": "16", "agent": "main", "title": "fixture", "turns": []}],
+    }))
     process = None
     try:
         start()
@@ -287,13 +295,6 @@ def test(root, port):
         assert other["state"] == "waiting"
         process.terminate()
         process.wait(timeout=8)
-        # Stable canary bucket, with no prior messages in the disposable room.
-        library = root / "library.json"
-        saved = json.loads(library.read_text())
-        saved["rooms"].append(
-            {"id": "16", "agent": "main", "title": "fixture", "turns": []}
-        )
-        library.write_text(json.dumps(saved))
         start()
         decide(state(key, "suspended"), "resume")
         t = state(key, "approval")
@@ -373,7 +374,7 @@ def test(root, port):
         wait(lambda: room not in call("load")["busy"])
         assert "红色星球" in requests[-1]["messages"][0]["content"]
         assert "个人笔记" in requests[-1]["messages"][0]["content"]
-        assert "个人笔记" not in library.read_text()
+        assert "个人笔记".encode() not in (root / "library.sqlite").read_bytes()
         assert not (root / "agents/main/BOOTSTRAP.md").read_text()
         assert "协作" not in str(requests[-2]["input"])
         node_fixture(root, port)

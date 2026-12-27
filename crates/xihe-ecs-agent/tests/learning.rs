@@ -1701,7 +1701,7 @@ async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
             }
         ));
     }
-    let db = rusqlite::Connection::open(path).unwrap();
+    let db = xihe_sqlite::Store::open(path).unwrap();
     // Incremental updates must leave unrelated rows untouched, even when a
     // changed key lacks a majority and therefore has no replacement row.
     for (step, expected) in [1, 1, 2, 1].into_iter().enumerate() {
@@ -1710,12 +1710,7 @@ async fn disk_cognition_reconciles_forgetting_before_the_next_question() {
             .unwrap()
             .push_question("capital");
         app.run(4).await.unwrap();
-        assert_eq!(
-            db.query_row("SELECT count(*) FROM recall_items", [], |r| r
-                .get::<_, i64>(0))
-                .unwrap(),
-            expected
-        );
+        assert_eq!(db.item_count([], |r| r.get::<i64>(0)).unwrap(), expected);
         assert_eq!(
             format!("{:?}", model.last_request()).contains("Paris"),
             step != 3

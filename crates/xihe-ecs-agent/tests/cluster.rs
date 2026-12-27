@@ -1143,15 +1143,8 @@ async fn remote_graph_survives_primary_change_without_resubmission() {
         .await
         .unwrap()
         .unwrap();
-    let db = rusqlite::Connection::open(file).unwrap();
-    assert_eq!(
-        db.execute(
-            "UPDATE xihe_jobs SET state='done',output='answer' WHERE capability='qa'",
-            []
-        )
-        .unwrap(),
-        1
-    );
+    let db = xihe_sqlite::Store::open(file).unwrap();
+    assert_eq!(db.complete_qa([]).unwrap(), 1);
     tokio::time::sleep(Duration::from_millis(30)).await;
     app.run(1).await.unwrap();
     assert_eq!(
@@ -1166,11 +1159,7 @@ async fn remote_graph_survives_primary_change_without_resubmission() {
         app.world().resource::<TaskGraph>().unwrap().state("read"),
         Some(&TaskState::Running)
     );
-    let id: String = db
-        .query_row("SELECT id FROM xihe_jobs WHERE capability='qa'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
+    let id: String = db.qa_job([], |r| r.get(0)).unwrap();
     assert_eq!(empty.status(&id).await.unwrap(), None);
     route.send_replace(next);
     tokio::time::timeout(Duration::from_secs(3), app.run_events(1))
@@ -1425,8 +1414,8 @@ async fn failed_dispatch_checkpoint_leaves_no_claimable_job_and_restore_resumes_
         .unwrap();
     app.insert_resource(graph);
     cp.save(app.world()).await.unwrap();
-    let fault = rusqlite::Connection::open(&file).unwrap();
-    fault.execute_batch("CREATE TRIGGER reject_save BEFORE INSERT ON xihe_checkpoints BEGIN SELECT RAISE(FAIL,'failed checkpoint'); END").unwrap();
+    let fault = xihe_sqlite::Store::open(&file).unwrap();
+    fault.reject_dispatch().unwrap();
     let install = |app: &mut App| {
         let driver =
             ClusterDriver::new(app, db.clone(), "restore", Duration::from_millis(5)).unwrap();
@@ -1436,15 +1425,13 @@ async fn failed_dispatch_checkpoint_leaves_no_claimable_job_and_restore_resumes_
     assert!(app.run(3).await.is_err());
     let key = r#"["restore",0,"q",0]"#;
     assert!(db.status(key).await.unwrap().is_none());
-    let stored: String = rusqlite::Connection::open(&queue)
+    let stored: String = xihe_sqlite::Store::open(&queue)
         .unwrap()
-        .query_row("SELECT state FROM xihe_jobs WHERE id=?1", [key], |r| {
-            r.get(0)
-        })
+        .staged_state(xihe_sqlite::params![key], |r| r.get(0))
         .unwrap();
     assert_eq!(stored, "staged");
     drop(app);
-    fault.execute_batch("DROP TRIGGER reject_save").unwrap();
+    fault.allow_dispatch().unwrap();
     let mut resumed = App::new();
     cp.restore(resumed.world_mut()).await.unwrap();
     install(&mut resumed);

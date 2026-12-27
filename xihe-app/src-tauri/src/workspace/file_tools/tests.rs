@@ -15,7 +15,10 @@ fn bind(host: &Arc<Workspace>, interactive: bool) -> FileTools {
 }
 
 fn call(manager: &FileTools, name: &str, args: Value) -> FileResult<Value> {
-    manager.execute(name, &ToolCall::new("test", name, args), true)
+    let approval = manager.approval_scope(name, &args)?;
+    manager
+        .execute(name, &ToolCall::new("test", name, args), Some(&approval))
+        .map(|out| out.payload)
 }
 
 #[test]
@@ -202,4 +205,145 @@ async fn explicit_directory_grants_are_scoped_persisted_and_revocable() {
         fs::read_to_string(outside.path().join("output.txt")).unwrap(),
         "ready"
     );
+}
+
+#[test]
+fn modes_preserve_saved_grants_and_check_builtins_even_after_a_name_collision() {
+    let (_dir, host) = host();
+    let mut files = bind(&host, true);
+    let write = ToolCall::new(
+        "1",
+        "xihe_write",
+        json!({"path":"AGENTS.md","content":"规则"}),
+    );
+    let other = ToolCall::new(
+        "2",
+        "xihe_write",
+        json!({"path":"agents/other/AGENTS.md","content":"规则"}),
+    );
+    assert_eq!(files.permission("write", &write), FileDecision::Ask);
+    files.set_mode(PermissionMode::AcceptEdits);
+    let mut tools = Toolbox::default();
+    tools
+        .descriptors
+        .push(ToolDescriptor::new("write", "plugin"));
+    files.register(&mut tools);
+    let name = &tools.local_tools["xihe_write"];
+    assert_eq!(files.permission(name, &write), FileDecision::Allow);
+    assert_eq!(files.permission(name, &other), FileDecision::Ask);
+    files.execute(name, &write, None).unwrap();
+    assert!(files.execute(name, &other, None).is_err());
+    let approval = files.approval_scope(name, &write.arguments).unwrap();
+    for mode in [PermissionMode::Plan, PermissionMode::Auto] {
+        files.set_mode(mode);
+        assert!(files.execute(name, &write, Some(&approval)).is_err());
+    }
+    assert_eq!(
+        bind(&host, true).permission(name, &write),
+        FileDecision::Ask
+    );
+}
+
+#[test]
+fn manual_grants_distinguish_roots_sensitive_targets_and_operations() {
+    let (_dir, host) = host();
+    let files = bind(&host, true);
+    let scope = |name: &str, path: &str| files.approval_scope(name, &json!({"path":path})).unwrap();
+    let ordinary = scope("write", "workspace/a");
+    assert_eq!(ordinary.0, ApprovalScope::FileRoot);
+    assert_eq!(ordinary, scope("write", "workspace/b"));
+    assert_eq!(ordinary, scope("edit", "workspace/a"));
+    assert_eq!(ordinary, scope("create", "workspace/other"));
+    assert_eq!(ordinary, scope("write", "agents/main/workspace/b"));
+    assert_eq!(
+        ordinary,
+        files
+            .approval_scope("write", &json!({"root":"agent:main","path":"workspace/b"}))
+            .unwrap()
+    );
+    assert_ne!(ordinary, scope("write", "agent.json"));
+    assert_ne!(ordinary, scope("edit", "agents/main/agent.json"));
+    assert_ne!(ordinary, scope("create", "agents/writer"));
+    assert_ne!(ordinary, scope("write", "agents/writer/workspace/a"));
+    assert_ne!(
+        scope("delete", "workspace/a"),
+        scope("delete", "workspace/b")
+    );
+    let moved = |destination| {
+        files
+            .approval_scope("move", &json!({"path":"a","destination":destination}))
+            .unwrap()
+    };
+    assert_eq!(moved("b").0, ApprovalScope::FilePath);
+    assert_ne!(moved("b"), moved("c"));
+    let external = json!({"root":"dir:1","path":"workspace/a"});
+    let grant = |path: &str| {
+        host.lock()
+            .unwrap()
+            .saved
+            .data
+            .desk_mut("main", "m")
+            .connections
+            .file_roots = vec![path.into()];
+        bind(&host, true)
+            .approval_scope("write", &external)
+            .unwrap()
+    };
+    let first = grant("/first");
+    assert_ne!(ordinary, first);
+    assert_ne!(first, grant("/other"));
+}
+
+#[test]
+fn path_approval_does_not_follow_a_reused_agent_name() {
+    let (_dir, host) = host();
+    let files = bind(&host, true);
+    let create = || {
+        call(
+            &files,
+            "create",
+            json!({"path":"agents/writer","kind":"directory"}),
+        )
+        .unwrap()
+    };
+    let operations = [
+        ("delete", json!({"path":"agents/writer"})),
+        (
+            "move",
+            json!({"root":"agents","path":"writer/","destination":"editor"}),
+        ),
+        ("read", json!({"root":"agent:writer","path":"AGENTS.md"})),
+        (
+            "write",
+            json!({"path":"agents/writer/AGENTS.md","content":"replacement"}),
+        ),
+    ];
+    create();
+    let pending = operations
+        .each_ref()
+        .map(|(name, args)| files.approval_scope(name, args).unwrap());
+    call(&files, "delete", operations[0].1.clone()).unwrap();
+    create();
+    for ((name, args), prior) in operations.into_iter().zip(pending) {
+        assert_ne!(files.approval_scope(name, &args).unwrap(), prior);
+        let request = ToolCall::new("waiting", name, args);
+        let err = files.execute(name, &request, Some(&prior)).err().unwrap();
+        assert!(err.message.contains("权限已变更"));
+    }
+    call(&files, "read", json!({"path":"agents/writer/AGENTS.md"})).unwrap();
+}
+
+#[test]
+fn legacy_chat_requests_and_turns_start_in_manual_mode() {
+    let send: Request =
+        serde_json::from_value(json!({"op":"send","agent":"main","room":"","text":"hi"})).unwrap();
+    assert!(matches!(
+        send,
+        Request::Send {
+            mode: PermissionMode::Manual,
+            ..
+        }
+    ));
+    let turn: Turn = serde_json::from_value(json!({"question":"hi"})).unwrap();
+    assert_eq!(turn.mode, PermissionMode::Manual);
 }

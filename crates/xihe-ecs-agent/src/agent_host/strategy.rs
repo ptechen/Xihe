@@ -1,10 +1,11 @@
 //! 提示策略配对实验。真实问题只存摘要，候选无权修改工具和权限。
 use super::{Result, complete, database, fingerprint, generate, legacy_json, normalize};
 use crate::ChatClient;
-use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path, sync::Arc};
+use xihe_sqlite::HostStore as _;
+use xihe_sqlite::{OptionalExtension, Store, params};
 
 /// 一次应用凭据。验收绑定实际使用的指令，迟到的反馈不影响新策略。
 pub struct Applied {
@@ -66,7 +67,7 @@ struct Validation {
 
 /// 使用隔离客户端生成新策略，宿主逐次复核权限。
 pub struct StrategySearch {
-    db: Connection,
+    db: Store,
     hints: Vec<String>,
     policy: SearchPolicy,
     author: Option<Author>,
@@ -87,12 +88,11 @@ impl PromptPolicy for StrategySearch {
         if question.trim().is_empty() {
             return Err("empty question".into());
         }
-        let tx = self.db.unchecked_transaction()?;
-        tx.execute(
-            "INSERT OR IGNORE INTO prompts VALUES(?)",
-            [Sha256::digest(normalize(question)).as_slice()],
-        )?;
-        let arm: String = tx.query_row("SELECT arm FROM route WHERE id=1", [], |r| r.get(0))?;
+        let tx = self.db.transaction()?;
+        tx.observe_prompt(xihe_sqlite::params![
+            Sha256::digest(normalize(question)).as_slice()
+        ])?;
+        let arm: String = tx.route_arm([])?;
         tx.commit()?;
         let prompt = self
             .prompt(&arm, question)?
@@ -108,20 +108,12 @@ impl PromptPolicy for StrategySearch {
         if !Arc::ptr_eq(&self.owner, &applied.owner) {
             return Err("foreign strategy receipt".into());
         }
-        let tx = self.db.unchecked_transaction()?;
-        let changed = tx.execute(
-            "UPDATE route SET reviewed=reviewed+1,accepted=accepted+?,misses=misses+?
-            WHERE id=1 AND arm=?",
-            params![accepted, !accepted, applied.arm],
-        )?;
+        let tx = self.db.transaction()?;
+        let changed = tx.count_review(params![accepted, !accepted, applied.arm])?;
         if changed == 0 {
             return Ok(false);
         }
-        let (prior, n, good): (String, usize, usize) = tx.query_row(
-            "SELECT prior,reviewed,accepted FROM route WHERE id=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
+        let (prior, n, good): (String, usize, usize) = tx.review_stats([])?;
         if n >= self.policy.minimum {
             if applied.arm != "[]" && (good as f64) < self.policy.floor * n as f64 {
                 let fallback = if self.instructions(&prior)?.is_some() {
@@ -129,13 +121,10 @@ impl PromptPolicy for StrategySearch {
                 } else {
                     "[]"
                 };
-                tx.execute(
-                    "UPDATE trials SET outcome='rollback' WHERE arm=? AND outcome='promoted'",
-                    [applied.arm],
-                )?;
-                tx.execute("UPDATE route SET arm=?,prior='[]' WHERE id=1", [fallback])?;
+                tx.rollback_trial(xihe_sqlite::params![applied.arm])?;
+                tx.revert_arm(xihe_sqlite::params![fallback])?;
             }
-            tx.execute("UPDATE route SET reviewed=0,accepted=0 WHERE id=1", [])?;
+            tx.reset_review([])?;
         }
         tx.commit()?;
         Ok(!accepted)
@@ -155,18 +144,10 @@ impl StrategySearch {
             return Err("invalid search policy".into());
         }
         let db = database(root.as_ref(), "strategies.db")?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS prompts(digest BLOB PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS trials(id INTEGER PRIMARY KEY, arm TEXT,total INTEGER,gains INTEGER,losses INTEGER,outcome TEXT);
-            CREATE TABLE IF NOT EXISTS route(id INTEGER PRIMARY KEY,policy TEXT,arm TEXT,prior TEXT,misses INTEGER,reviewed INTEGER,accepted INTEGER);")?;
+        db.init_strategies()?;
         let id = fingerprint(&json!(hints), true);
-        db.execute(
-            "INSERT OR IGNORE INTO route VALUES(1,?,'[]','[]',0,0,0)",
-            [&id],
-        )?;
-        if db.query_row("SELECT policy FROM route WHERE id=1", [], |r| {
-            r.get::<_, String>(0)
-        })? != id
-        {
+        db.create_policy(xihe_sqlite::params![&id])?;
+        if db.policy([])? != id {
             return Err("changed hints require a new domain".into());
         }
         Ok(Self {
@@ -259,12 +240,7 @@ impl StrategySearch {
     fn reserve(&self, candidate: Option<&str>, total: usize) -> Result<Option<i64>> {
         Ok(self
             .db
-            .query_row(
-                "INSERT INTO trials(arm,total,outcome)
-            SELECT ?,?,'interrupted' WHERE (SELECT COUNT(*) FROM trials) < ? RETURNING id",
-                params![candidate, total, self.policy.budget],
-                |r| r.get(0),
-            )
+            .reserve_trial(params![candidate, total, self.policy.budget])
             .optional()?)
     }
 
@@ -276,17 +252,13 @@ impl StrategySearch {
     ) -> Result<Option<String>> {
         let previous = self
             .db
-            .query_row(
-                "SELECT arm,total,gains,losses,outcome FROM trials ORDER BY id DESC LIMIT 1",
-                [],
-                |r| {
-                    Ok((
-                        r.get::<_, Option<String>>(0)?,
-                        json!({"total":r.get::<_,usize>(1)?,"gains":r.get::<_,Option<usize>>(2)?,
-                "losses":r.get::<_,Option<usize>>(3)?,"outcome":r.get::<_,String>(4)?}),
-                    ))
-                },
-            )
+            .trial_history([], |r| {
+                Ok((
+                    r.get::<Option<String>>(0)?,
+                    json!({"total":r .get::<usize>(1)?,"gains":r .get::<Option<usize>>(2)?,
+                "losses":r .get::<Option<usize>>(3)?,"outcome":r .get::<String>(4)?}),
+                ))
+            })
             .optional()?;
         let mut prior = Value::Null;
         if let Some((arm, metrics)) = previous {
@@ -320,11 +292,7 @@ impl StrategySearch {
         cases: impl FnOnce() -> Vec<(String, String)>,
         evaluator: &ChatClient,
     ) -> Result<Outcome> {
-        let (arm, misses, attempts): (String, u64, usize) = self.db.query_row(
-            "SELECT arm,misses,(SELECT COUNT(*) FROM trials) FROM route WHERE id=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
+        let (arm, misses, attempts): (String, u64, usize) = self.db.experiment_status([])?;
         if misses == 0 || attempts >= self.policy.budget {
             return Ok(Outcome::Idle);
         }
@@ -333,9 +301,8 @@ impl StrategySearch {
         };
         let used = self
             .db
-            .prepare("SELECT arm FROM trials WHERE arm IS NOT NULL")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<HashSet<String>>>()?;
+            .trial_arms([])?
+            .collect::<xihe_sqlite::Result<HashSet<String>>>()?;
         let existing = serde_json::from_str::<Vec<Value>>(&arm)?;
         let options = (0..self.hints.len())
             .filter(|i| !existing.contains(&json!(i)))
@@ -371,8 +338,7 @@ impl StrategySearch {
                 || candidate == arm
                 || used.contains(&candidate)
             {
-                self.db
-                    .execute("UPDATE trials SET outcome='blocked' WHERE id=?", [id])?;
+                self.db.block_trial(xihe_sqlite::params![id])?;
                 return Ok(Outcome::Rejected);
             }
             (candidate, Some(id))
@@ -390,12 +356,9 @@ impl StrategySearch {
             return Err("insufficient independent cases".into());
         }
         let id = {
-            let tx = self.db.unchecked_transaction()?;
+            let tx = self.db.transaction()?;
             let id = if let Some(id) = charge {
-                tx.execute(
-                    "UPDATE trials SET arm=?,total=? WHERE id=?",
-                    params![candidate, cases.len(), id],
-                )?;
+                tx.score_trial(params![candidate, cases.len(), id])?;
                 id
             } else if let Some(id) = self.reserve(Some(&candidate), cases.len())? {
                 id
@@ -403,10 +366,9 @@ impl StrategySearch {
                 return Ok(Outcome::Idle);
             };
             for (q, _) in &cases {
-                if tx.execute(
-                    "INSERT OR IGNORE INTO prompts VALUES(?)",
-                    [Sha256::digest(normalize(q)).as_slice()],
-                )? != 1
+                if tx.register_prompt(xihe_sqlite::params![
+                    Sha256::digest(normalize(q)).as_slice()
+                ])? != 1
                 {
                     return Err("reused or duplicate test prompt".into());
                 }
@@ -438,27 +400,25 @@ impl StrategySearch {
         if self.instructions(&arm)?.is_none() || self.instructions(&candidate)?.is_none() {
             result = Outcome::Blocked;
         }
-        let tx = self.db.unchecked_transaction()?;
+        let tx = self.db.transaction()?;
         if result != Outcome::Blocked
             && gains > 0
             && losses == 0
             && hits as f64 >= self.policy.floor * cases.len() as f64
         {
-            let changed = tx.execute(
-                "UPDATE route SET prior=arm,arm=?,misses=0,reviewed=0,accepted=0
-                 WHERE id=1 AND arm=? AND misses>0",
-                params![candidate, arm],
-            )?;
+            let changed = tx.promote_arm(params![candidate, arm])?;
             result = if changed == 1 {
                 Outcome::Promoted
             } else {
                 Outcome::Stale
             };
         }
-        tx.execute(
-            "UPDATE trials SET gains=?,losses=?,outcome=? WHERE id=?",
-            params![gains, losses, format!("{result:?}").to_lowercase(), id],
-        )?;
+        tx.finish_trial(params![
+            gains,
+            losses,
+            format!("{result:?}").to_lowercase(),
+            id
+        ])?;
         tx.commit()?;
         Ok(result)
     }

@@ -8,7 +8,7 @@ mod grants;
 #[cfg(test)]
 mod integration;
 mod profiles;
-pub(crate) use binding::{FileTools, UseFiles};
+pub(crate) use binding::{FileApproval, FileDecision, FileTools, UseFiles};
 pub(super) use profiles::WorkspaceProfiles;
 mod storage;
 #[cfg(test)]
@@ -21,7 +21,14 @@ pub(super) use grants::validate_grants;
 use storage::{FileOperations, Files};
 use xihe_ecs_agent::agent_llm::ToolDescriptor;
 
+pub(crate) struct FileOutput {
+    pub payload: Value,
+    // Produced only by a successful registration. Never sent to the model.
+    pub created_agent: Option<String>,
+}
+
 pub(super) struct FileAccess<'a> {
+    created_agent: Option<String>,
     pub host: &'a Workspace,
     pub actor: &'a Agent,
     pub all: bool,
@@ -165,13 +172,8 @@ impl FileAccess<'_> {
     }
 
     fn files(&self, root: &str, agents: &[Agent]) -> Result<Files> {
-        let (path, agent) = if let Some(id) = root.strip_prefix("dir:") {
-            let saved = id
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|i| self.external.get(i))
-                .ok_or("未授权此外部目录")?;
+        let (path, agent) = if root.starts_with("dir:") {
+            let saved = grants::directory(self.external, root).ok_or("未授权此外部目录")?;
             let path = grants::external(&self.host.root, saved)?;
             if path.to_str() != Some(saved) {
                 return Err("授权目录已变化，请重新授权".into());
@@ -198,7 +200,7 @@ impl FileAccess<'_> {
         })
     }
 
-    fn execute(&self, state: &mut State, mut cmd: FileCommand) -> FileResult<Value> {
+    fn execute(&mut self, state: &mut State, mut cmd: FileCommand) -> FileResult<Value> {
         let prefix = cmd.resolve(self.all)?;
         let is_read = matches!(cmd, FileCommand::Read { .. });
         let (root, path) = cmd.location();
