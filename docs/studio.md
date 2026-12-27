@@ -44,9 +44,10 @@
 
 ## 在仓库根目录验证
 
-每个库的 README 同时作为 Rust API 文档，示例由文档测试验证。依赖检查读取两个工作区的 Cargo 元数据，包含可选、平台限定、开发和构建依赖。Tauri 由原生宿主接入，前端与协议包只使用设备类型。修改依赖方向时，同步审核 `scripts/check_crate_boundaries.py` 中允许的直接依赖。
+每个库的 README 同时作为 Rust API 文档，示例由文档测试验证。依赖检查读取两个工作区的 Cargo 元数据，包含可选、平台限定、开发和构建依赖。Tauri 由原生宿主接入，前端与协议包只使用设备类型，禁止通过别名或 Cargo feature 转发启用设备运行时。新增工作区成员或修改依赖方向时，同步更新 `scripts/check_crate_boundaries.py` 中允许的直接依赖，缺少规则的成员会导致检查失败。
 
 ```sh
+python3 -B scripts/test_crate_boundaries.py
 python3 -B scripts/check_crate_boundaries.py
 cargo test --locked -p xihe-files -p xihe-scheduler -p xihe-evolution
 cargo test --locked --workspace --all-features

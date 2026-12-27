@@ -22,6 +22,7 @@ ALLOWED = {
         "xihe-sqlite",
     },
     "xihe-channels": {"xihe-protocol"},
+    "xihe-demo": {"xihe-ecs-agent"},
     "xihe-documents": set(),
     "xihe-evolution": {"xihe-ecs-agent", "xihe-protocol"},
     "xihe-extensions": {"xihe-ecs-agent", "xihe-protocol"},
@@ -36,9 +37,20 @@ ALLOWED = {
 
 def violations(package):
     name = package["name"]
+    if name not in ALLOWED:
+        yield f"Missing dependency policy for workspace member: {name}"
+        return
+    # Cargo lists feature forwarding separately from the dependency declaration.
+    # Both alias/feature and alias?/feature address the local dependency name.
+    forwarded = {
+        item.split("/", 1)[0].removesuffix("?")
+        for items in package["features"].values()
+        for item in items
+        if "/" in item
+    }
     for dep in package["dependencies"]:
         target = dep["name"]
-        if (target.startswith("xihe-") or "path" in dep) and target not in ALLOWED[
+        if (target.startswith("xihe-") or dep.get("path")) and target not in ALLOWED[
             name
         ]:
             yield f"{name} may not depend on {target}"
@@ -47,7 +59,11 @@ def violations(package):
         if (
             name in {"xihe-protocol", "xihe-app-ui"}
             and target == "xihe-p2p"
-            and (dep["uses_default_features"] or dep["features"])
+            and (
+                dep["uses_default_features"]
+                or dep["features"]
+                or (dep.get("rename") or target) in forwarded
+            )
         ):
             yield f"{name} needs only xihe-p2p types, disable its runtime features"
 
@@ -61,9 +77,8 @@ def main():
             cwd=root,
         )
         for package in json.loads(data)["packages"]:
-            if package["name"] in ALLOWED:
-                seen.add(package["name"])
-                errors.extend(violations(package))
+            seen.add(package["name"])
+            errors.extend(violations(package))
     for name in sorted(ALLOWED.keys() - seen):
         errors.append(f"Missing workspace member: {name}")
     if errors:
