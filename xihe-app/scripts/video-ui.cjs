@@ -1,0 +1,47 @@
+// Runs against the actual studio IPC dispatcher with a disposable workspace.
+const assert = require("node:assert/strict");
+module.exports = async (p, click, shot) => {
+  const fits = async () => {
+    assert(await p.locator(".xv-scroll").evaluate((e) => e.scrollWidth <= e.clientWidth));
+  };
+  await click("视频制作");
+  await p.getByText("新建视频工程").waitFor();
+  await shot("video-home");
+  await fits();
+  await p.getByLabel("工程名称").fill("海边的灯塔");
+  await p.getByLabel("创意说明").fill("薄雾散去，渔船归港。");
+  await click("9:16");
+  await click("进入制作台");
+  await p.getByText("已保存",{exact:true}).waitFor();
+  await p.getByLabel("工程名称").fill("归航");
+  await click("对话");
+  await click("视频制作");
+  assert.equal(await p.getByLabel("工程名称").inputValue(),"归航");
+  await click("保存");
+  await p.getByText("已保存",{exact:true}).waitFor();
+  await click("‹ 工程库");
+  await p.getByText("归航",{exact:true}).waitFor();
+  await p.reload();
+  await click("视频制作");
+  await p.getByText("归航",{exact:true}).waitFor();
+  await click("归档");
+  await click("已归档");
+  await click("恢复");
+  await click("最近工程");
+  await p.getByText("归航",{exact:true}).click();
+  await p.getByText("工程设置",{exact:true}).waitFor();
+  assert.equal(await p.getByLabel("创意说明").inputValue(),"薄雾散去，渔船归港。");
+  assert.equal(await p.getByRole("button",{name:"9:16"}).getAttribute("aria-pressed"),"true");
+  await click("Switch language");
+  await p.getByText("Project settings",{exact:true}).waitFor();
+  await click("Switch language");
+  await click("‹ 工程库");
+  await p.setViewportSize({width:390,height:780});
+  await p.getByText("新建视频工程").waitFor();
+  await fits();
+  await shot("video-mobile");
+  await click("打开导航");
+  await click("对话");
+  await p.getByLabel("消息",{exact:true}).first().waitFor();
+  await p.setViewportSize({width:1240,height:824});
+};

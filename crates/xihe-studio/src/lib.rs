@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 use xihe_evolution as evolution;
+mod artifacts;
 mod learning;
 mod runtime;
 mod workspace;

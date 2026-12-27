@@ -327,7 +327,13 @@ async fn scheduled_channel_and_peer_runs_use_their_own_grants() {
                 message["content"] = json!(r#"["核对"]"#);
             } else if matches!(step, "计划" | "消息" | "协作") {
                 let tools = request["tools"].as_array().unwrap();
-                assert_eq!(tools.len(), 8);
+                assert_eq!(tools.len(), if step == "协作" { 11 } else { 8 });
+                for name in ["list_agents", "delegate_tasks", "artifact"] {
+                    assert_eq!(
+                        tools.iter().any(|t| t["function"]["name"] == name),
+                        step == "协作"
+                    );
+                }
                 assert!(tools.iter().any(|t| t["function"]["name"] == "write"));
                 message["content"] = json!("");
                 message["tool_calls"] = json!([{"id":"op","type":"function","function":{

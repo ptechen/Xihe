@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::Advisor;
+use crate::runtime::{Advisor, OutputSchema, PeerTools};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) enum Origin {
@@ -110,7 +110,28 @@ impl State {
             model,
             key,
             execution: None,
+            output_schema: None,
+            inputs: vec![],
         })
+    }
+    pub(super) fn peer_tools(&self, agent: &Agent) -> PeerTools {
+        let mut connections = self
+            .saved
+            .data
+            .desk(&agent.id, &agent.model)
+            .map(|d| d.connections.clone())
+            .unwrap_or_default();
+        connections.desktop = false;
+        connections.nodes.clear();
+        PeerTools {
+            connections,
+            packages: self
+                .packages(agent)
+                .into_iter()
+                .filter(|(addon, _)| addon.info.plugin)
+                .collect(),
+            files: None,
+        }
     }
     pub(super) fn peers(&self, a: &Agent, plan: &Plan, origin: &Origin) -> Result<Vec<Advisor>> {
         match origin {
@@ -124,15 +145,24 @@ impl State {
                 }
             }
         }
-        if plan.peers.len() > 4 || plan.text.trim().is_empty() || plan.text.len() > 16000 {
-            return Err("任务限 16 KB，最多 4 位协作者".into());
+        if plan.text.trim().is_empty() || plan.text.len() > 16000 {
+            return Err("任务内容不能为空且不得超过 16 KB".into());
         }
+        crate::runtime::check_branch_count(plan.peers.len())?;
         if a.scene == Scene::Isolated && !plan.peers.is_empty() {
             return Err("独立问答不允许协作，请切换场景".into());
         }
         if plan.review_last && (plan.peers.len() < 2 || plan.execute_peers) {
             return Err("顺序复核需要至少两位协作者且不能使用子任务工具".into());
         }
+        if plan.peers.is_empty() && plan.output_schema.is_some() {
+            return Err("设置结果 Schema 需要选择协作者".into());
+        }
+        let schema = plan
+            .output_schema
+            .as_ref()
+            .map(OutputSchema::compile)
+            .transpose()?;
         let mut peers = vec![];
         for (i, key) in plan.peers.iter().enumerate() {
             let (id, model) = key.split_once(':').ok_or("协作者无效")?;
@@ -147,6 +177,9 @@ impl State {
             if peer.agent.scene == Scene::Isolated {
                 return Err("协作者处于独立问答场景".into());
             }
+            if !plan.review_last || i + 1 < plan.peers.len() {
+                peer.output_schema.clone_from(&schema);
+            }
             if plan.execute_peers {
                 if a.scene != Scene::Standard || peer.agent.scene != Scene::Standard {
                     return Err("只有标准协作场景可以启用协作者工具".into());
@@ -154,20 +187,7 @@ impl State {
                 if !matches!(origin, Origin::Manual(_)) {
                     return Err("子任务工具授权仅限手动执行".into());
                 }
-                let mut connections = self
-                    .saved
-                    .data
-                    .desk(id, model)
-                    .map(|d| d.connections.clone())
-                    .unwrap_or_default();
-                connections.desktop = false;
-                connections.nodes.clear();
-                let packages = self.packages(&peer.agent);
-                peer.execution = Some(crate::runtime::PeerTools {
-                    connections,
-                    packages,
-                    files: None,
-                });
+                peer.execution = Some(self.peer_tools(&peer.agent));
             }
             peers.push(peer);
         }
@@ -194,6 +214,7 @@ impl Workspace {
                 .ok_or("本轮没有可重试的分支")?;
             let plan = Plan {
                 review_last: turn.review_last,
+                output_schema: turn.consulted.first().and_then(|c| c.output_schema.clone()),
                 text: turn.question.clone(),
                 peers: turn.consulted.iter().map(|c| c.peer.clone()).collect(),
                 ..Default::default()
@@ -260,6 +281,10 @@ impl Workspace {
             }
             let origin = Origin::Manual(model.into());
             s.peers(a, plan, &origin)?;
+            if plan.review_last || plan.output_schema.is_some() {
+                let desk = s.saved.data.desk(agent, model).cloned().unwrap_or_default();
+                s.saved.check_command(a, &desk, &s.packages(a), plan)?;
+            }
         }
         let mut data = s.saved.data.configuration();
         let desk = data.desk_mut(agent, model);

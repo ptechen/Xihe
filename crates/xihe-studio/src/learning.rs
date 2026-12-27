@@ -178,13 +178,14 @@ impl DesktopLearning for Profile {
     fn finish(&mut self, mut task: HostTask, turn: &mut Turn) {
         for state in turn.contributor_issues() {
             match state {
-                ToolState::Failed | ToolState::Unknown => task.record_contributor_error(),
+                ToolState::Failed | ToolState::Unknown | ToolState::Interrupted => {
+                    task.record_contributor_error()
+                }
                 ToolState::Refused
                 | ToolState::Expired
                 | ToolState::Unavailable
                 | ToolState::Cancelled => task.record_denial(),
                 // Disconnections invalidate the whole sample before settlement.
-                // Contributors cannot delegate, so interruptions belong to the leader.
                 _ => {}
             }
         }

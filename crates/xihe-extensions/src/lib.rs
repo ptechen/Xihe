@@ -9,7 +9,7 @@ mod registry;
 mod sandbox;
 pub mod skills;
 mod tools;
-pub use mcp::{CollectMedia, McpConnections, McpTool, Route as McpRoute};
+pub use mcp::{CollectMedia, McpConnections, McpTool, Route as McpRoute, take_media};
 use sandbox::Isolate;
 use skills::ParseRequirements;
 pub use skills::{AddonScripts, SkillScripts};

@@ -1,6 +1,60 @@
 use super::*;
 
 #[tokio::test]
+async fn nine_mentions_run_in_parallel_and_allow_follow_up_in_the_same_turn() {
+    let studio = Studio::new().await;
+    let peers = studio.add_peers(9);
+    let mentions = peers
+        .iter()
+        .map(|a| format!("@{}", a.name))
+        .collect::<Vec<_>>();
+    let room = studio.send(&mentions.join(" "));
+    let (lead, req) = studio.next().await;
+    assert!(tool(&req, "list_agents").is_none());
+    let delegate = tool(&req, "delegate_tasks").unwrap();
+    let schema = &delegate["parameters"]["properties"]["tasks"];
+    assert_eq!(schema["minItems"], 1);
+    assert_eq!(schema["maxItems"], 32);
+    let tasks = peers
+        .iter()
+        .map(|a| json!({"agent":a.english_name,"task":a.name}))
+        .collect::<Vec<_>>();
+    call(lead, "delegate_tasks", json!({"tasks":tasks})).await;
+
+    // Hold every response until the whole batch has reached the provider.
+    let mut pending = Vec::new();
+    for _ in &peers {
+        let (conn, req) = studio.next().await;
+        assert_eq!(req["model"], "peer");
+        pending.push((conn, last(&req)));
+    }
+    for (conn, input) in pending {
+        say(conn, input["assignment"].as_str().unwrap()).await;
+    }
+    let (lead, req) = studio.next().await;
+    let result = last(&req);
+    assert_eq!(result["results"].as_array().unwrap().len(), peers.len());
+    for (i, peer) in peers.iter().enumerate() {
+        assert_eq!(result["results"][i]["reply"], peer.name);
+    }
+    call(
+        lead,
+        "delegate_tasks",
+        json!({"tasks":[{"agent":"peer9","task":"补充"}]}),
+    )
+    .await;
+    let (peer, req) = studio.next().await;
+    assert_eq!(last(&req)["previous"]["reply"], "协作者9");
+    say(peer, "已补充").await;
+    let (lead, req) = studio.next().await;
+    assert_eq!(last(&req)["results"][0]["reply"], "已补充");
+    say(lead, "已汇总").await;
+    let turn = studio.finish(&room).await;
+    assert!(turn.error.is_empty());
+    assert_eq!(turn.consulted.len(), 10);
+}
+
+#[tokio::test]
 async fn parallel_work_and_follow_up_are_scoped_to_the_recipient() {
     let studio = Studio::new().await;
     let room = studio.start();
@@ -23,17 +77,14 @@ async fn parallel_work_and_follow_up_are_scoped_to_the_recipient() {
     for req in [&first.1, &second.1] {
         let text = req.to_string();
         assert_eq!(req["model"], "peer");
-        for private in [
-            "主助手私有规则",
-            "私有原文",
-            "delegate_tasks",
-            "list_agents",
-        ] {
+        for private in ["主助手私有规则", "私有原文"] {
             assert!(!text.contains(private), "{private}");
         }
     }
     assert_eq!(last(&first.1), json!({"assignment":"撰写方案"}));
     assert!(first.1.to_string().contains("作者专属规则"));
+    assert!(tool(&first.1, "delegate_tasks").is_some());
+    assert!(tool(&first.1, "list_agents").is_some());
     assert_eq!(last(&second.1), json!({"assignment":"核查约束"}));
     assert!(second.1["tools"].is_null());
     say(second.0, "复核结论").await;

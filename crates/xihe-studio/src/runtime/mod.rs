@@ -1,4 +1,5 @@
 mod approval;
+mod artifact;
 mod budget;
 mod context;
 mod delegation;
@@ -6,6 +7,7 @@ mod generation;
 mod mcp;
 mod model;
 mod provider;
+mod schema;
 mod team;
 mod workflow;
 use crate::workspace::DeskSearch;
@@ -19,15 +21,17 @@ use crate::{
     shared::*,
 };
 pub(crate) use approval::ManualGrants;
+pub(crate) use budget::check_branch_count;
 pub(crate) use context::History;
 use delegation::DelegationTools;
 use mcp::ToolInterruption;
 pub(crate) use model::ModelConnection;
 use model::describe;
+pub(crate) use schema::OutputSchema;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 pub(crate) use team::{Advisor, PeerTools};
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use xihe_ecs_agent::agent_learning::HostTask;
 use xihe_ecs_agent::agent_llm::{ChatMessage, FinishReason, GenerationRequest};
 
@@ -49,20 +53,29 @@ pub(crate) struct Session {
     progress: Arc<Mutex<Turn>>,
     cancel: Option<oneshot::Sender<()>>,
 }
-// Contributors keep private prompts and answers. Only tool metadata is
-// recorded in the leader's timeline as each operation progresses.
+// All descendants record their own branch and tool events in the root turn.
+// Prompts, model history and the in-progress response stay local to each job.
 struct ToolLog {
     turn: Arc<Mutex<Turn>>,
     branch: Option<usize>,
 }
 
 pub(crate) struct Job {
+    pub store: Option<crate::artifacts::Store>,
+    pub inputs: Vec<Artifact>,
+    pub allow_artifacts: bool,
+    // Availability after applying the current skill's tool restrictions.
+    artifact_reader: bool,
+    // Continuations may read the prior result, but cannot forward its ID.
+    previous_result: Option<Artifact>,
     tool_log: ToolLog,
     mode: PermissionMode,
     pub manual: Option<ManualGrants>,
     pub file_tools: Option<FileTools>,
     pub delegation: Option<Delegation>,
     branches: BranchStops,
+    branch_slots: Arc<Semaphore>,
+    branch_permit: Option<OwnedSemaphorePermit>,
     pub system: String,
     pub image: Option<String>,
     pub fallback: Option<(Model, Option<String>)>,
@@ -113,6 +126,11 @@ impl Session {
                 cancel: Some(tx),
             },
             Job {
+                store: None,
+                inputs: Vec::new(),
+                allow_artifacts: false,
+                artifact_reader: false,
+                previous_result: None,
                 tool_log: ToolLog {
                     turn: progress.clone(),
                     branch: None,
@@ -123,6 +141,8 @@ impl Session {
                 delegation: None,
                 system: String::new(),
                 branches,
+                branch_slots: Arc::new(Semaphore::new(budget::MAX_ACTIVE_BRANCHES)),
+                branch_permit: None,
                 image: None,
                 fallback: None,
                 peers: vec![],
@@ -165,7 +185,9 @@ impl Session {
             let stops = self.branches.lock().unwrap();
             for branch in &mut turn.consulted {
                 branch.stoppable = branch.status == BranchStatus::Running
-                    && stops.get(&branch.peer).is_some_and(|tx| !tx.is_closed());
+                    && stops
+                        .get(&branch.stop_key())
+                        .is_some_and(|tx| !tx.is_closed());
             }
         }
         turn

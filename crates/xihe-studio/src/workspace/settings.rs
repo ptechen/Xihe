@@ -35,6 +35,7 @@ impl ChangeSettings for Workspace {
         let mut remove_package = None;
         let mut previous = None;
         let mut archive = None;
+        let mut removed_room = None;
         match request {
             Request::Background { enabled } => data.background = enabled,
             Request::RateSkill {
@@ -190,6 +191,9 @@ impl ChangeSettings for Workspace {
             }
             Request::Delete { kind, id } => match kind.as_str() {
                 "room" if !s.running.contains_key(&id) => {
+                    if data.rooms.iter().any(|r| r.id == id) {
+                        removed_room = Some(crate::artifacts::Store::new(&self.root, &id));
+                    }
                     // The reply can be durable before the completion task forwards it.
                     // Hold the state lock so no new turn can start during deletion.
                     self.library()?
@@ -284,6 +288,11 @@ impl ChangeSettings for Workspace {
             return Err(e);
         }
         s.saved.data.reuse_transcripts(&mut old);
+        if let Some(store) = removed_room {
+            store
+                .remove_room()
+                .map_err(|e| format!("会话已删除，但产物清理失败，{e}"))?;
+        }
         self.forget_removed_credentials(&old, &s.saved.data);
         let active = |agent: &str, model: &str| {
             s.saved.data.agents.iter().any(|a| a.id == agent)

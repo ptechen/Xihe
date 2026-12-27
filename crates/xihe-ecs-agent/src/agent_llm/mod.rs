@@ -84,7 +84,7 @@
 
 mod client;
 mod context;
-pub use context::{PromptEstimate, PromptUsage, PromptWindow};
+pub use context::{PromptCandidate, PromptEstimate, PromptUsage, PromptWindow};
 mod error;
 mod message;
 mod mock;

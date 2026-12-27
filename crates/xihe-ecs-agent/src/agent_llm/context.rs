@@ -1,5 +1,5 @@
 //! Budget-aware compression of complete chat turns and tool outputs.
-use super::{ChatMessage, GenerationRequest, LlmError, Role};
+use super::{ChatMessage, GenerationRequest, LlmError, Role, ToolCall};
 use serde_json::json;
 
 /// Prompt cost and cumulative reductions for one generation window.
@@ -22,6 +22,28 @@ pub struct PromptWindow {
     pairs: usize,
     removed: usize,
     compacted: usize,
+}
+
+/// A message the host may shorten once optional history has been exhausted.
+pub struct PromptCandidate<'a> {
+    /// The current user message or a tool result. Preserve the user's task.
+    pub message: &'a ChatMessage,
+    /// The matching call in this batch, if known.
+    pub call: Option<&'a ToolCall>,
+    /// Results of the latest batch have not yet been seen by the model.
+    pub latest: bool,
+    /// Remaining token allowance for this message, including framing.
+    pub budget: usize,
+}
+
+impl PromptCandidate<'_> {
+    /// Default reduction for large tool results. Never excerpt a user message.
+    pub fn excerpt(&self) -> Option<String> {
+        let m = self.message;
+        (m.role == Role::Tool && m.content.len() > 768).then(|| {
+            json!({"excerpt":PromptWindow::excerpt(&m.content, 384),"truncated":true}).to_string()
+        })
+    }
 }
 
 /// Conservative token estimate including framing and multilingual overhead.
@@ -89,6 +111,18 @@ impl PromptWindow {
         budget: usize,
         retry: bool,
     ) -> Result<PromptUsage, String> {
+        self.fit_with_compaction(request, budget, retry, |part| Ok(part.excerpt()))
+    }
+
+    /// Allow the host to replace attached evidence or tool results with a
+    /// reference or a smaller page. Return `None` to keep a message intact.
+    pub fn fit_with_compaction(
+        &mut self,
+        request: &mut GenerationRequest,
+        budget: usize,
+        retry: bool,
+        mut compact: impl FnMut(PromptCandidate<'_>) -> Result<Option<String>, String>,
+    ) -> Result<PromptUsage, String> {
         let end = self.pairs.saturating_mul(2).saturating_add(1);
         if !matches!(request.messages.first(), Some(m) if m.role == Role::System)
             || end >= request.messages.len()
@@ -131,15 +165,40 @@ impl PromptWindow {
         self.pairs -= drop_pairs;
         self.removed += drop_pairs;
         estimate = request.estimate();
-        // Compact only the content. Keep the tool result and its ID together.
-        for m in &mut request.messages {
+        // Match within a single batch. Providers can reuse call IDs in later rounds.
+        let current = 1 + self.pairs * 2;
+        let last_batch = request
+            .messages
+            .iter()
+            .rposition(|m| m.role == Role::Assistant);
+        let mut calls = &[][..];
+        for (index, m) in request.messages.iter_mut().enumerate().skip(current) {
             if !retry && estimate <= budget {
                 break;
             }
-            if m.role == Role::Tool && m.content.len() > 768 {
+            if m.role == Role::Assistant {
+                calls = &m.tool_calls;
+                continue;
+            }
+            if m.role == Role::Tool || (index == current && m.role == Role::User) {
                 let cost = m.estimate();
-                m.content =
-                    json!({"excerpt":Self::excerpt(&m.content, 384),"truncated":true}).to_string();
+                let available = budget.saturating_sub(estimate - cost);
+                let Some(content) = compact(PromptCandidate {
+                    message: m,
+                    call: calls
+                        .iter()
+                        .find(|call| Some(&call.id) == m.tool_call_id.as_ref()),
+                    latest: last_batch.is_some_and(|last| index > last),
+                    budget: if retry {
+                        available.min(cost * 3 / 4)
+                    } else {
+                        available
+                    },
+                })?
+                else {
+                    continue;
+                };
+                m.content = content;
                 self.compacted += 1;
                 estimate = estimate - cost + m.estimate();
             }
@@ -178,6 +237,38 @@ impl PromptWindow {
         .iter()
         .any(|marker| message.contains(marker))
     }
+}
+
+#[test]
+fn mandatory_results_do_not_block_compaction_of_other_calls_with_the_same_id() {
+    let mut request = GenerationRequest::new("test")
+        .with_system("policy")
+        .with_user("task");
+    for name in ["delegate", "lookup"] {
+        request.messages.push(
+            ChatMessage::assistant("").with_tool_calls(vec![ToolCall::new("0", name, json!({}))]),
+        );
+        request.messages.push(ChatMessage::tool_result(
+            "0",
+            json!({"value":"a".repeat(2048)}),
+        ));
+    }
+    let saved = request.messages[3].clone();
+    let budget = request.estimate() - 200;
+    let usage = PromptWindow::default()
+        .fit_with_compaction(&mut request, budget, false, |part| {
+            if let Some(call) = part.call {
+                assert_eq!(part.latest, call.name == "lookup");
+                if call.name == "lookup" {
+                    return Ok(part.excerpt());
+                }
+            }
+            Ok(None)
+        })
+        .unwrap();
+    assert_eq!(usage.compacted, 1);
+    assert_eq!(request.messages[3], saved);
+    assert!(request.messages[5].content.contains("truncated"));
 }
 
 #[test]

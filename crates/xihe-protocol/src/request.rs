@@ -14,6 +14,14 @@ pub struct AppUpdate {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    /// Open a short-lived, read-only stream for a local chat attachment.
+    OpenArtifact {
+        room: String,
+        id: String,
+    },
+    Video {
+        action: video::Action,
+    },
     TestPush {
         peer: String,
     },

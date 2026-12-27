@@ -173,6 +173,20 @@ pub(in crate::app) fn message(source: &str) -> String {
 }
 
 fn diagnostic(source: &str) -> String {
+    if let Some(name) = source.strip_prefix("设置协作者结果 Schema 后不能使用直调工具的技能 /")
+    {
+        return tr(FormatKey::DirectSkillWithSchema(name));
+    }
+    if let Some(path) = source
+        .strip_prefix("结果 Schema 无效，请检查 ")
+        .and_then(|s| s.strip_suffix("，仅支持文档内引用"))
+    {
+        return format!("{} {path}", tr(TextKey::InvalidSchemaRule));
+    }
+    if let Some(path) = source.strip_prefix("协作者的结果不符合 Schema，未通过规则 ")
+    {
+        return format!("{} {path}", tr(TextKey::ResultMismatch));
+    }
     if let Some(name) = source
         .strip_prefix("当前智能体未启用 /")
         .and_then(|s| s.strip_suffix("，请检查「智能体 → 技能与插件」"))
@@ -247,13 +261,17 @@ fn key(source: &str) -> Option<TextKey> {
         // workspace/jobs
         "请先选择模型，智能体或模型可能已切换" => TextKey::ModelSelectionChanged,
         "请先补充协作模型凭据" => TextKey::CollaboratorCredentialsRequired,
-        "任务限 16 KB，最多 4 位协作者" => TextKey::TaskSizeLimit,
+        "任务内容不能为空且不得超过 16 KB" => TextKey::TaskSizeLimit,
         "独立问答不允许协作，请切换场景" => TextKey::IsolatedCollaborationDenied,
         "协作者无效" => TextKey::InvalidCollaborator,
         "协作者不能重复或包含自己" => TextKey::DuplicateCollaborator,
         "协作者处于独立问答场景" => TextKey::IsolatedCollaborator,
         "只有标准协作场景可以启用协作者工具" => TextKey::CollaboratorModeRequired,
         "子任务工具授权仅限手动执行" => TextKey::ManualDelegationOnly,
+        "结果 Schema 必须是 JSON 对象" => TextKey::InvalidSchemaObject,
+        "设置结果 Schema 需要选择协作者" => TextKey::SchemaNeedsPeer,
+        "每轮最多分派 32 项协作任务，含下级委派和追问" => TextKey::BranchLimit,
+        "协作者未返回有效的 JSON 结果" => TextKey::InvalidJsonResult,
         "会话已移除" => TextKey::ChatRemoved,
         "本轮没有可重试的分支" => TextKey::NoRetryableBranch,
         "工具配置过大" => TextKey::ToolConfigurationLimit,

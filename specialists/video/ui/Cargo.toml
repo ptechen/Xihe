@@ -1,0 +1,11 @@
+[package]
+name = "xihe-video-ui"
+version = "0.1.0"
+edition = "2024"
+workspace = "../../../xihe-app"
+publish = false
+
+[dependencies]
+xihe-video-protocol = { path = "../protocol" }
+leptos = { version = "0.8", features = ["csr"] }
+js-sys = "0.3"

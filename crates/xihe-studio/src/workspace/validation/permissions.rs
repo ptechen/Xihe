@@ -193,8 +193,8 @@ async fn mcp_unavailable_service_does_not_stop_chat_or_leak_headers() {
     let requests = requests.await.unwrap();
     assert!(!requests[0].to_string().contains("test-credential"));
     let tools = requests[0]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
-    for name in ["list_agents", "delegate_tasks"] {
+    assert_eq!(tools.len(), 11);
+    for name in ["list_agents", "delegate_tasks", "artifact"] {
         assert!(tools.iter().any(|t| t["function"]["name"] == name));
     }
     assert!(

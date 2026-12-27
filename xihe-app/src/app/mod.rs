@@ -1,3 +1,4 @@
+mod artifacts;
 mod attachments;
 mod center;
 mod chat;
@@ -17,6 +18,7 @@ mod sidebar;
 mod skills;
 mod trajectory;
 mod updater;
+mod video;
 use crate::shared::*;
 use modes::ModeDisplay;
 use trajectory::EventDescription;
@@ -104,6 +106,7 @@ enum Menu {
 }
 #[derive(Clone, Copy)]
 struct Ui {
+    video: xihe_video_ui::Session,
     menu: RwSignal<Menu>,
     section_links: NodeRef<leptos::html::Div>,
     files: documents::Files,
@@ -333,6 +336,7 @@ fn scroll() {
 impl Ui {
     fn new() -> Self {
         Self {
+            video: xihe_video_ui::Session::new(),
             state: RwSignal::new(Snapshot::default()),
             page: RwSignal::new(Route::Chat),
             dialog: RwSignal::new(Edit::Closed),
@@ -379,6 +383,15 @@ pub fn App() -> impl IntoView {
         }
         if (ev.meta_key() || ev.ctrl_key()) && ui.dialog.get_untracked() == Edit::Closed {
             match ev.key().as_str() {
+                "s" if ui.page.get_untracked() == Route::Video => {
+                    ev.prevent_default();
+                    if let Some(button) = document()
+                        .get_element_by_id("video-save")
+                        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                    {
+                        button.click();
+                    }
+                }
                 "s" if ui.page.get_untracked().is_editor() => {
                     ev.prevent_default();
                     if let Some(button) = document()
@@ -420,11 +433,11 @@ pub fn App() -> impl IntoView {
         }
     });
     view! {
-        <div class="desktop" class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get() class:immersive=move||ui.files.focus.get()>
+        <div class="desktop" class:video-mode=move||ui.page.get()==Route::Video class:mobile=move||ui.mobile.get() class:folded=move||ui.compact.get() class:immersive=move||ui.files.focus.get()>
           <div class="backdrop" on:click=move|_|ui.mobile.set(false)></div>
           {localized(move||view!{<Sidebar ui/>})}
           <main>
-            {localized(move||view!{<Header ui/>})}
+            <Show when=move||ui.page.get()!=Route::Video>{localized(move||view!{<Header ui/>})}</Show>
             {move||{
                 let page = ui.page.get();
                 // Workspace owns in-flight reads and undo state. Its labels update in place.
@@ -434,6 +447,7 @@ pub fn App() -> impl IntoView {
                 Language::track();
                 match page {
                     Route::Chat=>view!{<Chat ui/>}.into_any(),
+                    Route::Video=>xihe_video_ui::workspace(ui,ui.video,Language::current()==Language::English).into_any(),
                     Route::Devices=>view!{<devices::DevicesPage ui/>}.into_any(),
                     Route::Market=>view!{<Market ui/>}.into_any(),
                     Route::Agents|Route::Models=>view!{<Manage ui/>}.into_any(),

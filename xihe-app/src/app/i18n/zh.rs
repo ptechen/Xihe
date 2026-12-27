@@ -305,6 +305,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Extensions => "扩展",
         TextKey::SwitchTheme => "切换配色",
         // navigation
+        TextKey::Video => "视频制作",
         TextKey::Chat => "对话",
         TextKey::TaskCenter => "任务中心",
         TextKey::Agents => "智能体",
@@ -404,6 +405,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::CorrectMatch => "匹配正确",
         TextKey::FalseTrigger => "误触发",
         TextKey::ToolImage => "工具返回的图片",
+        TextKey::OpenArtifact => "打开产物",
+        TextKey::DownloadArtifact => "下载文件",
+        TextKey::ArtifactOpening => "正在打开…",
         TextKey::EditMessage => "重新编辑",
         TextKey::SkillChainLimit => "最多串联 4 个技能",
         TextKey::DirectToolOnly => "直调工具需单独调用",
@@ -849,8 +853,8 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::TaskContent => "任务内容",
         TextKey::TaskPlaceholder => "描述目标和交付要求",
         TextKey::OptionalCollaborators => "协作者（可选）",
-        TextKey::CollaboratorLimitHint => {
-            "最多选择四位。标准协作的子任务使用各自的无人值守文件权限，复核流程除外。"
+        TextKey::CollaboratorPermissionsHint => {
+            "每轮最多分派 32 项任务，同时执行 12 项。协作者使用各自的无人值守文件权限。手动任务未开启推送和顺序复核时，获准的协作者可以继续邀请同伴。顺序复核关闭协作者工具。"
         }
         TextKey::AllowCollaboratorTools => "额外允许协作者调用插件、MCP 和网页工具",
         TextKey::CollaboratorToolsHint => {
@@ -875,8 +879,22 @@ pub(super) fn text(key: TextKey) -> &'static str {
         }
         TextKey::AllowDesktop => "允许桌面操作",
         TextKey::AgentDelegation => "主动邀请其他智能体",
+        TextKey::DelegatedTools => "受邀时允许使用外接工具",
+        TextKey::DelegatedToolsHint => {
+            "在标准协作中被动态邀请时，可使用当前智能体和模型已启用的插件、MCP 和网页。Manual 对话按需审批，其他模式仅开放可自动调用的 MCP 项目。Plan 模式关闭外接工具。"
+        }
+        TextKey::OutputSchema => "协作者结果 Schema",
+        TextKey::OutputSchemaHint => {
+            "可选。填写 JSON Schema（Draft 2020-12），每位协作者的结果都会单独校验。最后的复核员仍按 PASS 规则回复。"
+        }
+        TextKey::InvalidSchemaObject => "结果 Schema 必须是 JSON 对象",
+        TextKey::InvalidSchemaRule => "结果 Schema 无效，仅支持文档内引用。请检查",
+        TextKey::SchemaNeedsPeer => "设置结果 Schema 需要选择协作者",
+        TextKey::BranchLimit => "每轮最多分派 32 项协作任务，含下级委派和追问",
+        TextKey::ResultMismatch => "协作者的结果不符合 Schema，未通过规则",
+        TextKey::InvalidJsonResult => "协作者未返回有效的 JSON 结果",
         TextKey::DelegationHint => {
-            "标准协作中，你用 @ 点名的同伴和模型自行邀请的同伴都会直接执行分工，无需确认。协作者可使用自己的无人值守文件权限，模型调用可能产生费用。"
+            "开启后，该智能体在标准协作中可主动邀请同伴，接到分工时也可继续委派。分派无需确认，协作者使用各自的无人值守文件权限，模型调用可能产生费用。"
         }
         TextKey::ChatFileAccess => "对话和手动任务文件权限",
         TextKey::AskBeforeChanges => "修改前逐次确认",
@@ -1354,7 +1372,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         // Host · workspace/jobs
         TextKey::ModelSelectionChanged => "请先选择模型，智能体或模型可能已切换",
         TextKey::CollaboratorCredentialsRequired => "请先补充协作模型凭据",
-        TextKey::TaskSizeLimit => "任务限 16 KB，最多 4 位协作者",
+        TextKey::TaskSizeLimit => "任务内容不能为空且不得超过 16 KB",
         TextKey::IsolatedCollaborationDenied => "独立问答不允许协作，请切换场景",
         TextKey::InvalidCollaborator => "协作者无效",
         TextKey::DuplicateCollaborator => "协作者不能重复或包含自己",
@@ -1933,6 +1951,9 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         FormatKey::McpServerSkipped { server, reason } => format!("{server} · 已跳过，{reason}"),
         FormatKey::McpSkipped(reason) => format!("MCP 已跳过，{reason}"),
         FormatKey::McpAuthorizationRange(server) => format!("请为 {server} 授权 1 至 20 个项目"),
+        FormatKey::DirectSkillWithSchema(name) => {
+            format!("设置协作者结果 Schema 后不能使用直调工具的技能 /{name}")
+        }
         FormatKey::SkillNotEnabled(name) => {
             format!("当前智能体未启用 /{name}，请检查「智能体 → 技能与插件」")
         }

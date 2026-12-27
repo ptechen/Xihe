@@ -9,6 +9,18 @@ const STANDARD_CALLS: usize = 12;
 const FILE_ROUNDS: usize = 24;
 const FILE_CALLS: usize = 32;
 
+pub(super) const MAX_ACTIVE_BRANCHES: usize = 12;
+pub(super) const MAX_BRANCHES: usize = 32;
+
+pub(crate) fn check_branch_count(count: usize) -> Result<()> {
+    if count > MAX_BRANCHES {
+        return Err(format!(
+            "每轮最多分派 {MAX_BRANCHES} 项协作任务，含下级委派和追问"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) struct Budget(ToolBudget);
 
 impl Default for Budget {

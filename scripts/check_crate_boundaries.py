@@ -8,8 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # Only these packages can be direct project dependencies, even under aliases.
 ALLOWED = {
     "xihe-app": {"xihe-studio", "xihe-protocol"},
-    "xihe-app-ui": {"xihe-protocol", "xihe-p2p"},
+    "xihe-app-ui": {"xihe-protocol", "xihe-p2p", "xihe-video-ui"},
+    "xihe-video-ui": {"xihe-video-protocol"},
+    "xihe-video-protocol": set(),
+    "xihe-video": {"xihe-video-protocol"},
     "xihe-studio": {
+        "xihe-video",
         "xihe-channels",
         "xihe-documents",
         "xihe-ecs-agent",
@@ -28,7 +32,7 @@ ALLOWED = {
     "xihe-extensions": {"xihe-ecs-agent", "xihe-protocol"},
     "xihe-files": {"xihe-ecs-agent", "xihe-protocol"},
     "xihe-scheduler": {"xihe-protocol"},
-    "xihe-protocol": {"xihe-p2p"},
+    "xihe-protocol": {"xihe-p2p", "xihe-video-protocol"},
     "xihe-ecs-agent": {"xihe-sqlite"},
     "xihe-p2p": {"xihe-sqlite"},
     "xihe-sqlite": set(),

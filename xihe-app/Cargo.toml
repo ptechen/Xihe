@@ -5,6 +5,7 @@ edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [dependencies]
+xihe-video-ui = { path = "../specialists/video/ui" }
 xihe-protocol = { path = "../crates/xihe-protocol" }
 xihe-p2p = { path = "../crates/xihe-p2p", default-features = false }
 base64 = "0.22"
@@ -31,4 +32,4 @@ strip = "debuginfo"
 opt-level = 2
 
 [workspace]
-members = ["src-tauri"]
+members = ["src-tauri", "../specialists/video/ui"]

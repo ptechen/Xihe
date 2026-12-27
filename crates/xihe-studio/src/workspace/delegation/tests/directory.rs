@@ -1,6 +1,32 @@
 use super::*;
 
 #[tokio::test]
+async fn manual_and_scheduled_plans_accept_more_than_four_distinct_peers() {
+    let studio = Studio::new().await;
+    let peers = studio.add_peers(5);
+    let mut plan = Plan {
+        text: "分工检查".into(),
+        peers: peers
+            .iter()
+            .map(|a| format!("{}:{}", a.id, a.model))
+            .collect(),
+        ..Default::default()
+    };
+    let state = studio.host.lock().unwrap();
+    let leader = state.bound("main", "m").unwrap();
+    let manual = Origin::Manual("m".into());
+    let scheduled = Origin::Scheduled("m".into(), "job".into());
+    for origin in [&manual, &scheduled] {
+        assert_eq!(
+            state.peers(leader, &plan, origin).unwrap().len(),
+            peers.len()
+        );
+    }
+    plan.peers.push(plan.peers[0].clone());
+    assert!(state.peers(leader, &plan, &manual).is_err());
+}
+
+#[tokio::test]
 async fn directory_is_limited_to_private_interactive_leaders_and_rechecks_grants() {
     let studio = Studio::new().await;
     let data = studio.host.lock().unwrap().saved.data.clone();
@@ -24,7 +50,8 @@ async fn directory_is_limited_to_private_interactive_leaders_and_rechecks_grants
             0,
             manual(),
             &Plan {
-                peers: vec!["a:p".into()],
+                peers: vec!["a:p".into(), "b:p".into()],
+                review_last: true,
                 ..Default::default()
             }
         )
@@ -214,7 +241,7 @@ async fn newly_created_agent_can_join_the_same_turn_and_stops_with_the_leader() 
     .await;
     let (_pending, req) = studio.next().await;
     assert_eq!(last(&req), json!({"assignment":"校对"}));
-    assert!(!req.to_string().contains("delegate_tasks"));
+    assert!(tool(&req, "delegate_tasks").is_some());
     studio
         .host
         .dispatch(Request::Stop { room: room.clone() })

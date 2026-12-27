@@ -351,6 +351,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::Extensions => "Extensions",
         TextKey::SwitchTheme => "Switch theme",
         // navigation
+        TextKey::Video => "Video studio",
         TextKey::Chat => "Chat",
         TextKey::TaskCenter => "Tasks",
         TextKey::Agents => "Agents",
@@ -458,6 +459,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::CorrectMatch => "Correct match",
         TextKey::FalseTrigger => "False trigger",
         TextKey::ToolImage => "Image returned by a tool",
+        TextKey::OpenArtifact => "Open artifact",
+        TextKey::DownloadArtifact => "Download file",
+        TextKey::ArtifactOpening => "Opening…",
         TextKey::EditMessage => "Edit message",
         TextKey::SkillChainLimit => "Chain up to 4 skills",
         TextKey::DirectToolOnly => "Call direct tools individually",
@@ -971,8 +975,8 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::TaskContent => "Task",
         TextKey::TaskPlaceholder => "Describe your goal and deliverables",
         TextKey::OptionalCollaborators => "Collaborators (optional)",
-        TextKey::CollaboratorLimitHint => {
-            "Select up to four. Standard collaborators use their own unattended file permissions, except during reviews."
+        TextKey::CollaboratorPermissionsHint => {
+            "Each turn allows up to 32 assignments, with 12 running at once. Collaborators use their own unattended file permissions. In manual tasks without delivery or sequential review, authorized collaborators can invite others. Sequential review disables collaborator tools."
         }
         TextKey::AllowCollaboratorTools => {
             "Also allow plugins, MCP and web tools for collaborators"
@@ -999,8 +1003,26 @@ pub(super) fn text(key: TextKey) -> &'static str {
         }
         TextKey::AllowDesktop => "Allow desktop actions",
         TextKey::AgentDelegation => "Invite other agents",
+        TextKey::DelegatedTools => "Allow external tools when invited",
+        TextKey::DelegatedToolsHint => {
+            "When invited dynamically in standard collaboration, this agent can use the plugins, MCP tools and web pages enabled for its model. Manual chat prompts for approval as needed. Other modes allow only automatic MCP items. Plan mode disables external tools."
+        }
+        TextKey::OutputSchema => "Collaborator result schema",
+        TextKey::OutputSchemaHint => {
+            "Optional JSON Schema (Draft 2020-12). Each contributor’s result is validated separately. The final reviewer still uses the PASS rule."
+        }
+        TextKey::InvalidSchemaObject => "Enter a JSON object for the result schema",
+        TextKey::InvalidSchemaRule => {
+            "Invalid result schema. Only local references are supported. Check"
+        }
+        TextKey::SchemaNeedsPeer => "Select a collaborator to use a result schema",
+        TextKey::BranchLimit => {
+            "Each turn allows up to 32 assignments, including follow-ups and nested tasks"
+        }
+        TextKey::ResultMismatch => "The result failed schema validation at",
+        TextKey::InvalidJsonResult => "The collaborator did not return valid JSON",
         TextKey::DelegationHint => {
-            "In standard collaboration, agents you @mention and agents the model invites can start work without confirmation. They use their own unattended file permissions. Model charges may apply."
+            "In standard collaboration, this agent can invite others even when working on a subtask. Invitations need no confirmation. Collaborators use their own unattended file permissions. Model charges may apply."
         }
         TextKey::ChatFileAccess => "File access in chat and manual tasks",
         TextKey::AskBeforeChanges => "Ask before each change",
@@ -1538,7 +1560,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::CollaboratorCredentialsRequired => {
             "Enter credentials for the collaborating model first"
         }
-        TextKey::TaskSizeLimit => "Tasks are limited to 16 KB and 4 collaborators",
+        TextKey::TaskSizeLimit => "Enter a task of up to 16 KB.",
         TextKey::IsolatedCollaborationDenied => {
             "Switch modes to collaborate. Isolated Q&A disables collaboration."
         }
@@ -2234,6 +2256,9 @@ pub(super) fn format(key: FormatKey<'_>) -> String {
         FormatKey::McpServerSkipped { server, reason } => format!("{server} · Skipped · {reason}"),
         FormatKey::McpSkipped(reason) => format!("MCP skipped · {reason}"),
         FormatKey::McpAuthorizationRange(server) => format!("Authorize 1 to 20 items for {server}"),
+        FormatKey::DirectSkillWithSchema(name) => {
+            format!("/{name} calls a tool directly and cannot use a collaborator result schema")
+        }
         FormatKey::SkillNotEnabled(name) => {
             format!("/{name} is disabled for this agent. Check Agents → Skills & plugins.")
         }

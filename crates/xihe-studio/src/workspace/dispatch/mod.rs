@@ -8,6 +8,17 @@ impl Workspace {
     /// Handle a trusted local request. Remote payloads must go through their own authorization paths.
     pub async fn dispatch(self: &Arc<Self>, request: Request) -> Result<Value> {
         match request {
+            Request::OpenArtifact { room, id } => {
+                return self.artifact_url(room, id).await.map(Value::String);
+            }
+            Request::Video { action } => {
+                use xihe_video::Projects;
+                let catalog = xihe_video::Catalog::new(&self.root);
+                let reply = tokio::task::spawn_blocking(move || catalog.execute(action))
+                    .await
+                    .map_err(|e| e.to_string())??;
+                return Ok(json!(reply));
+            }
             Request::TestPush { peer } => {
                 self.test_push(&peer).await?;
                 return Ok(Value::Null);

@@ -34,6 +34,7 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
     let source = RwSignal::new(String::new());
     let keyword = RwSignal::new(String::new());
     let execute = RwSignal::new(false);
+    let schema = RwSignal::new(String::new());
     let timed = RwSignal::new(false);
     let frequency = RwSignal::new(String::from("interval"));
     let clock = RwSignal::new(String::from("09:00"));
@@ -89,7 +90,19 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
-            let plan=Plan{review_last:review.get_untracked()&&peers.with_untracked(|p|p.len()>=2),execute_peers:execute.get_untracked()&&!timed.get_untracked(),text:text.get_untracked(),peers:peers.get_untracked(),deliver:deliver.get_untracked()};
+            let raw = schema.get_untracked();
+            let output_schema = if raw.trim().is_empty() || peers.with_untracked(Vec::is_empty) {
+                None
+            } else {
+                match serde_json::from_str::<serde_json::Value>(&raw) {
+                    Ok(value) if value.is_object() => Some(value),
+                    _ => {
+                        ui.error.set(tr(TextKey::InvalidSchemaObject).into());
+                        return;
+                    }
+                }
+            };
+            let plan=Plan{output_schema,review_last:review.get_untracked()&&peers.with_untracked(|p|p.len()>=2),execute_peers:execute.get_untracked()&&!timed.get_untracked(),text:text.get_untracked(),peers:peers.get_untracked(),deliver:deliver.get_untracked()};
             if timed.get_untracked(){
                 let (calendar, delay, minutes) = match frequency.get_untracked().as_str() {
                     "interval" => (None,delay.get_untracked(),minutes.get_untracked()),
@@ -118,7 +131,14 @@ pub(super) fn plan(ui: Ui) -> impl IntoView {
                 {profiles.into_iter().map(|(key,label)|{let value=key.clone();view!{<label class="inline"><input type="checkbox" prop:checked=move||peers.with(|v|v.contains(&value)) on:change=move|ev|peers.update(|ids|{
                     if event_target_checked(&ev){ids.push(key.clone())}else{ids.retain(|v|*v!=key)}
                 })/>{label}</label>}}).collect_view()}
-                <small>{tr(TextKey::CollaboratorLimitHint)}</small>
+                <small>{tr(TextKey::CollaboratorPermissionsHint)}</small>
+                <Show when=move||!peers.with(Vec::is_empty)>
+                    <label>{tr(TextKey::OutputSchema)}
+                        <textarea rows=3 spellcheck="false" placeholder=r#"{"type":"object","required":["summary"],"properties":{"summary":{"type":"string"}}}"#
+                            prop:value=move||schema.get() on:input=move|e|schema.set(event_target_value(&e))></textarea>
+                    </label>
+                    <small>{tr(TextKey::OutputSchemaHint)}</small>
+                </Show>
                 <Show when=move||peers.with(|v|v.len()>=2)>
                     <label class="inline"><input type="checkbox" prop:checked=move||review.get() on:change=move|e|{review.set(event_target_checked(&e));execute.set(false)}/>{tr(TextKey::ReviewLast)}</label>
                     <small>{tr(TextKey::ReviewLastHint)}</small>
@@ -177,11 +197,12 @@ pub(super) fn connect(ui: Ui) -> impl IntoView {
     let chat_files = RwSignal::new(c.chat_files);
     let agent_writes = RwSignal::new(c.agent_writes);
     let delegation = RwSignal::new(c.delegation);
+    let delegated_tools = RwSignal::new(c.delegated_tools);
     view! {
         <form on:submit=move|ev|{
             ev.prevent_default();
             let file_roots=folders.get_untracked().lines().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect();
-            let connections=Connections{file_roots,delegation:delegation.get_untracked(),chat_files:chat_files.get_untracked(),agent_writes:agent_writes.get_untracked(),search:search.get_untracked().trim().to_owned(),nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),servers:servers.saved(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked(),..Default::default()};
+            let connections=Connections{file_roots,delegation:delegation.get_untracked(),delegated_tools:delegated_tools.get_untracked(),chat_files:chat_files.get_untracked(),agent_writes:agent_writes.get_untracked(),search:search.get_untracked().trim().to_owned(),nodes:nodes.get_untracked().split_whitespace().map(String::from).collect(),servers:servers.saved(),page:page.get_untracked(),steps:steps.get_untracked(),desktop:desktop.get_untracked(),..Default::default()};
             ui.desk(DeskAction::Connect{connections});
         }>
             <label class="inline">
@@ -190,6 +211,12 @@ pub(super) fn connect(ui: Ui) -> impl IntoView {
                 {tr(TextKey::AgentDelegation)}
             </label>
             <small>{tr(TextKey::DelegationHint)}</small>
+            <label class="inline">
+                <input type="checkbox" prop:checked=move||delegated_tools.get()
+                    on:change=move|e|delegated_tools.set(event_target_checked(&e))/>
+                {tr(TextKey::DelegatedTools)}
+            </label>
+            <small>{tr(TextKey::DelegatedToolsHint)}</small>
             <small>{tr(TextKey::BasicFiles)}</small>
             <label>{tr(TextKey::ChatFileAccess)}
                 <select on:change=move|e|chat_files.set(match event_target_value(&e).as_str(){

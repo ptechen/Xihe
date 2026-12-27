@@ -2,6 +2,7 @@ use leptos::prelude::*;
 
 pub(super) fn icon(name: &'static str) -> impl IntoView {
     let d = match name {
+        "film" => "M3 10h18v10H3zM3 10l-1-5 18-3 1 5zM7 4l3 4m4-5 3 4m-7 6 4 2-4 2z",
         "chat" => {
             "M12 3c5.9 0 10 3.6 10 8.6s-4.2 8.8-10 8.8c-1.5 0-3-.3-4.3-.8L2.6 21l1.5-4.3A8 8 0 0 1 2 11.6C2 6.6 6.3 3 12 3Z M8 11.8h.3m3.6 0h.3m3.6 0h.3"
         }
