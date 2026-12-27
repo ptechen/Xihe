@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use xihe_ecs_agent::agent_llm::ToolCall;
 
 #[cfg(unix)]

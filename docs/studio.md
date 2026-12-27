@@ -21,9 +21,19 @@
 
 需要单项能力时，直接依赖对应的库。完整 Studio 同时支持上表中的请求，启动时还要恢复已保存的任务、绑定和进化配置，因此目前没有为它们添加可选的 Cargo 功能开关。模型训练只在用户启用后才需要 Python 环境。
 
+按 macOS 上锁定的普通依赖统计，单独接入协议、文件、文档、调度分别包含 13、65、85、126 个包，完整 Studio 包含 382 个包，均计入入口包。同一包的传递依赖会重叠。对于只需要某一能力的宿主，直接选择单项库可以缩小构建范围。将来若支持裁剪完整工作台，需要先定义禁用能力时如何响应请求、保留配置并恢复未完成的任务。
+
 ### 工作台内部流程
 
 [请求分发](../crates/xihe-studio/src/workspace/dispatch/mod.rs)逐项匹配协议操作。[配置修改](../crates/xihe-studio/src/workspace/settings.rs)负责校验和失败回退。[会话启动](../crates/xihe-studio/src/workspace/session/mod.rs)先绑定工具权限与模型，再运行[推理流程](../crates/xihe-studio/src/runtime/generation.rs)。[模型请求](../crates/xihe-studio/src/runtime/provider.rs)统一计算重试预算。[工具执行](../crates/xihe-studio/src/runtime/workflow.rs)复核整批调用，再逐个执行。最后由[会话结算](../crates/xihe-studio/src/workspace/session/completion.rs)在同一把锁下处理学习记录、会话和待投递数据。
+
+| 变更场景 | 入口和不变量 |
+| --- | --- |
+| 会话分页与升级 | [会话历史](../crates/xihe-studio/src/workspace/history/mod.rs)按需读取归档。[存储](../crates/xihe-studio/src/workspace/history/storage.rs)写入变更轮次。[迁移](../crates/xihe-studio/src/workspace/history/migration.rs)先验证再安装。 |
+| 技能安装与发布 | [版本管理](../crates/xihe-studio/src/workspace/skills/versions.rs)在配置持久化成功后保留暂存目录。[命令检查](../crates/xihe-studio/src/workspace/skills/commands.rs)与[召回](../crates/xihe-studio/src/workspace/skills/recall.rs)分别处理已配置的命令和本轮可用工具。 |
+| 渠道投递 | [收件](../crates/xihe-studio/src/workspace/mail/inbox.rs)先恢复中断的回复。[发件](../crates/xihe-studio/src/workspace/mail/outbox.rs)先认领消息，网络等待期间释放数据库锁，送达状态不明确时等待人工重试。 |
+| 远程任务 | [协议](../crates/xihe-studio/src/workspace/remote/protocol.rs)解析命令和生成通知。[授权检查](../crates/xihe-studio/src/workspace/remote/grants.rs)重新核对路由和模型。 |
+| 工具及反馈 | `ToolSelection` 校验工具名与原始参数，`CollectMedia` 隔离工具输出中的媒体。ECS 的 `FeedbackOutcome` 区分验收、纠正与偏好，回答风格不参与技能评分。 |
 
 ## 宿主接入
 
@@ -46,3 +56,5 @@ cargo test --locked --manifest-path xihe-app/Cargo.toml -p xihe-app-ui
 ```
 
 只验证工作台时可运行 `cargo test --locked -p xihe-studio --lib`。浏览器测试通过 [ui.cjs](../xihe-app/scripts/ui.cjs) 启动工作台的 `tests::stdio` 测试进程，使用临时目录与真实前端通信。完整步骤见[桌面指南](../xihe-app/README.md)。
+
+[运行时基准](studio-benchmark.md)记录拆分前后构建、首个请求和内存的测量方法。可在 GitHub Actions 手动触发 [Runtime checks](../.github/workflows/runtime.yml) 执行跨平台检查，该工作流本身不会发布版本。

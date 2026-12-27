@@ -10,9 +10,16 @@ ALLOWED = {
     "xihe-app": {"xihe-studio", "xihe-protocol"},
     "xihe-app-ui": {"xihe-protocol", "xihe-p2p"},
     "xihe-studio": {
-        "xihe-channels", "xihe-documents", "xihe-ecs-agent", "xihe-evolution",
-        "xihe-extensions", "xihe-files", "xihe-p2p", "xihe-protocol",
-        "xihe-scheduler", "xihe-sqlite",
+        "xihe-channels",
+        "xihe-documents",
+        "xihe-ecs-agent",
+        "xihe-evolution",
+        "xihe-extensions",
+        "xihe-files",
+        "xihe-p2p",
+        "xihe-protocol",
+        "xihe-scheduler",
+        "xihe-sqlite",
     },
     "xihe-channels": {"xihe-protocol"},
     "xihe-documents": set(),
@@ -31,13 +38,18 @@ def violations(package):
     name = package["name"]
     for dep in package["dependencies"]:
         target = dep["name"]
-        if (target.startswith("xihe-") or "path" in dep) and target not in ALLOWED[name]:
+        if (target.startswith("xihe-") or "path" in dep) and target not in ALLOWED[
+            name
+        ]:
             yield f"{name} may not depend on {target}"
         if name != "xihe-app" and (target == "tauri" or target.startswith("tauri-")):
             yield f"{name} must keep {target} in the Tauri host"
-        if name in {"xihe-protocol", "xihe-app-ui"} and target == "xihe-p2p":
-            if dep["uses_default_features"] or dep["features"]:
-                yield f"{name} needs only xihe-p2p types, disable its runtime features"
+        if (
+            name in {"xihe-protocol", "xihe-app-ui"}
+            and target == "xihe-p2p"
+            and (dep["uses_default_features"] or dep["features"])
+        ):
+            yield f"{name} needs only xihe-p2p types, disable its runtime features"
 
 
 def main():
@@ -45,7 +57,8 @@ def main():
     errors = []
     for root in (ROOT, ROOT / "xihe-app"):
         data = subprocess.check_output(
-            ["cargo", "metadata", "--no-deps", "--locked", "--format-version=1"], cwd=root
+            ["cargo", "metadata", "--no-deps", "--locked", "--format-version=1"],
+            cwd=root,
         )
         for package in json.loads(data)["packages"]:
             if package["name"] in ALLOWED:
