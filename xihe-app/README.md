@@ -56,7 +56,7 @@ TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/xihe.key" \
   scripts/build_macos.sh --config src-tauri/tauri.updater.conf.json
 ```
 
-在 Apple Silicon Mac 上，可将同一新版的 `latest.json` 和 `Xihe-macOS-arm64.app.tar.gz` 放进一个目录，用以下命令在临时应用中验证升级、错误版本和受损包。测试不会替换已安装的羲和。
+在 Apple Silicon Mac 上，将同一签名版本的 `latest.json` 和 `Xihe-macOS-arm64.app.tar.gz` 放进一个目录。测试用临时应用模拟从 `0.0.0` 升级，保留原版发布清单，检查相同版本、错误版本、受损包以及安装后的代码签名。已安装的羲和不会被修改。
 
 ```sh
 cd xihe-app
@@ -737,6 +737,8 @@ cargo tauri build --bundles app
 ```
 
 常规测试使用临时目录。工具调用测试需 Node.js，在线市场和本机 SDK 验收单独运行。UI 测试通过测试专用标准输入输出连接真实 Rust 后端。UI 测试默认使用与 Playwright 配套的 Chrome Headless Shell，可用 `XIHE_CHROME` 指定本机浏览器。浏览器工具验收仍使用本机 Chrome。
+
+可在 macOS 或 Linux 上用 `python3 -B scripts/bench_runtime.py target/debug/xihe-app` 测量新工作区的启动、加载和峰值内存。对比方法见[运行时基准](../docs/studio-benchmark.md)。
 
 ```sh
 cargo fmt --all --check

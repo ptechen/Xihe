@@ -1,6 +1,6 @@
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-#[ignore = "set XIHE_UPDATE_ASSETS to a newer signed release directory"]
+#[ignore = "set XIHE_UPDATE_ASSETS to a signed release directory"]
 fn signed_desktop_update() {
     use serde_json::{Value, json};
     use std::fs;
@@ -11,6 +11,9 @@ fn signed_desktop_update() {
         serde_json::from_slice(&fs::read(assets.join("latest.json")).unwrap()).unwrap();
     let mut context = tauri::test::mock_context(tauri::test::noop_assets());
     *context.config_mut() = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    // Tauri defaults the mock to 0.1.0, also the first signed release.
+    // Use an older fixture without modifying the signed release metadata.
+    context.package_info_mut().version = "0.0.0".parse().unwrap();
     let app = tauri::test::mock_builder()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .build(context)
