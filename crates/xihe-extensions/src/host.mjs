@@ -87,12 +87,16 @@ try {
   }
   output(JSON.stringify({ data: data ?? null }));
 } catch (error) {
-  output(
-    JSON.stringify({
-      error:
-        error.code === "ERR_MODULE_NOT_FOUND"
-          ? "插件依赖未安装"
-          : "插件初始化或调用失败，请检查 SDK 兼容性和配置",
-    }),
-  );
+  // Never expose the command, operands, or plugin-supplied error text.
+  let message = "插件初始化或调用失败，请检查 SDK 兼容性和配置";
+  if (error?.code === "ERR_MODULE_NOT_FOUND") {
+    message = "插件依赖未安装";
+  } else if (
+    (error?.code === "EPERM" && error.syscall === "spawn") ||
+    // SDK wrappers may discard the code and syscall fields.
+    error?.message === "spawn EPERM"
+  ) {
+    message = "插件无法启动子进程，请使用进程内操作";
+  }
+  output(JSON.stringify({ error: message }));
 }

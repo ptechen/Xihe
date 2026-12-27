@@ -328,6 +328,7 @@ fn key(source: &str) -> Option<TextKey> {
         "此回答无法反馈或已反馈" => TextKey::FeedbackUnavailable,
         "当前没有可回滚的工具流程" => TextKey::NoWorkflowRollback,
         // workspace/skills/bindings
+        "插件无法启动子进程，请使用进程内操作" => TextKey::PluginSpawnDenied,
         "插件工具已变化或绑定设置过长" => TextKey::BindingSettingsChanged,
         "当前版本中没有该技能" => TextKey::SkillMissingInVersion,
         "找不到智能体" => TextKey::AgentNotFound,

@@ -751,7 +751,7 @@ cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib official_
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-extensions --lib browser_recipe -- --ignored
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-extensions --lib live_catalog_pages -- --ignored
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib live_registry -- --ignored
-# 使用临时目录，下载官方 Lobster 插件并执行固定的本地数字回显测试
+# 使用临时目录，下载官方 Lobster 插件，验证沙箱拒绝启动外部命令，再用内置管道回显固定数字
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib live_clawhub_tool -- --ignored
 trunk build --release
 cargo build --locked --release -p xihe-app

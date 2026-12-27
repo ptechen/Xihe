@@ -1204,6 +1204,7 @@ pub(in crate::app) enum TextKey {
     FeedbackUnavailable,
     NoWorkflowRollback,
     // Host · workspace/skills/bindings
+    PluginSpawnDenied,
     BindingSettingsChanged,
     SkillMissingInVersion,
     AgentNotFound,

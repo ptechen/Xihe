@@ -80,7 +80,7 @@ async fn official_sdk_tool() {
 }
 
 #[tokio::test]
-#[ignore = "downloads the official ClawHub Lobster plugin and runs a fixed, local echo pipeline"]
+#[ignore = "runs the official ClawHub Lobster plugin inside the macOS sandbox"]
 async fn live_clawhub_tool() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_owned();
@@ -104,11 +104,24 @@ async fn live_clawhub_tool() {
     let tools = Toolbox::load(&Market::new(root), &[(addon, json!({}))], "main")
         .await
         .unwrap();
-    let result = tools
+    // An external echo requires process creation. The sandbox must still reject it.
+    let denied = tools
         .execute(&ToolCall::new(
-            "test",
+            "external",
             "lobster",
             json!({"action":"run","pipeline":"exec --json /bin/echo 1729 | json"}),
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(denied, "插件无法启动子进程，请使用进程内操作");
+
+    // Exercise a real pipeline with a fixed result using only in-process commands.
+    let pipeline = "commands.list | head --n 1 | map value=1729 | map --unwrap value | json";
+    let result = tools
+        .execute(&ToolCall::new(
+            "local",
+            "lobster",
+            json!({"action":"run","pipeline":pipeline}),
         ))
         .await
         .unwrap();

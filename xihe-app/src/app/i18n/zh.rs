@@ -1422,6 +1422,7 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::FeedbackUnavailable => "此回答无法反馈或已反馈",
         TextKey::NoWorkflowRollback => "当前没有可回滚的工具流程",
         // Host · workspace/skills/bindings
+        TextKey::PluginSpawnDenied => "插件无法启动子进程，请使用进程内操作",
         TextKey::BindingSettingsChanged => "插件工具已变化或绑定设置过长",
         TextKey::SkillMissingInVersion => "当前版本中没有该技能",
         TextKey::AgentNotFound => "找不到智能体",

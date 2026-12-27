@@ -1628,6 +1628,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::FeedbackUnavailable => "Feedback is unavailable or has already been given",
         TextKey::NoWorkflowRollback => "No tool workflow to roll back",
         // Host · workspace/skills/bindings
+        TextKey::PluginSpawnDenied => {
+            "The plugin cannot start a subprocess. Use an in-process operation."
+        }
         TextKey::BindingSettingsChanged => "Plugin tools changed or binding settings are too long",
         TextKey::SkillMissingInVersion => "Skill unavailable in this version",
         TextKey::AgentNotFound => "Agent not found",
