@@ -28,7 +28,13 @@ impl CardIcon for Agent {
     }
 }
 
-impl Model {
+trait ModelForm {
+    fn is_gateway(&self) -> bool;
+    fn supports_evolution(&self) -> bool;
+    fn protocol(&self) -> &'static str;
+}
+
+impl ModelForm for Model {
     fn is_gateway(&self) -> bool {
         let name = self.name.to_ascii_lowercase();
         !self.anthropic && (name.starts_with("openclaw:") || name.starts_with("openclaw/"))

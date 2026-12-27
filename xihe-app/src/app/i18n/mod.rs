@@ -6,7 +6,9 @@ mod host;
 mod key;
 mod zh;
 
-pub(super) use host::{LogText, message};
+pub(super) use host::{
+    AssistantIdentity, CommandHelp, LogText, ProgramName, PublisherName, ScheduleStatus, message,
+};
 pub(super) use key::{FormatKey, TextKey};
 
 use crate::shared::{Agent, Listing, SkillOrigin};
@@ -155,13 +157,17 @@ impl DisplayName for Agent {
     }
 }
 
-struct BuiltinText {
+pub(crate) struct BuiltinText {
     name: TextKey,
     summary: TextKey,
     description: TextKey,
 }
 
-impl SkillOrigin {
+trait BuiltinOrigin {
+    fn builtin_text(self) -> Option<BuiltinText>;
+}
+
+impl BuiltinOrigin for SkillOrigin {
     fn builtin_text(self) -> Option<BuiltinText> {
         match self {
             Self::ProposalReview => Some(BuiltinText {
@@ -184,13 +190,20 @@ impl SkillOrigin {
     }
 }
 
-impl Listing {
+pub(crate) trait CatalogText {
+    fn builtin_text(&self) -> Option<BuiltinText>;
+    fn matches_builtin(&self, query: &str) -> bool;
+    fn display_summary(&self) -> String;
+    fn display_description(&self) -> String;
+}
+
+impl CatalogText for Listing {
     // The catalog and the installed package have different descriptions.
     fn builtin_text(&self) -> Option<BuiltinText> {
         SkillOrigin::from(self).builtin_text()
     }
 
-    pub(super) fn matches_builtin(&self, query: &str) -> bool {
+    fn matches_builtin(&self, query: &str) -> bool {
         self.builtin_text().is_some_and(|item| {
             [item.name, item.summary, item.description]
                 .into_iter()
@@ -198,14 +211,14 @@ impl Listing {
         })
     }
 
-    pub(super) fn display_summary(&self) -> String {
+    fn display_summary(&self) -> String {
         match self.builtin_text() {
             Some(item) => tr(item.summary).to_owned(),
             None => self.summary.clone(),
         }
     }
 
-    pub(super) fn display_description(&self) -> String {
+    fn display_description(&self) -> String {
         match self.builtin_text() {
             Some(item) => tr(item.description).to_owned(),
             None => self.summary.clone(),

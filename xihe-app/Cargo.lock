@@ -8962,24 +8962,8 @@ dependencies = [
 name = "xihe-app"
 version = "0.1.0"
 dependencies = [
- "axum",
- "base64 0.22.1",
- "calamine",
- "cap-std",
- "chrono",
- "chrono-tz",
- "cron",
- "deunicode",
- "futures",
- "json5",
  "keyring",
- "oauth2",
- "pdf-extract",
- "quick-xml",
- "reqwest 0.12.28",
- "serde",
  "serde_json",
- "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -8989,14 +8973,10 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "tokio",
- "unicode-segmentation",
  "uuid",
- "walkdir",
  "xihe-ecs-agent",
- "xihe-p2p",
- "xihe-sqlite",
- "yaml_serde",
- "zip",
+ "xihe-protocol",
+ "xihe-studio",
 ]
 
 [[package]]
@@ -9021,6 +9001,30 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "xihe-p2p",
+ "xihe-protocol",
+]
+
+[[package]]
+name = "xihe-channels"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "reqwest 0.12.28",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "uuid",
+ "xihe-protocol",
+]
+
+[[package]]
+name = "xihe-documents"
+version = "0.1.0"
+dependencies = [
+ "calamine",
+ "pdf-extract",
+ "quick-xml",
+ "zip",
 ]
 
 [[package]]
@@ -9050,6 +9054,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "xihe-extensions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures",
+ "json5",
+ "oauth2",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "unicode-segmentation",
+ "uuid",
+ "walkdir",
+ "xihe-ecs-agent",
+ "xihe-protocol",
+ "yaml_serde",
+]
+
+[[package]]
 name = "xihe-p2p"
 version = "0.1.0"
 dependencies = [
@@ -9068,6 +9094,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "xihe-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "xihe-p2p",
+]
+
+[[package]]
 name = "xihe-sqlite"
 version = "0.1.0"
 dependencies = [
@@ -9075,6 +9110,35 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "tokio",
+]
+
+[[package]]
+name = "xihe-studio"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "cap-std",
+ "chrono",
+ "chrono-tz",
+ "cron",
+ "deunicode",
+ "futures",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "xihe-channels",
+ "xihe-documents",
+ "xihe-ecs-agent",
+ "xihe-extensions",
+ "xihe-p2p",
+ "xihe-protocol",
+ "xihe-sqlite",
+ "yaml_serde",
 ]
 
 [[package]]

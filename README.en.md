@@ -65,6 +65,8 @@ Open the full local URL printed in the terminal. Keep it private because it incl
 
 ## Integration
 
+Use [xihe-studio](docs/studio.md) to run the desktop workspace, approvals and scheduled tasks without Tauri. The full root workspace requires Rust 1.91 or later. The desktop app’s locked Tauri dependencies require Rust 1.92 or later. The core examples and protocol crate still target Rust 1.88.
+
 | Goal | Start here | Cargo feature |
 | --- | --- | --- |
 | Create agents and register tools in a Rust application | [Minimal agent](docs/runtime.md#a-minimal-agent) · [Rust integration guide](docs/rust-host.md) | Default |

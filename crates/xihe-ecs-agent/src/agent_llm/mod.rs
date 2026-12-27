@@ -83,6 +83,8 @@
 //! ```
 
 mod client;
+mod context;
+pub use context::{PromptEstimate, PromptUsage, PromptWindow};
 mod error;
 mod message;
 mod mock;
@@ -110,7 +112,7 @@ pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub mod openai;
 
 #[cfg(feature = "openai")]
-pub use openai::{OpenAiConfig, OpenAiProvider};
+pub use openai::{EndpointError, ImageCompletion, ModelEndpoint, OpenAiConfig, OpenAiProvider};
 
 /// 粗略的 token 计数：提供方平均每个 token 约四个字符，
 /// 且每条消息都带一点框架开销。

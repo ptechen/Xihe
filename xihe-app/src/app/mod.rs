@@ -18,11 +18,20 @@ mod skills;
 mod trajectory;
 mod updater;
 use crate::shared::*;
+use modes::ModeDisplay;
+use trajectory::EventDescription;
+
+trait DisplayLabel {
+    fn label(self) -> &'static str;
+}
+
 use chat::Chat;
 use forms::{Editor, Manage};
 use gloo_timers::future::TimeoutFuture;
 use i18n::{
-    DisplayName, FormatKey, Language, LanguagePreference, TextKey, Translate, localized, tr,
+    AssistantIdentity, CatalogText, CommandHelp, DisplayName, FormatKey, Language,
+    LanguagePreference, ProgramName, PublisherName, ScheduleStatus, TextKey, Translate, localized,
+    tr,
 };
 use icons::icon;
 use leptos::{prelude::*, task::spawn_local};

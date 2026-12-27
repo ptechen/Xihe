@@ -1,0 +1,30 @@
+[package]
+name = "xihe-extensions"
+description = "Extension discovery, installation, skill resources and approved tools"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.91"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+xihe-protocol.workspace = true
+xihe-ecs-agent = { workspace = true, features = ["tasks"] }
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+tokio = { workspace = true, features = ["process", "time", "io-util", "net", "rt-multi-thread"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "gzip"] }
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+tempfile = "3"
+yaml_serde = "0.10"
+sha2 = "0.10"
+unicode-segmentation = "1"
+json5 = "0.4.1"
+walkdir = "2"
+oauth2 = { version = "5", default-features = false, features = ["reqwest", "timing-resistant-secret-traits"] }
+
+[lints]
+workspace = true

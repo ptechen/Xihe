@@ -172,7 +172,7 @@ mod process;
 mod web;
 pub use mcp::{McpClient, McpHttp, McpItem, McpKind, McpProgress};
 pub use process::{HostCommand, Program};
-pub use web::{BrowserPage, WebSearch};
+pub use web::{BROWSER_SCRIPT, BrowserPage, WebSearch};
 mod semantic;
 mod skills;
 pub use semantic::{DecisionAdvice, LearnDecision, SemanticMemory};

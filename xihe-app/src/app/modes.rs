@@ -1,9 +1,16 @@
 use super::*;
 
-impl PermissionMode {
+pub(crate) trait ModeDisplay: Sized {
+    const OPTIONS: [Self; 4];
+    fn label(self) -> &'static str;
+    fn symbol(self) -> &'static str;
+    fn hint(self) -> &'static str;
+}
+
+impl ModeDisplay for PermissionMode {
     const OPTIONS: [Self; 4] = [Self::Manual, Self::AcceptEdits, Self::Plan, Self::Auto];
 
-    pub(super) fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
             Self::Manual => "Manual",
             Self::AcceptEdits => "Accept edits",
@@ -21,7 +28,7 @@ impl PermissionMode {
         }
     }
 
-    pub(super) fn hint(self) -> &'static str {
+    fn hint(self) -> &'static str {
         tr(match self {
             Self::Manual => TextKey::ManualHint,
             Self::AcceptEdits => TextKey::AcceptEditsHint,

@@ -1,7 +1,7 @@
 use super::*;
 
-impl Review {
-    pub(super) fn label(self) -> &'static str {
+impl DisplayLabel for Review {
+    fn label(self) -> &'static str {
         match self {
             Self::Helpful => tr(TextKey::Helpful),
             Self::Unhelpful => tr(TextKey::Unhelpful),

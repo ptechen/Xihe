@@ -1,6 +1,5 @@
 mod app;
-#[path = "../shared.rs"]
-mod shared;
+use xihe_protocol as shared;
 
 use app::*;
 use leptos::prelude::*;

@@ -1,6 +1,6 @@
 //! One independent scheduler per studio. A desktop holds one lease for its
 //! lifetime. All other sockets carry one bounded, length-prefixed JSON frame.
-use crate::{Request, Result, workspace::Workspace};
+use crate::{Request, Result, Workspace, open_workspace};
 use serde_json::Value;
 use std::{
     fs,
@@ -124,7 +124,7 @@ async fn serve(host: Arc<Workspace>, mut peer: UnixStream) -> std::io::Result<()
 }
 #[tokio::main]
 pub async fn run(root: PathBuf, attached: bool) -> Result<()> {
-    let host = Arc::new(Workspace::open(root.clone())?);
+    let host = Arc::new(open_workspace(root.clone())?);
     let path = socket(&root)?;
     // Only the workspace lock owner can unlink a stale socket.
     if path.exists() {

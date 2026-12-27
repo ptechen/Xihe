@@ -23,7 +23,7 @@ def run(root):
             print(json.dumps(dict(question=f"sample {n} color {color}", answer=answer)), file=f)
     env = dict(os.environ, XIHE_EVOLUTION_PYTHON=sys.executable,
                XIHE_EVOLUTION_FIXTURES=str(root))
-    subprocess.run(["cargo", "test", "--locked", "-p", "xihe-app", "--lib",
+    subprocess.run(["cargo", "test", "--locked", "--manifest-path", "../Cargo.toml", "-p", "xihe-studio", "--lib",
                     "desktop_model_evolution", "--", "--ignored", "--nocapture"],
                    cwd=app, env=env, check=True)
     if "--ui" in sys.argv:

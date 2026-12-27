@@ -1,0 +1,18 @@
+[package]
+name = "xihe-documents"
+description = "Bounded text extraction for Xihe attachments"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.91"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+pdf-extract = "0.12.1"
+calamine = "0.41"
+quick-xml = "0.42"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true

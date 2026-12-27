@@ -40,7 +40,7 @@ fn writer(studio: &Path, private: bool) -> io::Result<ReactAgent> {
 }
 ```
 
-`initialize(false)` 只补齐缺失文件。创建新智能体时传入 `true` 可生成首次引导词。`role` 读取身份、人格和工作规则，`personal` 追加用户偏好，第二个参数决定是否附上长期记忆。首次引导的消费时机和日志检索由宿主决定，参见[桌面端实现](../xihe-app/src-tauri/src/workspace/documents.rs)。通过 `WorkspaceFiles::read` 和 `save` 读写时，宿主应串行处理写入，并把读到的原文作为 `previous` 传给 `save`，避免覆盖外部修改。
+`initialize(false)` 只补齐缺失文件。创建新智能体时传入 `true` 可生成首次引导词。`role` 读取身份、人格和工作规则，`personal` 追加用户偏好，第二个参数决定是否附上长期记忆。首次引导的消费时机和日志检索由宿主决定，参见[工作空间实现](../crates/xihe-studio/src/workspace/documents.rs)。通过 `WorkspaceFiles::read` 和 `save` 读写时，宿主应串行处理写入，并把读到的原文作为 `previous` 传给 `save`，避免覆盖外部修改。
 
 ## 使用任务服务
 

@@ -51,6 +51,7 @@ pub mod components;
 pub mod conversation;
 pub mod embed;
 pub mod error;
+pub mod ranking;
 pub mod record;
 pub mod reflection;
 pub mod store;

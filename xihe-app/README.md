@@ -1,6 +1,8 @@
 # Xihe Agent
 
-独立的 Tauri 2 + Leptos 桌面工作台。对话和工具调用使用仓库中的 `xihe-ecs-agent`，无需先启动旧版工作台或 OpenClaw Gateway。当前验收平台为 Apple Silicon macOS。
+独立的 Tauri 2 + Leptos 桌面工作台。前端和宿主共用 `xihe-protocol`，会话、审批与调度由 [xihe-studio](../docs/studio.md) 处理，智能体运行在 `xihe-ecs-agent` 上，无需先启动旧版工作台或 OpenClaw Gateway。当前验收平台为 Apple Silicon macOS。
+
+当前锁定的 Tauri 依赖要求 Rust 1.92 或更高版本。单独构建 `xihe-studio` 需要 Rust 1.91 或更高版本。
 
 ## 自动发布
 
@@ -742,12 +744,13 @@ cargo test --locked -p xihe-app-ui
 cargo clippy --locked -p xihe-app --tests -- -D warnings
 cargo clippy --locked --target wasm32-unknown-unknown -p xihe-app-ui -- -D warnings
 cargo test --locked -p xihe-app --lib
-cargo test --locked -p xihe-app --lib official_sdk_tool -- --ignored
-cargo test --locked -p xihe-app --lib browser_recipe -- --ignored
-cargo test --locked -p xihe-app --lib live_catalog_pages -- --ignored
-cargo test --locked -p xihe-app --lib live_registry -- --ignored
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio -p xihe-extensions -p xihe-channels -p xihe-documents -p xihe-protocol
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib official_sdk_tool -- --ignored
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-extensions --lib browser_recipe -- --ignored
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-extensions --lib live_catalog_pages -- --ignored
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib live_registry -- --ignored
 # 使用临时目录，下载官方 Lobster 插件并执行固定的本地数字回显测试
-cargo test --locked -p xihe-app --lib live_clawhub_tool -- --ignored
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib live_clawhub_tool -- --ignored
 trunk build --release
 cargo build --locked --release -p xihe-app
 export XIHE_TEST_WORKER="$PWD/target/release/xihe-app"
@@ -755,7 +758,7 @@ python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
 node scripts/ui.cjs
 XIHE_DEVICES_ONLY=1 node scripts/ui.cjs
 # 需要支持组播的局域网，使用临时工作空间验证真实发现和传输
-cargo test --locked -p xihe-app --lib live_mdns -- --ignored
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib live_mdns -- --ignored
 uv run scripts/push_gateway.py --self-test
 # 可选，用已配置的 PyTorch 环境验证工具样本训练、建议、灰度及回滚
 XIHE_TOOL_TEST=1 XIHE_EVOLUTION_PYTHON="$HOME/.local/share/xihe/evolution/bin/python3" HF_HUB_OFFLINE=1 ~/.local/share/xihe/evolution/bin/python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"

@@ -1,10 +1,9 @@
 //! Model and agent definitions. Credentials are held only in this process.
 use super::{Error, Result, id};
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use xihe_ecs_agent::agent_llm::{
-    AnthropicConfig, AnthropicProvider, ChatClient, OpenAiConfig, OpenAiProvider, RetryPolicy,
+    AnthropicConfig, AnthropicProvider, ChatClient, ModelEndpoint, RetryPolicy,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -82,25 +81,13 @@ pub(super) fn valid(text: &str, limit: usize) -> bool {
 }
 
 fn endpoint(base: &str) -> Result<(String, bool)> {
-    let url = Url::parse(base.trim()).map_err(|_| Error("请填写含协议和路径的服务地址"))?;
-    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    if !valid(base, 512)
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !(url.scheme() == "https" || local && url.scheme() == "http")
-        || url
-            .path()
-            .trim_end_matches('/')
-            .ends_with("/chat/completions")
-    {
-        return Err(Error(
+    let endpoint = ModelEndpoint::parse(base)
+        .ok()
+        .filter(|_| valid(base, 512))
+        .ok_or(Error(
             "请使用 HTTPS 或回环地址，填写到 /v1，不含密钥和补全路径",
-        ));
-    }
-    Ok((url.as_str().trim_end_matches('/').into(), local))
+        ))?;
+    Ok((endpoint.base().into(), endpoint.is_local()))
 }
 
 impl Model {
@@ -108,25 +95,17 @@ impl Model {
         if self.needs_key && self.key.is_none() {
             return Err(Error("请在模型管理中重新填写密钥"));
         }
-        let (base_url, local) = endpoint(&self.base)?;
         let timeout = Duration::from_secs(90);
         let client = match self.protocol {
             Protocol::OpenAi => ChatClient::from_provider(
-                OpenAiProvider::fixed_endpoint(
-                    OpenAiConfig {
-                        base_url,
-                        model: self.name.clone(),
-                        api_key: self.key.clone(),
-                        timeout,
-                        headers: Vec::new(),
-                    },
-                    local,
-                )
-                .map_err(|_| Error("无法创建模型连接"))?,
+                ModelEndpoint::parse(&self.base)
+                    .map_err(|_| Error("请检查模型服务地址"))?
+                    .openai(&self.name, self.key.clone(), timeout)
+                    .map_err(|_| Error("无法创建模型连接"))?,
             ),
             Protocol::Anthropic => {
                 let mut config =
-                    native_config(&self.name, &base_url, self.key.as_deref(), self.bearer)?
+                    native_config(&self.name, &self.base, self.key.as_deref(), self.bearer)?
                         .with_prompt_cache(self.cache);
                 config.timeout = timeout;
                 if let Some(max) = self.max_tokens {

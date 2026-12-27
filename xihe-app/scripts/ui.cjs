@@ -16,8 +16,10 @@ async function run() {
       [
         "test",
         "--locked",
+        "--manifest-path",
+        resolve(__dirname, "../../Cargo.toml"),
         "-p",
-        "xihe-app",
+        "xihe-studio",
         "--lib",
         "--no-run",
         "--message-format=json",

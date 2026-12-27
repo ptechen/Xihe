@@ -21,6 +21,137 @@ use crate::agent_llm::wire::{
     StreamDecoder, error_from_status, parse_completion, parse_retry_after, take_sse_line, to_wire,
 };
 
+/// 地址语法和服务地址策略分别处理，便于宿主提示用户修改配置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndpointError {
+    /// 无法解析为绝对 URL。
+    InvalidUrl,
+    /// 地址不满足服务协议、凭据或路径要求。
+    Disallowed,
+}
+
+/// 用户配置的服务根地址。仅允许 HTTPS 或本机 HTTP，禁止在 URL 中携带凭据。
+pub struct ModelEndpoint {
+    url: reqwest::Url,
+    local: bool,
+}
+
+impl ModelEndpoint {
+    /// 验证地址，拒绝已经包含聊天补全路径的 URL。
+    pub fn parse(base: &str) -> Result<Self, EndpointError> {
+        let url = reqwest::Url::parse(base.trim()).map_err(|_| EndpointError::InvalidUrl)?;
+        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        if base.contains('\0')
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !(url.scheme() == "https" || (local && url.scheme() == "http"))
+            || url
+                .path()
+                .trim_end_matches('/')
+                .ends_with("/chat/completions")
+        {
+            return Err(EndpointError::Disallowed);
+        }
+        Ok(Self { url, local })
+    }
+
+    /// 去除末尾分隔符后的地址。
+    pub fn base(&self) -> &str {
+        self.url.as_str().trim_end_matches('/')
+    }
+
+    /// 回环服务不经过系统代理。
+    pub fn is_local(&self) -> bool {
+        self.local
+    }
+
+    /// 使用固定地址和独立凭据创建 OpenAI 兼容连接，不跟随重定向。
+    pub fn openai(
+        &self,
+        model: &str,
+        api_key: Option<String>,
+        timeout: Duration,
+    ) -> Result<OpenAiProvider, LlmError> {
+        OpenAiProvider::fixed_endpoint(
+            OpenAiConfig {
+                base_url: self.base().to_owned(),
+                model: model.to_owned(),
+                api_key,
+                timeout,
+                headers: vec![],
+            },
+            self.local,
+        )
+    }
+}
+
+/// 仅返回完整文本的单图问答。
+#[async_trait]
+pub trait ImageCompletion {
+    /// 请求不声明任何工具，拒绝截断结果、工具调用及超过 1 MiB 的响应。
+    async fn image_completion(
+        &self,
+        system: &str,
+        text: &str,
+        image: &str,
+        max_tokens: u32,
+    ) -> Result<String, LlmError>;
+}
+
+#[async_trait]
+impl ImageCompletion for OpenAiProvider {
+    async fn image_completion(
+        &self,
+        system: &str,
+        text: &str,
+        image: &str,
+        max_tokens: u32,
+    ) -> Result<String, LlmError> {
+        let body = json!({"model": self.config.model, "max_tokens": max_tokens, "messages":[
+            {"role":"system","content":system},
+            {"role":"user","content":[{"type":"text","text":text},
+                {"type":"image_url","image_url":{"url":image}}]}]});
+        let started = Instant::now();
+        let mut response = self
+            .request(body)
+            .timeout(self.config.timeout)
+            .send()
+            .await
+            .map_err(|e| map_send_error(e, started))?;
+        if !response.status().is_success() {
+            return Err(LlmError::api(
+                response.status().as_u16(),
+                "image request rejected",
+            ));
+        }
+        let mut raw = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| map_send_error(e, started))?
+        {
+            if raw.len() + chunk.len() > 1024 * 1024 {
+                return Err(LlmError::decode("image response too large"));
+            }
+            raw.extend_from_slice(&chunk)
+        }
+        let data: Value =
+            serde_json::from_slice(&raw).map_err(|_| LlmError::decode("invalid image response"))?;
+        let choice = &data["choices"][0];
+        if choice["finish_reason"] != "stop" || !choice["message"]["tool_calls"].is_null() {
+            return Err(LlmError::decode("incomplete image response"));
+        }
+        choice["message"]["content"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| LlmError::decode("empty image response"))
+    }
+}
+
 /// 在何处、以何种方式连接服务器。
 #[derive(Clone)]
 pub struct OpenAiConfig {
@@ -500,6 +631,48 @@ mod tests {
             respond(socket).await;
         });
         format!("http://{addr}/v1")
+    }
+
+    #[test]
+    fn fixed_model_endpoint_limits_credentials_and_paths() {
+        for url in [
+            "http://example.com",
+            "https://key@example.com",
+            "https://example.com/?key=secret",
+            "https://example.com/v1/chat/completions/",
+        ] {
+            assert!(ModelEndpoint::parse(url).is_err());
+        }
+        let endpoint = ModelEndpoint::parse("http://[::1]/v1/").unwrap();
+        assert!(endpoint.is_local());
+        assert_eq!(endpoint.base(), "http://[::1]/v1");
+    }
+
+    #[tokio::test]
+    async fn vision_only_accepts_complete_text() {
+        for (reason, calls, success) in [
+            ("stop", Value::Null, true),
+            ("length", Value::Null, false),
+            ("stop", json!([{}]), false),
+        ] {
+            let body = json!({"choices":[{"finish_reason":reason,"message":{"content":"result","tool_calls":calls}}]}).to_string();
+            let base = spawn_server(move |mut socket| async move {
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            })
+            .await;
+            let provider = ModelEndpoint::parse(&base)
+                .unwrap()
+                .openai("vision", None, Duration::from_secs(5))
+                .unwrap();
+            let reply = provider
+                .image_completion("system", "question", "data:image/png;base64,eA==", 32)
+                .await;
+            assert_eq!(reply.as_deref().ok(), success.then_some("result"));
+        }
     }
 
     #[tokio::test]

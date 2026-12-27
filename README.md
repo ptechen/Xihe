@@ -65,6 +65,8 @@ cargo run --locked -p xihe-ecs-agent --features workbench --bin xihe-workbench -
 
 ## 开发接入
 
+复用桌面端的会话、审批和定时任务，可直接接入 [xihe-studio](docs/studio.md)。根工作区完整构建需要 Rust 1.91 或更高版本。桌面端锁定的 Tauri 依赖要求 Rust 1.92 或更高版本。核心示例和协议包保留 Rust 1.88 的最低版本声明。
+
 | 目标 | 入口 | Cargo 功能 |
 | --- | --- | --- |
 | 在 Rust 应用中创建智能体并注册工具 | [最小示例](docs/runtime.md#a-minimal-agent) · [Rust 接入指南](docs/rust-host.md) | 默认启用 |

@@ -7,7 +7,7 @@
 - [连接和串行执行](../crates/xihe-sqlite/src/connection/mod.rs)使用独立 Tokio 运行时，每个句柄固定一条 SQLx 连接。[有序队列](../crates/xihe-sqlite/src/worker.rs)在返回确认 future 前同步入队，队列上限为 1024。ECS 仅保留错误映射。
 - [具名操作](../crates/xihe-sqlite/src/repository.rs)在编译期固定绑定个数，常用查询返回具体类型。复杂领域对象由调用方从受限记录转换。事务可在业务层组合具名操作，原生连接、SQLx 事务和原始 SQL 执行器均为私有。
 - [迁移管理](../crates/xihe-sqlite/src/migration.rs)按模块记录版本与 SHA-256 摘要，校验列顺序、声明类型及主键。建表脚本与每次启动时的状态恢复单独保存。
-- [资料库转换](../xihe-app/src-tauri/src/workspace/history.rs)先备份完整旧资料，再在同目录临时库中核对配置、会话及轮次，最后通过不覆盖目标的原子安装切换。`.library-sqlite-v1` 防止删除新库后再次导入旧数据。原文件和旧历史表保留。
+- [资料库转换](../crates/xihe-studio/src/workspace/history.rs)先备份完整旧资料，再在同目录临时库中核对配置、会话及轮次，最后通过不覆盖目标的原子安装切换。`.library-sqlite-v1` 防止删除新库后再次导入旧数据。原文件和旧历史表保留。
 - [资料库写入](../crates/xihe-sqlite/src/library/mod.rs)检查修订号，配置按实体比较，知识与计划按工作台分组。会话正文按轮保存。正常启动读取全部摘要、前 50 个会话和任务会话的正文。归档按需加载。首次转换和 v1 导出仍需读取全部正文。
 - [本地计时测试](../crates/xihe-sqlite/src/library/tests.rs)可用 `cargo test -p xihe-sqlite measure_library_operations -- --ignored --nocapture` 单独运行。统计同进程中重复打开、读取摘要、翻页、追加与模型变更的耗时，不包括桌面渲染和完整冷启动。
 
@@ -28,9 +28,9 @@
 箭头指向被依赖的包。以下仅列存储相关依赖。
 
 ```text
-xihe-app-ui ──► xihe-p2p（关闭默认功能，仅协议类型）
+xihe-app-ui ──► xihe-protocol ──► xihe-p2p（关闭默认功能，仅协议类型）
 
-xihe-app（Tauri）───────────────────────┐
+xihe-app（Tauri）──► xihe-studio ───────┐
 xihe-p2p（runtime）─────────────────────┤
 xihe-ecs-agent（persist 及上层功能）────┴──► xihe-sqlite ──► SQLx SQLite
 xihe-ecs-agent（postgres）───────────────────────────────► SQLx PostgreSQL
@@ -38,8 +38,8 @@ xihe-ecs-agent（postgres）─────────────────�
 
 - 在[根工作区](../Cargo.toml)注册 `crates/xihe-sqlite`，沿用 Rust 2024、Rust 1.88 最低版本和工作区 lint。SQLx 以现有 PostgreSQL 后端采用的 `0.8.6` 为基线，关闭默认功能。根依赖只声明共享版本，SQLite 仅在新 crate 开启 `sqlite`、`runtime-tokio`，PostgreSQL 和 TLS 功能由 ECS 的可选依赖开启。先使用绑定参数的运行时查询和随包嵌入的迁移 SQL，构建无需连接开发数据库。
 - [ECS](../crates/xihe-ecs-agent/Cargo.toml) 的 `persist` 和 [P2P](../crates/xihe-p2p/Cargo.toml) 的 `runtime` 分别启用可选的 `xihe-sqlite` 依赖。保留 `host`、`tasks`、`desk`、`cluster`、`workbench`、`postgres` 的现有组合。无持久化功能的构建不引入 SQLx SQLite。
-- [Tauri](../xihe-app/src-tauri/Cargo.toml) 属于[另一个工作区](../xihe-app/Cargo.toml)，通过 `../../crates/xihe-sqlite` 引用新包。两份 `Cargo.lock` 分别更新和验证。检查两个工作区的 `libsqlite3-sys` 解析，迁移期间新旧驱动共存时也必须能完成链接。
-- 新 crate 不依赖 `xihe-app`、`xihe-ecs-agent`、`xihe-p2p`、Tauri 或 libp2p。入口使用小型参数、记录和错误类型。各调用方在本包内做领域对象转换，避免引入反向依赖或复制整份 `shared.rs`。
+- [Tauri](../xihe-app/src-tauri/Cargo.toml) 属于[另一个工作区](../xihe-app/Cargo.toml)，通过 [xihe-studio](studio.md) 间接使用 `xihe-sqlite`。两份 `Cargo.lock` 分别更新和验证。检查两个工作区的 `libsqlite3-sys` 解析，迁移期间新旧驱动共存时也必须能完成链接。
+- 新 crate 不依赖 `xihe-app`、`xihe-ecs-agent`、`xihe-p2p`、Tauri 或 libp2p。入口使用小型参数、记录和错误类型。各调用方在本包内做领域对象转换，避免引入反向依赖或让存储层依赖 `xihe-protocol`。
 - 放入项目内依赖时同时声明版本，升级现有 `cargo package` 检查以覆盖新包与下游包的联合打包。发布前验证包内包含迁移脚本，独立安装时能解析正确版本。
 
 ## 3. 模块与调用方
@@ -73,9 +73,9 @@ crates/xihe-sqlite/
 
 | 调用方与现有位置 | 迁入新 crate | 留在调用方 |
 | --- | --- | --- |
-| Tauri · `workspace/{mod,history}.rs` | `library` 管理资料库和分页查询，`dispatch` 提供只读的旧 `history` 查询 | 旧 JSON 解码、业务字段转换、会话上下文与界面快照 |
-| Tauri · `workspace/{mail,remote,vault,jobs,conditions,automation}.rs`、`channels/{mod,inbox}.rs`、`devices/mod.rs` | `dispatch` 管理 `dispatch.sqlite` 的消息去重、队列、回执、游标、授权及凭据索引 | 渠道协议、审批决策、发送动作、系统凭据库调用和设备联动 |
-| Tauri · `workspace/maintenance.rs` | `maintenance` 与 `desk` 负责数据库导出、只读校验、恢复时的状态更新 | 工作空间锁、目录复制、备份清单、恢复策略和目录切换 |
+| Studio · `workspace/{mod,history}.rs` | `library` 管理资料库和分页查询，`dispatch` 提供只读的旧 `history` 查询 | 旧 JSON 解码、业务字段转换、会话上下文与界面快照 |
+| Studio · `workspace/{mail,remote,vault,jobs,conditions,automation,channels}.rs`、`workspace/devices/mod.rs` | `dispatch` 管理 `dispatch.sqlite` 的消息去重、队列、回执、游标、授权及凭据索引 | 渠道协议、审批决策、发送动作、系统凭据库调用和设备联动 |
+| Studio · `workspace/maintenance.rs` | `maintenance` 与 `desk` 负责数据库导出、只读校验、恢复时的状态更新 | 工作空间锁、目录复制、备份清单、恢复策略和目录切换 |
 | P2P · `runtime/ledger.rs` | `devices` 管理 `devices.sqlite` 的设置、设备、路由、待投递记录和变更计数 | 设备密钥、身份核对、配对、签名、协议校验和网络状态机 |
 | ECS · `agent/react/snapshot/{mod,storage}.rs` | `checkpoint` 读写快照和副作用标记 | 编解码、保护与验证、World 恢复、内存索引更新 |
 | ECS · `agent_tasks/ledger.rs`、`agent_learning/recall_store.rs` | `operations` 管理意图、预算、撤权和回执，`recall` 管理投票、向量及索引 | 工具执行、对账决策、嵌入计算与召回排序 |
@@ -88,7 +88,7 @@ crates/xihe-sqlite/
 
 - ECS 的 `checkpoints`、`cluster`、`learning`、`mcp`、`native_desk`、`native_host` 集成测试，以及各包内嵌测试改用公开行为验证。需要伪造旧库、构造损坏行和制造锁冲突的用例放到新 crate 的测试中。跨包测试若需夹具，仅通过开发依赖开启专用测试支持。
 - [runtime.py](../xihe-app/scripts/runtime.py) 在临时目录写入旧格式测试夹具，首次启动验证迁移。[remote_jobs.py](../xihe-app/scripts/remote_jobs.py) 的只读看板校验保留为跨语言兼容检查。测试脚本不承担正式迁移。
-- [Python SDK](../sdk/python/xihe_pipeline.py)、[训练进程](../xihe-app/src-tauri/src/evolution/worker.py)和[推送网关](../xihe-app/scripts/push_gateway.py)独立运行，保留原有 Python 数据访问方式。将来如需统一到 Rust 进程，另行设计跨进程接口。
+- [Python SDK](../sdk/python/xihe_pipeline.py)、[训练进程](../crates/xihe-studio/src/evolution/worker.py)和[推送网关](../xihe-app/scripts/push_gateway.py)独立运行，保留原有 Python 数据访问方式。将来如需统一到 Rust 进程，另行设计跨进程接口。
 
 ## 4. 接口与事务边界
 
@@ -124,7 +124,7 @@ SQLx 负责异步数据库 I/O。[同步入队](../crates/xihe-sqlite/src/worker
 
 ### 4.2 不能丢失的行为
 
-- **启动恢复与建表分开。** [看板恢复脚本](../crates/xihe-sqlite/migrations/desk/recover.sql)负责恢复任务和清理验收资料。[消息库](../xihe-app/src-tauri/src/workspace/mail.rs)也在打开时修正中断状态。建表按版本执行，恢复在取得所有权后每次启动执行一次，连接池新建连接不得再次运行恢复流程。
+- **启动恢复与建表分开。** [看板恢复脚本](../crates/xihe-sqlite/migrations/desk/recover.sql)负责恢复任务和清理验收资料。[消息库](../crates/xihe-studio/src/workspace/mail.rs)也在打开时修正中断状态。建表按版本执行，恢复在取得所有权后每次启动执行一次，连接池新建连接不得再次运行恢复流程。
 - **检查点保留原有验证顺序。** [本地快照](../crates/xihe-ecs-agent/src/agent/react/snapshot/storage.rs)覆盖前必须验证已有受保护内容。可向存储操作传入仅接收旧字节的同步校验函数，校验、替换与标记清理在同一事务执行。密钥及编解码留在 ECS。校验失败时保留原快照和标记。
 - **跨数据库操作显式恢复。** 使用稳定的操作 ID。在 `library.sqlite` 中与业务结果一同记录待投递意图，转交 `dispatch.sqlite` 时按该 ID 去重，再确认转交。进程中断后只补未确认的内部转交。外部发送结果未知时沿用原有对账策略。文件变更继续采用暂存、提交、失败恢复。每个数据库事务只保证本库内的原子性。
 - **业务状态与提交结果一致。** 应用按工作空间或会话修订号校验写入，提交成功后发布缓存、修订号和 UI 通知。写入失败时回滚临时变更并保留错误提示。网络发送、模型调用及等待用户操作均在事务外完成。
@@ -140,7 +140,7 @@ SQLx 负责异步数据库 I/O。[同步入队](../crates/xihe-sqlite/src/worker
 | 学习、扩展、模型进化 | `learning_profiles`、`addons`、`addon_versions`、`extension_grants`、`evolution_configs`、`settings`。扩展实体仍由文件系统持有，临时授权和运行中任务留在内存 |
 | 输入历史 | 独立 `input_history` 表作为可选后续能力。驱动及资料库切换期间，↑ ↓ 继续读取当前会话的问题和正在运行的提问 |
 
-[现有快照](../xihe-app/src-tauri/src/workspace/mod.rs)组合会话摘要和当前页，沿用 `RoomPage`、`SearchRooms` 与 `Changes`。任务中心、学习记录、跨会话检索、重试、渠道上下文和技能统计分别迁到有范围限制的查询，禁止依靠前端已加载的页推算全库统计。模型上下文保持原有智能体、模型、场景与渠道隔离。
+[现有快照](../crates/xihe-studio/src/workspace/mod.rs)组合会话摘要和当前页，沿用 `RoomPage`、`SearchRooms` 与 `Changes`。任务中心、学习记录、跨会话检索、重试、渠道上下文和技能统计分别迁到有范围限制的查询，禁止依靠前端已加载的页推算全库统计。模型上下文保持原有智能体、模型、场景与渠道隔离。
 
 **输入历史单独验收。** 如果启用上一版提出的跨会话翻阅，建议按智能体隔离，以稳定提交 ID 去重并按递增序号翻页。接收用户输入时记录文本，排除定时任务、渠道消息、自动执行、附件正文和语音原始数据。应用需要在拼入附件前保留用户文本来源。删除会话时删除对应记录，清空输入历史保留聊天正文。旧问答无法可靠区分来源时不自动汇入跨会话历史，仍可在原会话翻阅。范围和保留上限是独立的产品决策。
 
@@ -150,7 +150,7 @@ SQLx 负责异步数据库 I/O。[同步入队](../crates/xihe-sqlite/src/worker
 2. **建立版本管理。** 各类库维护独立的迁移序列，使用模块名和版本号标识已应用脚本，校验脚本摘要。允许多个逻辑模块共享同一物理文件。仅拥有写权限的初始化入口运行迁移。旧库结构和版本都验证通过后才能登记基线。
 3. **离线转换资料库。** 持有工作空间独占锁，创建可验证的转换前备份。在同目录临时库中导入 `library.json` 内嵌会话，或按 `room_refs` 从 `dispatch.sqlite.history` 只读加载并核验摘要。遇到引用缺失、摘要错误或两种来源冲突时中止。沿用旧版解码及授权拆分规则。
 4. **校验并切换。** 比对各类记录数、会话 ID 与顺序、逐轮内容、关联引用、配置和学习记录。旧数据缺少时间戳时保留原序号。临时库通过完整性检查并关闭连接后原子改名，记录已完成迁移的版本。重启优先识别已完成的新库，禁止从旧资料重复导入。已切换后新库丢失或损坏时报告恢复错误，避免静默新建空库。
-5. **备份和回退。** 保留[原有 v1 备份](../xihe-app/src-tauri/src/workspace/maintenance.rs)的导入和自包含导出能力。备份排除设备身份、凭据、运行队列和临时授权，恢复后仍暂停计划、外发和后台任务。单独复制数据库主文件可能遗漏未合并的日志，导出使用一致性快照。切换失败继续使用原库。成功切换且已有新增写入时，降级须先导出兼容快照并验证，禁止直接打开过期旧库。旧库清理另行安排。
+5. **备份和回退。** 保留[原有 v1 备份](../crates/xihe-studio/src/workspace/maintenance.rs)的导入和自包含导出能力。备份排除设备身份、凭据、运行队列和临时授权，恢复后仍暂停计划、外发和后台任务。单独复制数据库主文件可能遗漏未合并的日志，导出使用一致性快照。切换失败继续使用原库。成功切换且已有新增写入时，降级须先导出兼容快照并验证，禁止直接打开过期旧库。旧库清理另行安排。
 
 ## 6. 落地顺序
 
@@ -181,6 +181,7 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked -p xihe-ecs-agent --no-default-features
 cargo check --locked -p xihe-p2p --no-default-features
 cargo tree --locked --workspace --all-features
+cargo test --locked -p xihe-studio --lib
 cargo test --locked --manifest-path xihe-app/Cargo.toml -p xihe-app --lib
 cargo test --locked --manifest-path xihe-app/Cargo.toml -p xihe-app-ui
 cargo tree --locked --manifest-path xihe-app/Cargo.toml --workspace --all-features

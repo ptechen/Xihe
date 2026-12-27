@@ -1,7 +1,7 @@
 use super::*;
 
-impl Scene {
-    pub(super) fn label(self) -> &'static str {
+impl DisplayLabel for Scene {
+    fn label(self) -> &'static str {
         match self {
             Self::Standard => tr(TextKey::Collaboration),
             Self::Knowledge => tr(TextKey::KnowledgeQa),
@@ -10,8 +10,8 @@ impl Scene {
     }
 }
 
-impl BranchStatus {
-    pub(super) fn label(self) -> &'static str {
+impl DisplayLabel for BranchStatus {
+    fn label(self) -> &'static str {
         match self {
             Self::Running => tr(TextKey::Collaborating),
             Self::Completed => tr(TextKey::ViewCollaboratorFeedback),
@@ -21,7 +21,7 @@ impl BranchStatus {
     }
 }
 
-impl ToolState {
+impl DisplayLabel for ToolState {
     fn label(self) -> &'static str {
         match self {
             Self::Waiting => tr(TextKey::AwaitingConfirmation),
@@ -40,7 +40,7 @@ impl ToolState {
     }
 }
 
-impl FileIssue {
+impl DisplayLabel for FileIssue {
     fn label(self) -> &'static str {
         tr(match self {
             Self::NameOccupied => TextKey::FileIssueNameOccupied,
@@ -56,8 +56,12 @@ impl FileIssue {
     }
 }
 
-impl RunEvent {
-    pub(super) fn describe(&self, turn: &Turn) -> (&'static str, String) {
+pub(crate) trait EventDescription {
+    fn describe(&self, turn: &Turn) -> (&'static str, String);
+}
+
+impl EventDescription for RunEvent {
+    fn describe(&self, turn: &Turn) -> (&'static str, String) {
         let tool_label =
             |name: &str, branch: &Option<usize>| match branch.and_then(|i| turn.consulted.get(i)) {
                 Some(peer) => format!("{} · {name}", peer.name),

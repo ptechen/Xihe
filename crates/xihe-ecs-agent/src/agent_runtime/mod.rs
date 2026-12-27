@@ -4,6 +4,9 @@
 //! 而无需调用者知道顺序。[`Driver`] 运行调度器，直到每个智能体都已落定、
 //! 帧预算耗尽，或有东西要求世界停止。
 
+mod budget;
+pub use budget::{RoundAccess, ToolBudget, ToolLimits};
+
 use arc_swap::ArcSwap;
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};

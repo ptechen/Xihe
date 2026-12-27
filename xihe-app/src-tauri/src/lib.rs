@@ -1,27 +1,29 @@
 //! Tauri IPC for Xihe. Desktop sessions share a per-user, per-studio service.
-mod evolution;
-mod extensions;
-mod learning;
 #[cfg(desktop)]
 mod paths;
-mod runtime;
 #[cfg(all(unix, desktop))]
 mod service;
-#[path = "../../shared.rs"]
-mod shared;
 #[cfg(desktop)]
 mod updater;
-mod workspace;
-pub use workspace::maintenance::maintain;
+#[cfg(desktop)]
+mod vault;
 
 use shared::Request;
-#[cfg(any(test, not(all(unix, desktop))))]
+#[cfg(not(all(unix, desktop)))]
 use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
-#[cfg(any(test, not(all(unix, desktop))))]
-use workspace::Workspace;
+use xihe_protocol as shared;
+use xihe_studio::Workspace;
+pub use xihe_studio::maintain;
 type Result<T> = std::result::Result<T, String>;
+
+fn open_workspace(root: std::path::PathBuf) -> Result<Workspace> {
+    #[cfg(desktop)]
+    return Workspace::with_vault(root, vault::System);
+    #[cfg(mobile)]
+    Workspace::open(root)
+}
 
 enum Backend {
     #[cfg(not(all(unix, desktop)))]
@@ -191,7 +193,7 @@ pub fn run() {
             // Report ownership errors through the normal UI without starting another scheduler.
             #[cfg(not(all(unix, desktop)))]
             let local = |root| {
-                Workspace::open(root).map(Arc::new).map(|host| {
+                open_workspace(root).map(Arc::new).map(|host| {
                     tauri::async_runtime::spawn({
                         let host = host.clone();
                         async move { host.background() }
@@ -293,7 +295,15 @@ fn monitor_activity(app: tauri::AppHandle) {
             #[cfg(all(mobile, feature = "mobile-push"))]
             if std::time::Instant::now() >= retry {
                 let Backend::Local(workspace) = host;
-                if let Err(error) = workspace.sync_push(&app, &mut registered).await {
+                use tauri_plugin_push_notifications::PushNotificationsExt;
+                let register = async || {
+                    app.push_notifications()
+                        .register_for_push()
+                        .await
+                        .map(|registration| registration.token)
+                        .map_err(|_| "无法注册系统推送，请检查签名和推送配置".to_owned())
+                };
+                if let Err(error) = workspace.sync_push(register, &mut registered).await {
                     workspace.report_push_error(error);
                     retry = std::time::Instant::now() + std::time::Duration::from_secs(60);
                 }

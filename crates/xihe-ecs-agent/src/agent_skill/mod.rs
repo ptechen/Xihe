@@ -132,6 +132,8 @@ impl SkillPlan {
     }
 }
 
+mod intent;
+pub use intent::Intent;
 pub mod program;
 /// 带前置条件、参数和验收分支的宿主工作流。
 pub mod workflow;

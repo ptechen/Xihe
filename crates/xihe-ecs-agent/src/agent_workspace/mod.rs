@@ -13,6 +13,8 @@
 //! # example().unwrap();
 //! ```
 
+mod names;
+pub use names::allowed_name;
 mod storage;
 #[cfg(test)]
 mod tests;

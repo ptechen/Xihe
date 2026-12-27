@@ -1,16 +1,24 @@
 //! Adapt the existing host protocol to UI keys. Wire strings stay stable even if
 //! the Chinese translation changes. Unknown diagnostics retain their original text.
-use super::{FormatKey, TextKey, tr};
+use super::{BuiltinOrigin, FormatKey, TextKey, tr};
 use crate::shared::{Agent, EvolutionStatus, Listing, Schedule, SkillCommand, SkillOrigin};
 
-impl Agent {
-    pub(in crate::app) fn is_default_assistant(&self) -> bool {
+pub(crate) trait AssistantIdentity {
+    fn is_default_assistant(&self) -> bool;
+}
+
+impl AssistantIdentity for Agent {
+    fn is_default_assistant(&self) -> bool {
         self.id == "main" && self.name == "羲和助手"
     }
 }
 
-impl SkillCommand {
-    pub(in crate::app) fn help(&self) -> String {
+pub(crate) trait CommandHelp {
+    fn help(&self) -> String;
+}
+
+impl CommandHelp for SkillCommand {
+    fn help(&self) -> String {
         if !self.issue.is_empty() {
             return message(&self.issue);
         }
@@ -23,8 +31,12 @@ impl SkillCommand {
     }
 }
 
-impl Listing {
-    pub(in crate::app) fn display_publisher(&self) -> &str {
+pub(crate) trait PublisherName {
+    fn display_publisher(&self) -> &str;
+}
+
+impl PublisherName for Listing {
+    fn display_publisher(&self) -> &str {
         match self.publisher.as_str() {
             "" => "ClawHub",
             "本机" => tr(TextKey::Local),
@@ -34,14 +46,22 @@ impl Listing {
     }
 }
 
-impl Schedule {
-    pub(in crate::app) fn is_paused(&self) -> bool {
+pub(crate) trait ScheduleStatus {
+    fn is_paused(&self) -> bool;
+}
+
+impl ScheduleStatus for Schedule {
+    fn is_paused(&self) -> bool {
         self.status.starts_with("已暂停")
     }
 }
 
-impl EvolutionStatus {
-    pub(in crate::app) fn display_program(&self) -> String {
+pub(crate) trait ProgramName {
+    fn display_program(&self) -> String;
+}
+
+impl ProgramName for EvolutionStatus {
+    fn display_program(&self) -> String {
         if self.program == "固定参数" {
             return tr(TextKey::FixedParameters).to_owned();
         }

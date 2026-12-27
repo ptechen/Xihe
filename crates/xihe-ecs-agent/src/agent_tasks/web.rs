@@ -231,7 +231,7 @@ impl Recipe {
         }
         let program = Program::new(
             node,
-            vec!["-e".into(), include_str!("browser.cjs").into()],
+            vec!["-e".into(), BROWSER_SCRIPT.into()],
             Duration::from_secs(30),
         )?;
         Ok(InteractivePage {
@@ -279,3 +279,7 @@ impl Tool for InteractivePage {
         ToolOutcome::ok(value, text)
     }
 }
+
+/// Shared Node entry point for host-approved browser recipes.
+/// Callers must validate the selected browser, page and steps before executing.
+pub const BROWSER_SCRIPT: &str = include_str!("browser.cjs");

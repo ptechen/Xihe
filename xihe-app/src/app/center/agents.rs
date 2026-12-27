@@ -1,7 +1,11 @@
 use super::*;
 use crate::app::forms::CardIcon;
 
-impl DelegationScope {
+trait ScopeLabel {
+    fn label(self) -> &'static str;
+}
+
+impl ScopeLabel for DelegationScope {
     fn label(self) -> &'static str {
         tr(match self {
             Self::Off => TextKey::Off,
@@ -10,7 +14,7 @@ impl DelegationScope {
     }
 }
 
-impl ChatFileScope {
+impl ScopeLabel for ChatFileScope {
     fn label(self) -> &'static str {
         tr(match self {
             Self::Ask => TextKey::AskBeforeChanges,
@@ -20,7 +24,7 @@ impl ChatFileScope {
     }
 }
 
-impl AgentWriteScope {
+impl ScopeLabel for AgentWriteScope {
     fn label(self) -> &'static str {
         tr(match self {
             Self::Off => TextKey::Off,
