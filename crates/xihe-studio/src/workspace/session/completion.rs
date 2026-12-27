@@ -157,7 +157,7 @@ impl ActiveTurn {
                 None
             };
             let queued = if persisted {
-                host.forward_deliveries()
+                host.forward_deliveries(&channel.id)
             } else {
                 host.queue_answer(&channel, &id, event, &text)
             };

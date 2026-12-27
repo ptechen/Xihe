@@ -111,6 +111,11 @@ impl crate::Store {
             "UPDATE turns SET detail='{' WHERE room_id=?1";
         one event_done(1) =>
             "SELECT state='done' FROM inbound WHERE event=?";
+        script block_delivery_handoff(0) =>
+            "CREATE TEMP TRIGGER block_handoff BEFORE INSERT ON outbox
+             BEGIN SELECT RAISE(ABORT,'dispatch busy'); END";
+        script resume_delivery_handoff(0) =>
+            "DROP TRIGGER block_handoff";
         script interrupt_dispatch(0) =>
             "UPDATE outbox SET status='sending'; DELETE FROM outbox WHERE id LIKE
              '%:m3'; UPDATE inbound SET state='started' WHERE event='m3'";

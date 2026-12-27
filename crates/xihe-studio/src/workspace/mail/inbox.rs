@@ -50,6 +50,9 @@ impl Workspace {
         Ok(())
     }
     pub(super) fn process_inbox(self: &Arc<Self>, c: &Channel) -> Result<()> {
+        // A transient dispatch failure leaves the event in 'started'. Retry
+        // the durable handoff before looking for the next event on this route.
+        self.forward_deliveries(&c.id)?;
         self.recover_replies(c)?;
         let next: Option<(String, String)> = self
             .mail()?

@@ -71,7 +71,8 @@ pub trait PendingDeliveries {
 
 impl PendingDeliveries for LibraryStore {
     fn transfer_room_deliveries(&self, dispatch: &Store, room: &str) -> Result<()> {
-        self.transfer_pending(dispatch, Some(room))
+        self.transfer_pending(dispatch, Some(room), None)
+            .map(|_| ())
     }
 
     fn discard_route_deliveries(&self, route: &str) -> Result<()> {
@@ -203,15 +204,27 @@ impl LibraryStore {
     /// Transfer unfinished internal handoffs. The dispatch key is idempotent,
     /// including a crash between committing dispatch and deleting the intent.
     pub fn transfer_deliveries(&self, dispatch: &Store) -> Result<()> {
-        self.transfer_pending(dispatch, None)
+        self.transfer_pending(dispatch, None, None).map(|_| ())
     }
 
-    fn transfer_pending(&self, dispatch: &Store, room: Option<&str>) -> Result<()> {
+    /// Retry only this channel's internal handoffs. Return the number transferred
+    /// so an idle poll does not invalidate the workspace snapshot.
+    pub fn transfer_route_deliveries(&self, dispatch: &Store, route: &str) -> Result<usize> {
+        self.transfer_pending(dispatch, None, Some(route))
+    }
+
+    fn transfer_pending(
+        &self,
+        dispatch: &Store,
+        room: Option<&str>,
+        route: Option<&str>,
+    ) -> Result<usize> {
         let pending = self.db.read(
             "SELECT id,route,room,service,event,body,created FROM pending_deliveries
-             WHERE ?1 IS NULL OR room=?1 ORDER BY rowid",
-            &params![room],
+             WHERE (?1 IS NULL OR room=?1) AND (?2 IS NULL OR route=?2) ORDER BY rowid",
+            &params![room, route],
         )?;
+        let count = pending.len();
         for r in pending {
             let id: String = r.get(0)?;
             let event: Option<String> = r.get(4)?;
@@ -227,7 +240,7 @@ impl LibraryStore {
             self.db
                 .write("DELETE FROM pending_deliveries WHERE id=?", &params![id])?;
         }
-        Ok(())
+        Ok(count)
     }
 }
 

@@ -73,10 +73,11 @@ impl Workspace {
         self.changed();
         Ok(())
     }
-    pub(in crate::workspace) fn forward_deliveries(&self) -> Result<()> {
+    pub(in crate::workspace) fn forward_deliveries(&self, route: &str) -> Result<()> {
         let library = self.library()?;
-        library.transfer_deliveries(&*self.mail()?)?;
-        self.changed();
+        if library.transfer_route_deliveries(&*self.mail()?, route)? > 0 {
+            self.changed();
+        }
         Ok(())
     }
     pub(in crate::workspace) fn retry_delivery(&self, id: &str) -> Result<()> {

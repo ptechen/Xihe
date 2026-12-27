@@ -50,7 +50,7 @@ fn deleting_a_room_hands_off_its_reply_and_unblocks_the_next_event() -> Result<(
     })?;
     assert!(ws.lock()?.saved.data.rooms.is_empty());
     assert_eq!(ws.mail()?.unread_events(params!["channel"])?.0, "next");
-    ws.forward_deliveries()?;
+    ws.forward_deliveries("channel")?;
     assert_eq!(
         ws.mail()?.take_delivery("channel")?,
         Some(("channel:incoming".into(), "saved answer".into()))
@@ -70,13 +70,72 @@ fn disconnect_discards_only_the_original_routes_pending_replies() -> Result<()> 
     drop(ws);
 
     let ws = Workspace::open(dir.path().into())?;
-    ws.forward_deliveries()?;
+    ws.forward_deliveries("old")?;
     let (grants, deliveries) = ws.mail_snapshot()?;
     assert!(grants.is_empty());
     assert_eq!(deliveries.len(), 1);
     assert_eq!(deliveries[0].route, "other");
     assert_eq!(deliveries[0].status, "queued");
     assert!(ws.mail()?.take_delivery("old")?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn polling_recovers_a_failed_handoff_before_starting_the_next_event() -> Result<()> {
+    let (dir, server) = validation::fixture(vec!["second answer"]).await;
+    let ws = Arc::new(Workspace::open(dir.path().into())?);
+    let c = Channel::new(
+        "main".into(),
+        "m".into(),
+        "feishu_app".into(),
+        "cli_mock:mock-credentials".into(),
+        "oc_a:ou_b".into(),
+    )?;
+    ws.lock()?.channels.insert(c.id.clone(), c.clone());
+    save_pending_reply(&ws, &c.id, "first")?;
+    save_pending_reply(&ws, "other", "unrelated")?;
+    ws.receive(&c, "next", "second question", "topic")?;
+    ws.mail()?.block_delivery_handoff()?;
+    assert!(ws.forward_deliveries(&c.id).is_err());
+    assert!(ws.process_inbox(&c).is_err());
+    assert!(
+        ws.mail()?
+            .unread_events(params![c.id])
+            .optional()?
+            .is_none()
+    );
+    assert!(ws.mail_snapshot()?.1.is_empty());
+
+    ws.mail()?.resume_delivery_handoff()?;
+    ws.process_inbox(&c)?;
+    let requests = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(requests[0].to_string().contains("second question"));
+    for _ in 0..200 {
+        if ws
+            .mail()?
+            .event_done(params!["next"], |row| row.get::<bool>(0))?
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let deliveries = ws.mail_snapshot()?.1;
+    assert_eq!(deliveries.len(), 2);
+    assert!(deliveries.iter().all(|d| d.route == c.id));
+    let first = ws.mail()?.take_delivery(&c.id)?;
+    assert_eq!(
+        first,
+        Some((format!("{}:incoming", c.id), "saved answer".into()))
+    );
+    let revision = ws.version();
+    ws.process_inbox(&c)?;
+    assert_eq!(ws.version(), revision);
+    assert!(ws.mail()?.take_delivery(&c.id)?.is_none());
+    ws.forward_deliveries("other")?;
+    assert!(ws.mail()?.take_delivery("other")?.is_some());
     Ok(())
 }
 
