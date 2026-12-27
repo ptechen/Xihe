@@ -1,6 +1,4 @@
-//! Serializable contracts shared by Xihe's WebAssembly UI and native hosts.
-//! The same models are also used for legacy workspace import and export.
-//! Keep wire names, serde defaults and omissions compatible with prior releases.
+#![doc = include_str!("../README.md")]
 #![allow(
     missing_docs,
     reason = "Internal serde DTO fields follow the existing workspace wire format"

@@ -1,5 +1,4 @@
-//! OpenClaw packages are staged in individual Xihe-owned directories.
-//! Discovery and preview never import the package entry point.
+#![doc = include_str!("../README.md")]
 mod connections;
 mod discovery;
 mod icons;

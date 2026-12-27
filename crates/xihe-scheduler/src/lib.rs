@@ -1,4 +1,4 @@
-//! Schedule state transitions. The host persists changes and controls task concurrency.
+#![doc = include_str!("../README.md")]
 mod conditions;
 pub use conditions::{ScheduleCondition, Source, WatchCondition};
 use xihe_protocol::{Calendar, Schedule};

@@ -1,5 +1,4 @@
-//! Bounded operations on agent directories and explicit external grants.
-//! The caller authenticates the actor and authorizes each operation before dispatch.
+#![doc = include_str!("../README.md")]
 mod error;
 mod grants;
 mod storage;

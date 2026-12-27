@@ -1,5 +1,4 @@
-//! Model evolution is opt-in per local connection. No service credentials or
-//! complete workspace snapshots are passed to the offline Python process.
+#![doc = include_str!("../README.md")]
 mod bridge;
 #[cfg(test)]
 mod tests;

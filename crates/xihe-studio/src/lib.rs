@@ -1,21 +1,4 @@
-//! Headless Xihe studio. Each instance holds the exclusive lock on one workspace.
-//! Open the workspace, then call [Workspace::background] once from a Tokio runtime.
-//!
-//! ```no_run
-//! use std::{path::PathBuf, sync::Arc};
-//! use xihe_protocol::Request;
-//! use xihe_studio::Workspace;
-//!
-//! async fn start(root: PathBuf) -> Result<Arc<Workspace>, String> {
-//!     let studio = Arc::new(Workspace::open(root)?);
-//!     studio.background();
-//!     let snapshot = studio.dispatch(Request::Load).await?;
-//!     // Send the snapshot to the client and retain the workspace for later requests.
-//!     Ok(studio)
-//! }
-//! ```
-//!
-//! Hosts running task boards call [run_task_worker_if_requested] before starting Tokio.
+#![doc = include_str!("../README.md")]
 
 use xihe_evolution as evolution;
 mod learning;

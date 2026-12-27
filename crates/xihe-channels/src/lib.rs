@@ -1,4 +1,4 @@
-//! Credentials stay in the host process and are never returned in a snapshot.
+#![doc = include_str!("../README.md")]
 
 mod inbox;
 mod webhook;

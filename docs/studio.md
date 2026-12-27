@@ -1,18 +1,18 @@
 # 在 Rust 中接入工作台
 
-[工作台核心](../crates/xihe-studio/src/lib.rs)可以由 Tauri、命令行服务或测试进程调用。单独构建工作台后端需要 Rust 1.91 或更高版本。桌面端锁定的 Tauri 依赖要求 Rust 1.92 或更高版本。根目录和 [xihe-app](../xihe-app/Cargo.toml) 分属两个 Cargo 工作区，各自使用锁文件。下表的包均通过本地路径引用。
+[工作台核心](../crates/xihe-studio/README.md)可以由 Tauri、命令行服务或测试进程调用。单独构建工作台后端需要 Rust 1.91 或更高版本。桌面端锁定的 Tauri 依赖要求 Rust 1.92 或更高版本。根目录和 [xihe-app](../xihe-app/Cargo.toml) 分属两个 Cargo 工作区，各自使用锁文件。下表的包均通过本地路径引用。
 
 ## 如何选择依赖
 
 | 需求 | 包与入口 | 调用方负责 |
 | --- | --- | --- |
-| 在 WASM 或原生端编解码请求、快照和旧配置 | [xihe-protocol](../crates/xihe-protocol/src/lib.rs) 的 `Request` 和数据类型 | 传输、鉴权、界面文本。设备类型只依赖关闭默认功能的 `xihe-p2p` |
-| 提取文档正文 | [xihe-documents](../crates/xihe-documents/src/lib.rs) 的 `Import` 和 `DocumentText` | 解码 Base64、限制传输体积，在阻塞线程运行解析。原始文件上限为 6 MiB |
-| 安装扩展、解析技能、连接 MCP | [xihe-extensions](../crates/xihe-extensions/src/lib.rs) 的 `Market`、`Packages`、`McpConnections` | 选择绑定的智能体、审批工具调用和保管密钥 |
-| 对接消息渠道 | [xihe-channels](../crates/xihe-channels/src/lib.rs) 的 `ChannelSender`、`ChannelReceiver` 和 `InboxHost` | 入队去重、文件授权、游标持久化和状态展示 |
-| 在授权目录内读写、搜索和移动文件 | [xihe-files](../crates/xihe-files/src/lib.rs) 的 `Files`、`FileOperations` 和 `FileCommand` | 根据当前身份解析工作目录，执行前复核权限，处理智能体注册及配置变更 |
-| 计算时区与 Cron 触发时间，监控文件、网页或事件 | [xihe-scheduler](../crates/xihe-scheduler/src/lib.rs) 的 `CalendarTime`、`WatchCondition`、`ScheduleCondition` 和 `ClaimSchedule` | 限制并发、鉴别事件来源，在启动任务的同一事务中保存调度状态 |
-| 检查权重、运行本地训练和推理 | [xihe-evolution](../crates/xihe-evolution/src/lib.rs) 的 `TrainingTarget`、`Worker` 和 `WorkerCommand` | 确认本机连接，检查样本来源和反馈，管理每个模型的进程与配置 |
+| 在 WASM 或原生端编解码请求、快照和旧配置 | [xihe-protocol](../crates/xihe-protocol/README.md) 的 `Request` 和数据类型 | 传输、鉴权、界面文本。设备类型只依赖关闭默认功能的 `xihe-p2p` |
+| 提取文档正文 | [xihe-documents](../crates/xihe-documents/README.md) 的 `Import` 和 `DocumentText` | 解码 Base64、限制传输体积，在阻塞线程运行解析。原始文件上限为 6 MiB |
+| 安装扩展、解析技能、连接 MCP | [xihe-extensions](../crates/xihe-extensions/README.md) 的 `Market`、`Packages`、`McpConnections` | 选择绑定的智能体、审批工具调用和保管密钥 |
+| 对接消息渠道 | [xihe-channels](../crates/xihe-channels/README.md) 的 `ChannelSender`、`ChannelReceiver` 和 `InboxHost` | 入队去重、文件授权、游标持久化和状态展示 |
+| 在授权目录内读写、搜索和移动文件 | [xihe-files](../crates/xihe-files/README.md) 的 `Files`、`FileOperations` 和 `FileCommand` | 根据当前身份解析工作目录，执行前复核权限，处理智能体注册及配置变更 |
+| 计算时区与 Cron 触发时间，监控文件、网页或事件 | [xihe-scheduler](../crates/xihe-scheduler/README.md) 的 `CalendarTime`、`WatchCondition`、`ScheduleCondition` 和 `ClaimSchedule` | 限制并发、鉴别事件来源，在启动任务的同一事务中保存调度状态 |
+| 检查权重、运行本地训练和推理 | [xihe-evolution](../crates/xihe-evolution/README.md) 的 `TrainingTarget`、`Worker` 和 `WorkerCommand` | 确认本机连接，检查样本来源和反馈，管理每个模型的进程与配置 |
 | 运行完整会话、审批、任务、设备同步和学习 | [xihe-studio](../crates/xihe-studio/src/workspace/mod.rs) 的 `Workspace` | 决定工作目录、进程生命周期、凭据存储方式和系统通知 |
 
 模型连接与图像请求、上下文裁剪、工具预算、检索排序和技能意图匹配在 [xihe-ecs-agent](../crates/xihe-ecs-agent/src/lib.rs) 中实现。工作台决定可调用哪些工具、什么情况下增加文件操作预算，以及哪些数据能进入上下文。学习记录和策略由 ECS 的 `Learning`、`HostTask` 管理。工作台的 [Profile](../crates/xihe-studio/src/learning.rs) 转换用户反馈、处理暂停与清空，并生成界面摘要。训练和知识复盘共用已验收样本规则。
@@ -34,7 +34,10 @@
 
 ## 在仓库根目录验证
 
+每个库的 README 同时作为 Rust API 文档，示例由文档测试验证。依赖检查读取两个工作区的 Cargo 元数据，包含可选、平台限定、开发和构建依赖。Tauri 由原生宿主接入，前端与协议包只使用设备类型。修改依赖方向时，同步审核 `scripts/check_crate_boundaries.py` 中允许的直接依赖。
+
 ```sh
+python3 -B scripts/check_crate_boundaries.py
 cargo test --locked -p xihe-files -p xihe-scheduler -p xihe-evolution
 cargo test --locked --workspace --all-features
 cargo check --locked -p xihe-protocol --target wasm32-unknown-unknown

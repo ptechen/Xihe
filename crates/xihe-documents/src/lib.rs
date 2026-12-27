@@ -1,4 +1,4 @@
-//! Extract text from a user-selected copy. Never follow archive paths, links or macros.
+#![doc = include_str!("../README.md")]
 mod pdf;
 mod presentation;
 type Result<T> = std::result::Result<T, String>;
