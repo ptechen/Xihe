@@ -1,5 +1,7 @@
 //! Per-job MCP sessions. Credentials stay in the service process.
 mod config;
+mod media;
+pub use media::CollectMedia;
 mod oauth;
 #[cfg(test)]
 mod tests;

@@ -1,5 +1,21 @@
 use super::*;
 
+/// 从宿主反馈中区分任务验收与回答风格偏好。
+pub trait FeedbackOutcome {
+    /// 通过和纠正分别返回真和假，单纯的偏好不参与计分。
+    fn acceptance(self) -> Option<bool>;
+}
+
+impl FeedbackOutcome for Feedback {
+    fn acceptance(self) -> Option<bool> {
+        match self {
+            Self::Accepted => Some(true),
+            Self::Rejected | Self::Correct(_) => Some(false),
+            Self::Prefer(_) => None,
+        }
+    }
+}
+
 /// 接收与单次经验绑定的宿主反馈。
 pub trait FeedbackReceiver {
     /// 拒绝过期、重复、其他实体和失败任务的反馈。
@@ -17,13 +33,14 @@ impl FeedbackReceiver for Learning {
         }
         Arc::make_mut(&mut self.identity);
         record.feedback = Some(feedback);
-        if feedback == Feedback::Accepted
+        let accepted = feedback.acceptance();
+        if accepted == Some(true)
             && record.workflow_version.is_none()
             && let Some(workflows) = &mut self.workflows
         {
             workflows.accept_evidence(record.id);
         }
-        if matches!(feedback, Feedback::Rejected | Feedback::Correct(_))
+        if accepted == Some(false)
             && let Some(v) = record.workflow_version
             && let Some(w) = &mut self.workflows
         {
@@ -32,30 +49,30 @@ impl FeedbackReceiver for Learning {
         if record.revision == self.evolution.revision() {
             if !record.control
                 && record.spend.denied == 0
-                && !matches!(feedback, Feedback::Prefer(_))
+                && accepted.is_some()
                 && let Some(adaptive) = &mut self.adaptive
                 && record.id > adaptive.since
             {
                 adaptive.observe(
-                    feedback == Feedback::Accepted && record.tool_errors == 0,
+                    accepted == Some(true) && record.tool_errors == 0,
                     &mut self.policy,
                     self.started,
                 );
             }
-            if feedback == Feedback::Accepted
+            if accepted == Some(true)
                 && record.reused
                 && let Some(c) = &mut self.canary
             {
                 c.confirmed = c.confirmed.saturating_add(1);
             }
-            if matches!(feedback, Feedback::Rejected | Feedback::Correct(_)) {
+            if accepted == Some(false) {
                 self.progress = None;
             }
         }
         if let Some(memory) = &mut self.layers {
             memory.digest(record, self.started);
         }
-        if !matches!(feedback, Feedback::Prefer(_))
+        if accepted.is_some()
             && !(record.control
                 && self
                     .evolution
@@ -72,7 +89,7 @@ impl FeedbackReceiver for Learning {
         }
         self.review_active_strategy();
         if let Some(minimum) = self.mining
-            && feedback == Feedback::Accepted
+            && accepted == Some(true)
             && self.evolution.candidate().is_none()
             && self.records[index].revision == self.evolution.revision()
             && self.records[index].skill.is_some()
@@ -91,4 +108,15 @@ impl FeedbackReceiver for Learning {
         }
         true
     }
+}
+
+#[test]
+fn preference_changes_never_score_a_procedure() {
+    assert_eq!(Feedback::Accepted.acceptance(), Some(true));
+    assert_eq!(Feedback::Rejected.acceptance(), Some(false));
+    assert_eq!(
+        Feedback::Correct(Reflection::CheckArguments).acceptance(),
+        Some(false)
+    );
+    assert_eq!(Feedback::Prefer(AnswerStyle::Default).acceptance(), None);
 }

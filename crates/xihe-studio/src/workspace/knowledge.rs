@@ -1,4 +1,5 @@
 use super::*;
+use crate::learning::ReviewConversion;
 
 pub(super) trait DeskLookup {
     fn desk_mut(&mut self, agent: &str, model: &str) -> &mut Desk;
@@ -327,18 +328,15 @@ impl DeskEdit for Desk {
             .iter_mut()
             .filter(|e| turn.procedures.contains(&e.reference()))
         {
-            match review {
-                Review::Helpful => e.hits = e.hits.saturating_add(1),
-                Review::Unhelpful
-                | Review::CheckArguments
-                | Review::RespectDenial
-                | Review::VerifyResult => {
+            match review.acceptance() {
+                Some(true) => e.hits = e.hits.saturating_add(1),
+                Some(false) => {
                     e.misses = e.misses.saturating_add(1);
                     if e.misses >= 2 && e.misses > e.hits {
                         e.active = false;
                     }
                 }
-                _ => {}
+                None => {}
             }
         }
     }
@@ -396,12 +394,9 @@ pub(super) struct Proposal {
 impl Workspace {
     // Review only a newly rated turn. Never replay the rest of the transcript.
     pub(super) async fn reflect(&self, room: &str, index: usize, review: Review) -> Result<()> {
-        if matches!(
-            review,
-            Review::Concise | Review::ExplainSteps | Review::DefaultStyle
-        ) {
+        let Some(accepted) = review.acceptance() else {
             return Ok(());
-        }
+        };
         let (agent, turn, before, advisor) = {
             let s = self.lock()?;
             let Some(r) = s.saved.data.rooms.iter().find(|r| r.id == room) else {
@@ -420,7 +415,7 @@ impl Workspace {
                 .procedures
                 .iter()
                 .all(|id| d.entries.iter().any(|e| e.reference() == *id));
-            let eligible = if review == Review::Helpful {
+            let eligible = if accepted {
                 profile.approved_sample(t.experience)
             } else {
                 !t.procedures.is_empty()
@@ -476,7 +471,7 @@ impl Workspace {
         let d = data.desk_mut(&agent, &turn.model);
         d.review_status = match proposal {
             Some(p) => {
-                if d.stage(p, &turn, review == Review::Helpful) {
+                if d.stage(p, &turn, accepted) {
                     "已生成草稿，请审核"
                 } else {
                     "没有新增内容"

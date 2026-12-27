@@ -1,5 +1,6 @@
 //! Aggregate persisted turns rather than incrementing a second counter on retries.
 use super::*;
+use crate::learning::ReviewConversion;
 use std::collections::BTreeMap;
 
 pub(in crate::workspace) trait SkillMetrics {
@@ -29,15 +30,10 @@ impl SkillMetrics for Workspace {
                     n.matched += usize::from(step.matched == Some(true));
                     n.mismatched += usize::from(step.matched == Some(false));
                 }
-                match turn.skill_review {
-                    Some(Review::Helpful) => n.helpful += 1,
-                    Some(
-                        Review::Unhelpful
-                        | Review::VerifyResult
-                        | Review::CheckArguments
-                        | Review::RespectDenial,
-                    ) => n.corrections += 1,
-                    _ => (),
+                match turn.skill_review.and_then(Review::acceptance) {
+                    Some(true) => n.helpful += 1,
+                    Some(false) => n.corrections += 1,
+                    None => (),
                 }
             }
         }

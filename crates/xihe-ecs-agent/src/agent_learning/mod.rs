@@ -26,7 +26,7 @@ pub use assessment::{AnswerVerifier, Evaluator};
 pub use automation::WorkflowSystem;
 pub use evolution_system::EvolutionSystem;
 pub use experience::{AnswerStyle, Experience, ExperienceId, Feedback, Reflection};
-pub use feedback::FeedbackReceiver;
+pub use feedback::{FeedbackOutcome, FeedbackReceiver};
 pub use host::{HostLearning, HostTask};
 pub use knowledge::{Claim, Recall, Scope, SemanticIndex};
 pub use layers::{

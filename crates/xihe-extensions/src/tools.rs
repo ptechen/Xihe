@@ -84,6 +84,22 @@ pub struct Toolbox {
     pub(super) scripts: HashMap<String, skills::FixedScript>,
 }
 
+/// Check that a proposed tool call matches the current inventory before requesting approval.
+pub trait ToolSelection {
+    /// Verify the advertised name and agreement between raw and parsed arguments.
+    /// The host must still check permissions, grants and user approval.
+    fn accepts_call(&self, call: &ToolCall) -> bool;
+}
+
+impl ToolSelection for Toolbox {
+    fn accepts_call(&self, call: &ToolCall) -> bool {
+        self.descriptors.iter().any(|t| t.name == call.name)
+            && call.raw_arguments.as_ref().is_none_or(|raw| {
+                serde_json::from_str::<Value>(raw).ok().as_ref() == Some(&call.arguments)
+            })
+    }
+}
+
 impl Toolbox {
     /// Load trusted package entry points and reject duplicate tool names.
     pub async fn load(market: &Market, addons: &[(Addon, Value)], agent: &str) -> Result<Self> {
@@ -143,7 +159,7 @@ impl Toolbox {
 
     /// Dispatch an enabled tool after the host has verified the operation and obtained any required approval.
     pub async fn execute_approved(&self, call: &ToolCall) -> Result<Value> {
-        if !self.descriptors.iter().any(|t| t.name == call.name) {
+        if !self.accepts_call(call) {
             return Err("本轮未授权此工具".into());
         }
         if call.name == "read_skill_file" {
@@ -168,4 +184,21 @@ impl Toolbox {
         let index = self.handlers.get(&call.name).ok_or("工具未启用")?;
         self.hosts[*index].call(Some(call)).await
     }
+}
+
+#[test]
+fn proposed_call_must_match_both_the_inventory_and_the_raw_payload() {
+    let mut tools = Toolbox::default();
+    let mut call = ToolCall::new("id", "echo", json!({"text":"hello"}));
+    assert!(!tools.accepts_call(&call));
+    tools.descriptors.push(ToolDescriptor::new("echo", "echo"));
+    assert!(tools.accepts_call(&call));
+    call.raw_arguments = Some(r#"{ "text": "hello" }"#.into());
+    assert!(tools.accepts_call(&call));
+    call.raw_arguments = Some("{}".into());
+    assert!(!tools.accepts_call(&call));
+    call.raw_arguments = Some("{".into());
+    assert!(!tools.accepts_call(&call));
+    call.raw_arguments = None;
+    assert!(tools.accepts_call(&call));
 }

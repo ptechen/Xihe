@@ -1,7 +1,7 @@
 use super::approval::{Operation, Permit};
 use super::*;
+use crate::extensions::{CollectMedia, ToolSelection};
 use crate::workspace::FileDecision;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use xihe_ecs_agent::agent_llm::ToolCall;
 
 impl Job {
@@ -10,11 +10,7 @@ impl Job {
         tools: &Toolbox,
         call: &ToolCall,
     ) -> std::result::Result<Permit, ToolState> {
-        if !tools.descriptors.iter().any(|t| t.name == call.name)
-            || call.raw_arguments.as_ref().is_some_and(|raw| {
-                serde_json::from_str::<Value>(raw).ok().as_ref() != Some(&call.arguments)
-            })
-        {
+        if !tools.accepts_call(call) {
             return Err(ToolState::Refused);
         }
         if self.mode == PermissionMode::Plan
@@ -102,7 +98,7 @@ impl Job {
         let Some(route) = tools.route(&call.name) else {
             if call.name == "read_page" {
                 let mut data = tools.execute(call).await?;
-                self.progress.lock().unwrap().collect_media(&mut data);
+                self.progress.lock().unwrap().media.collect_media(&mut data);
                 return Ok(data);
             }
             return if tools.script(&call.name).is_some() {
@@ -128,7 +124,7 @@ impl Job {
         turn.progress.clear();
         match &mut result {
             Err(e) => turn.mcp_log.push(format!("{} · {e}", route.label)),
-            Ok(payload) => turn.collect_media(payload),
+            Ok(payload) => turn.media.collect_media(payload),
         }
         result
     }
@@ -345,76 +341,6 @@ impl Job {
     }
 }
 
-trait CollectMedia {
-    fn collect_media(&mut self, value: &mut Value);
-}
-
-impl CollectMedia for Turn {
-    // Rich blocks are rendered locally. Never load a URI supplied by a service
-    // or put its base64 bytes into the provider's text context.
-    fn collect_media(&mut self, value: &mut Value) {
-        match value {
-            Value::Object(obj) => {
-                if let Some(mime) = obj
-                    .get("mimeType")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                {
-                    let key = if obj.contains_key("blob") {
-                        "blob"
-                    } else {
-                        "data"
-                    };
-                    if obj.get(key).is_some_and(Value::is_string) {
-                        let data = obj.get_mut(key).unwrap().take();
-                        let data = data.as_str().unwrap();
-                        let supported = matches!(
-                            mime.as_str(),
-                            "image/png"
-                                | "image/jpeg"
-                                | "image/webp"
-                                | "image/gif"
-                                | "audio/wav"
-                                | "audio/mpeg"
-                                | "audio/ogg"
-                                | "audio/mp4"
-                                | "audio/webm"
-                        );
-                        let show = supported
-                            && self.media.len() < 8
-                            && self.media.iter().map(|m| m.data.len()).sum::<usize>() + data.len()
-                                <= 512000
-                            && STANDARD.decode(data).is_ok();
-                        if show {
-                            self.media.push(Media {
-                                mime,
-                                data: data.to_string(),
-                            });
-                        }
-                        obj.insert(
-                            key.into(),
-                            json!(if show {
-                                "已在本机展示"
-                            } else {
-                                "已省略二进制内容"
-                            }),
-                        );
-                    }
-                }
-                for v in obj.values_mut() {
-                    self.collect_media(v);
-                }
-            }
-            Value::Array(items) => {
-                for item in items {
-                    self.collect_media(item);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,23 +355,5 @@ mod tests {
             Invocation::executed(Ok(json!({"isError":true}))).state,
             ToolState::Failed
         );
-    }
-
-    #[test]
-    fn media_is_local_and_resource_links_are_inert() {
-        let mut turn = Turn::default();
-        let mut data = json!({"content":[
-            {"type":"text","text":"hello"},
-            {"type":"image","mimeType":"image/png","data":"AQ=="},
-            {"type":"audio","mimeType":"audio/wav","data":"Ag=="},
-            {"type":"resource","resource":{"uri":"example://data","mimeType":"application/octet-stream","blob":"Aw=="}},
-            {"type":"resource_link","uri":"https://example.invalid/doc"}
-        ]});
-        turn.collect_media(&mut data);
-        assert_eq!(turn.media.len(), 2);
-        assert_eq!(turn.media[0].data, "AQ==");
-        assert!(!data.to_string().contains("=="));
-        assert_eq!(data["content"][0]["text"], "hello");
-        assert_eq!(data["content"][4]["uri"], "https://example.invalid/doc");
     }
 }

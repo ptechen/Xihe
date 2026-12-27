@@ -1,4 +1,5 @@
 use super::*;
+use crate::learning::ReviewConversion;
 use std::path::Path;
 use xihe_evolution::WorkerCommand;
 
@@ -75,10 +76,10 @@ impl Workspace {
         let Some(origin) = turn.evolution.as_ref().filter(|e| e.release.is_some()) else {
             return Ok(None);
         };
-        if matches!(
-            review,
-            Review::Concise | Review::DefaultStyle | Review::ExplainSteps
-        ) || !s
+        let Some(accepted) = review.acceptance() else {
+            return Ok(None);
+        };
+        if !s
             .saved
             .data
             .evolution
@@ -89,7 +90,7 @@ impl Workspace {
         }
         let cmd = WorkerCommand::Review {
             turn: origin.id.clone(),
-            accepted: review == Review::Helpful,
+            accepted,
         };
         let id = turn.model.clone();
         Ok(s.worker(&self.root, &id)?.map(|w| (w, cmd)))

@@ -9,11 +9,11 @@ mod registry;
 mod sandbox;
 pub mod skills;
 mod tools;
-pub use mcp::{McpConnections, McpTool, Route as McpRoute};
+pub use mcp::{CollectMedia, McpConnections, McpTool, Route as McpRoute};
 use sandbox::Isolate;
 use skills::ParseRequirements;
 pub use skills::{AddonScripts, SkillScripts};
-pub use tools::{AgentTool, Toolbox};
+pub use tools::{AgentTool, ToolSelection, Toolbox};
 
 use shared::{Addon, CatalogPage, Listing};
 use xihe_protocol as shared;

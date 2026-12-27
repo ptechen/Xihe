@@ -1,11 +1,14 @@
 use crate::{Result, shared::*};
 use serde::{Deserialize, Serialize};
 use xihe_ecs_agent::agent_learning::{
-    AnswerStyle, Feedback, FeedbackReceiver, HostLearning, HostTask, Learning, Reflection,
-    StrategyRollback,
+    AnswerStyle, Feedback, FeedbackOutcome, FeedbackReceiver, HostLearning, HostTask, Learning,
+    Reflection, StrategyRollback,
 };
 
-trait ReviewConversion {
+pub(crate) trait ReviewConversion: Sized {
+    fn acceptance(self) -> Option<bool> {
+        self.feedback().acceptance()
+    }
     fn feedback(self) -> Feedback;
     fn review(value: Feedback) -> Self;
 }
