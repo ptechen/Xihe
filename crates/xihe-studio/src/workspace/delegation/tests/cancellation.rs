@@ -226,6 +226,9 @@ async fn approved_writes_remain_visible_when_a_peer_fails_or_is_stopped() {
         );
         assert_eq!(turn.consulted[0].tools, ["write", "write"]);
         assert_eq!(turn.tools, ["delegate_tasks"]);
+        let summary = studio.host.lock().unwrap().saved.learning["main"].summary();
+        assert_eq!(summary.entries[0].tool_errors, 1);
+        assert_eq!(summary.entries[0].denied, 0);
         for record in [&live, &turn] {
             assert!(record.trace.iter().any(|e| matches!(
                 e,

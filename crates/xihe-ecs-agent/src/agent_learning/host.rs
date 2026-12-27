@@ -87,6 +87,12 @@ impl HostTask {
         self.spend.record_tool_call();
     }
 
+    /// 计入协作者执行失败的工具，不把协作者的操作当作本智能体可复用的步骤。
+    pub fn record_contributor_error(&mut self) {
+        self.errors += 1;
+        self.spend.record_tool_call();
+    }
+
     /// 工具被拒绝，未实际执行。
     pub fn record_denial(&mut self) {
         self.spend.record_denial();

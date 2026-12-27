@@ -1,6 +1,73 @@
 use super::*;
 
 #[tokio::test]
+async fn a_refused_peer_write_allows_a_reply_but_not_positive_learning() {
+    let studio = Studio::new().await;
+    studio
+        .host
+        .lock()
+        .unwrap()
+        .saved
+        .data
+        .desk_mut("main", "m")
+        .learn = true;
+    let room = studio.start();
+    call(
+        studio.next().await.0,
+        "delegate_tasks",
+        json!({"tasks":[{"agent":"writer","task":"保存草稿"}]}),
+    )
+    .await;
+    call(
+        studio.next().await.0,
+        "write",
+        json!({"path":"workspace/draft.md","content":"draft"}),
+    )
+    .await;
+    studio
+        .decide(&room, "作者 (@writer) · 文件操作 · write", false, false)
+        .await;
+    let (writer, req) = studio.next().await;
+    assert!(last(&req)["error"].is_string());
+    say(writer, "写入未获批准").await;
+    say(studio.next().await.0, "未保存草稿").await;
+    let turn = studio.finish(&room).await;
+    assert!(turn.error.is_empty());
+    assert_eq!(turn.consulted[0].status, BranchStatus::Completed);
+    assert_eq!(turn.answer, "未保存草稿");
+
+    // If reflection starts it will block waiting for the mock model.
+    timeout(
+        Duration::from_secs(5),
+        studio.host.dispatch(Request::Review {
+            room,
+            index: 0,
+            review: Review::Helpful,
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let state = studio.host.lock().unwrap();
+    let profile = &state.saved.learning["main"];
+    let summary = profile.summary();
+    let entry = &summary.entries[0];
+    assert!(entry.finished);
+    assert_eq!(entry.review, Some(Review::Helpful));
+    assert_eq!((entry.denied, entry.tool_errors), (1, 0));
+    assert!(!profile.approved_sample(&turn));
+    assert!(
+        state
+            .saved
+            .data
+            .desk("main", "m")
+            .unwrap()
+            .review_status
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn planning_keeps_leader_and_recruited_agents_read_only_even_with_write_grants() {
     let studio = Studio::new().await;
     studio

@@ -52,7 +52,7 @@ impl State {
             .saved
             .learning
             .get(&room.agent)
-            .is_some_and(|p| p.approved_sample(turn.experience));
+            .is_some_and(|p| p.approved_sample(turn));
         if !allowed || !reviewed {
             return Err("仅能提交本次开启后由此模型完成、无工具错误且已获好评的回答".into());
         }

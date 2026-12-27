@@ -416,7 +416,7 @@ impl Workspace {
                 .iter()
                 .all(|id| d.entries.iter().any(|e| e.reference() == *id));
             let eligible = if accepted {
-                profile.approved_sample(t.experience)
+                profile.approved_sample(t)
             } else {
                 !t.procedures.is_empty()
             };

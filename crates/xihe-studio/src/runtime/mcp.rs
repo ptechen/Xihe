@@ -330,10 +330,11 @@ impl Job {
         steps.tool_error |= result.failed();
         if let Some(task) = &mut self.learning {
             match result.state {
-                ToolState::Completed | ToolState::Failed => {
+                ToolState::Completed | ToolState::Failed | ToolState::Interrupted => {
                     task.record_tool(&call.name, !result.failed())
                 }
-                ToolState::Disconnected | ToolState::Interrupted | ToolState::Skipped => {}
+                // A blocked repeat never launched another branch.
+                ToolState::Disconnected | ToolState::Skipped => {}
                 _ => task.record_denial(),
             }
         }

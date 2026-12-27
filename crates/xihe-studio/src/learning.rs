@@ -122,9 +122,28 @@ impl Profile {
     }
 }
 
+trait ContributorOutcomes {
+    fn contributor_issues(&self) -> impl Iterator<Item = ToolState>;
+}
+
+impl ContributorOutcomes for Turn {
+    fn contributor_issues(&self) -> impl Iterator<Item = ToolState> {
+        // The terminal tool event already includes the approval outcome.
+        // Counting the approval separately would charge one refusal twice.
+        self.trace.iter().filter_map(|event| match event {
+            RunEvent::Tool {
+                branch: Some(_),
+                state,
+                ..
+            } if *state != ToolState::Completed => Some(*state),
+            _ => None,
+        })
+    }
+}
+
 pub(crate) trait DesktopLearning {
     fn paused(&self) -> bool;
-    fn approved_sample(&self, sequence: Option<u64>) -> bool;
+    fn approved_sample(&self, turn: &Turn) -> bool;
     fn begin(&mut self) -> Option<HostTask>;
     fn finish(&mut self, task: HostTask, turn: &mut Turn);
     fn review(&mut self, sequence: u64, review: Review) -> Result<()>;
@@ -137,9 +156,17 @@ impl DesktopLearning for Profile {
         self.paused
     }
 
-    fn approved_sample(&self, sequence: Option<u64>) -> bool {
+    fn approved_sample(&self, turn: &Turn) -> bool {
+        // Older profiles counted only the leader's calls. Check their saved
+        // branch evidence too before sending a turn for reflection or training.
         !self.paused
-            && sequence
+            && turn
+                .consulted
+                .iter()
+                .all(|b| b.status == BranchStatus::Completed)
+            && turn.contributor_issues().next().is_none()
+            && turn
+                .experience
                 .and_then(|id| self.memory.experience_by_sequence(id))
                 .is_some_and(|record| record.accepted_sample())
     }
@@ -148,7 +175,19 @@ impl DesktopLearning for Profile {
         (!self.paused).then(|| self.memory.begin_host_task())
     }
 
-    fn finish(&mut self, task: HostTask, turn: &mut Turn) {
+    fn finish(&mut self, mut task: HostTask, turn: &mut Turn) {
+        for state in turn.contributor_issues() {
+            match state {
+                ToolState::Failed | ToolState::Unknown => task.record_contributor_error(),
+                ToolState::Refused
+                | ToolState::Expired
+                | ToolState::Unavailable
+                | ToolState::Cancelled => task.record_denial(),
+                // Disconnections invalidate the whole sample before settlement.
+                // Contributors cannot delegate, so interruptions belong to the leader.
+                _ => {}
+            }
+        }
         let previous = self.strategy();
         if !self.paused
             && let Some(record) = self.memory.finish_host_task(task, turn.error.is_empty())
@@ -243,27 +282,61 @@ mod tests {
     use xihe_ecs_agent::agent_llm::{GenerationRequest, ToolDescriptor};
 
     #[test]
+    fn contributor_failures_exclude_new_and_legacy_samples() {
+        let mut profile = Profile::default();
+        let mut turn = Turn::default();
+        let mut task = profile.begin().unwrap();
+        task.record_tool("delegate_tasks", true);
+        profile.finish(task, &mut turn);
+        profile
+            .review(turn.experience.unwrap(), Review::Helpful)
+            .unwrap();
+        assert!(profile.approved_sample(&turn));
+        // Legacy profiles did not count errors in a contributor's trace.
+        turn.trace.push(RunEvent::Tool {
+            branch: Some(0),
+            name: "read".into(),
+            state: ToolState::Failed,
+            reused_approval: false,
+            issue: None,
+        });
+        assert!(!profile.approved_sample(&turn));
+        let mut task = profile.begin().unwrap();
+        task.record_tool("delegate_tasks", true);
+        profile.finish(task, &mut turn);
+        profile
+            .review(turn.experience.unwrap(), Review::Helpful)
+            .unwrap();
+        let summary = profile.summary();
+        let entry = &summary.entries[0];
+        assert_eq!((entry.tool_errors, entry.denied), (1, 0));
+        assert!(entry.tools.is_empty());
+        assert!(!profile.approved_sample(&turn));
+    }
+
+    #[test]
     fn approved_samples_require_feedback_and_active_learning() {
         let mut profile = Profile::default();
         let mut turn = Turn::default();
         let task = profile.begin().unwrap();
         profile.finish(task, &mut turn);
         let seq = turn.experience.unwrap();
-        assert!(!profile.approved_sample(Some(seq)));
+        assert!(!profile.approved_sample(&turn));
         profile.review(seq, Review::Helpful).unwrap();
-        assert!(profile.approved_sample(Some(seq)));
+        assert!(profile.approved_sample(&turn));
         profile.manage(LearningAction::Pause).unwrap();
-        assert!(!profile.approved_sample(Some(seq)));
+        assert!(!profile.approved_sample(&turn));
         profile.manage(LearningAction::Resume).unwrap();
         let mut denied = profile.begin().unwrap();
         denied.record_denial();
-        profile.finish(denied, &mut turn);
+        let mut refused = Turn::default();
+        profile.finish(denied, &mut refused);
         profile
-            .review(turn.experience.unwrap(), Review::Helpful)
+            .review(refused.experience.unwrap(), Review::Helpful)
             .unwrap();
-        assert!(!profile.approved_sample(turn.experience));
+        assert!(!profile.approved_sample(&refused));
         profile.manage(LearningAction::Clear).unwrap();
-        assert!(!profile.approved_sample(Some(seq)));
+        assert!(!profile.approved_sample(&turn));
     }
 
     #[test]
