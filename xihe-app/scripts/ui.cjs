@@ -593,7 +593,15 @@ async function run() {
         return { items, next_cursor: req.cursor ? null : "second", limited: false };
       };
     });
-    const bottom = () => p.locator("#market").evaluate((el) => el.scrollTop = el.scrollHeight);
+    const bottom = () => p.locator("#market").evaluate(async (el) => {
+      // Clicking Retry may have scrolled the footer all the way into view.
+      // Setting the same scrollTop again would not fire a pagination event.
+      if (el.scrollHeight - el.clientHeight - el.scrollTop <= 1) {
+        el.scrollTop = 0;
+        await new Promise(requestAnimationFrame);
+      }
+      el.scrollTop = el.scrollHeight;
+    });
     const top = () => p.locator("#market").evaluate((el) => el.scrollTop = 0);
     const calls = () => p.evaluate(() => window.marketRequests);
     await click("技能");
