@@ -17,8 +17,8 @@ impl Workspace {
                 return Self::extract_document(name, data).await;
             }
             Request::RoomPage { ids } => {
-                if ids.len() > 50 {
-                    return Err("每次最多读取 50 个会话".into());
+                if ids.len() > history::PAGE_SIZE {
+                    return Err(format!("每次最多读取 {} 个会话", history::PAGE_SIZE));
                 }
                 let s = self.lock()?;
                 return Ok(json!(self.page(&s.saved.data.rooms, &ids)?));

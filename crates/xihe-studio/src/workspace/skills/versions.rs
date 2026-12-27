@@ -44,6 +44,43 @@ impl SkillExport for Knowledge {
 }
 
 impl Workspace {
+    // Drop the staged directory on any failure, retaining it only after persistence.
+    fn commit_installation(
+        &self,
+        state: &mut State,
+        installation: Installation,
+        addon: Addon,
+    ) -> Result<()> {
+        let mut data = state.saved.data.configuration();
+        data.addons.push(addon);
+        self.commit_configuration(state, data)?;
+        installation.keep();
+        Ok(())
+    }
+
+    pub(in crate::workspace) async fn install_extension(
+        &self,
+        source: String,
+        plugin: bool,
+        trusted: bool,
+        icon: Option<String>,
+    ) -> Result<()> {
+        let mut installed = self.market.install(&source, plugin, trusted).await?;
+        if !source.starts_with("xihe:") && !std::path::Path::new(&source).is_absolute() {
+            installed.addon.info.icon = icon.as_deref().and_then(Market::icon_reference);
+        }
+        let mut s = self.lock()?;
+        if s.saved
+            .data
+            .addons
+            .iter()
+            .any(|a| a.info.source == source && a.info.plugin == plugin)
+        {
+            return Err("已安装此扩展".into());
+        }
+        let next = installed.addon.clone();
+        self.commit_installation(&mut s, installed, next)
+    }
     pub(in crate::workspace) async fn publish_skill(
         &self,
         agent: &str,
@@ -86,11 +123,7 @@ impl Workspace {
             next.previous = true;
             return self.change_default(&mut s, idx, next, Some(installation));
         }
-        let mut data = s.saved.data.configuration();
-        data.addons.push(next);
-        self.commit_configuration(&mut s, data)?;
-        installation.keep();
-        Ok(())
+        self.commit_installation(&mut s, installation, next)
     }
 
     pub(in crate::workspace) async fn refresh_addon(&self, id: &str) -> Result<()> {

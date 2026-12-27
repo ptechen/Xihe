@@ -7,7 +7,7 @@
 - [连接和串行执行](../crates/xihe-sqlite/src/connection/mod.rs)使用独立 Tokio 运行时，每个句柄固定一条 SQLx 连接。[有序队列](../crates/xihe-sqlite/src/worker.rs)在返回确认 future 前同步入队，队列上限为 1024。ECS 仅保留错误映射。
 - [具名操作](../crates/xihe-sqlite/src/repository.rs)在编译期固定绑定个数，常用查询返回具体类型。复杂领域对象由调用方从受限记录转换。事务可在业务层组合具名操作，原生连接、SQLx 事务和原始 SQL 执行器均为私有。
 - [迁移管理](../crates/xihe-sqlite/src/migration.rs)按模块记录版本与 SHA-256 摘要，校验列顺序、声明类型及主键。建表脚本与每次启动时的状态恢复单独保存。
-- [资料库转换](../crates/xihe-studio/src/workspace/history.rs)先备份完整旧资料，再在同目录临时库中核对配置、会话及轮次，最后通过不覆盖目标的原子安装切换。`.library-sqlite-v1` 防止删除新库后再次导入旧数据。原文件和旧历史表保留。
+- [资料库转换](../crates/xihe-studio/src/workspace/history/migration.rs)先备份完整旧资料，再在同目录临时库中核对配置、会话及轮次，最后通过不覆盖目标的原子安装切换。`.library-sqlite-v1` 防止删除新库后再次导入旧数据。原文件和旧历史表保留。
 - [资料库写入](../crates/xihe-sqlite/src/library/mod.rs)检查修订号，配置按实体比较，知识与计划按工作台分组。会话正文按轮保存。正常启动读取全部摘要、前 50 个会话和任务会话的正文。归档按需加载。首次转换和 v1 导出仍需读取全部正文。
 - [本地计时测试](../crates/xihe-sqlite/src/library/tests.rs)可用 `cargo test -p xihe-sqlite measure_library_operations -- --ignored --nocapture` 单独运行。统计同进程中重复打开、读取摘要、翻页、追加与模型变更的耗时，不包括桌面渲染和完整冷启动。
 
@@ -74,7 +74,7 @@ crates/xihe-sqlite/
 | 调用方与现有位置 | 迁入新 crate | 留在调用方 |
 | --- | --- | --- |
 | Studio · `workspace/{mod,history}.rs` | `library` 管理资料库和分页查询，`dispatch` 提供只读的旧 `history` 查询 | 旧 JSON 解码、业务字段转换、会话上下文与界面快照 |
-| Studio · `workspace/{mail,remote,vault,jobs,conditions,automation,channels}.rs`、`workspace/devices/mod.rs` | `dispatch` 管理 `dispatch.sqlite` 的消息去重、队列、回执、游标、授权及凭据索引 | 渠道协议、审批决策、发送动作、系统凭据库调用和设备联动 |
+| Studio · `workspace/{mail,remote}/mod.rs`、`workspace/{vault,jobs,conditions,automation,channels}.rs`、`workspace/devices/mod.rs` | `dispatch` 管理 `dispatch.sqlite` 的消息去重、队列、回执、游标、授权及凭据索引 | 渠道协议、审批决策、发送动作、系统凭据库调用和设备联动 |
 | Studio · `workspace/maintenance.rs` | `maintenance` 与 `desk` 负责数据库导出、只读校验、恢复时的状态更新 | 工作空间锁、目录复制、备份清单、恢复策略和目录切换 |
 | P2P · `runtime/ledger.rs` | `devices` 管理 `devices.sqlite` 的设置、设备、路由、待投递记录和变更计数 | 设备密钥、身份核对、配对、签名、协议校验和网络状态机 |
 | ECS · `agent/react/snapshot/{mod,storage}.rs` | `checkpoint` 读写快照和副作用标记 | 编解码、保护与验证、World 恢复、内存索引更新 |
@@ -124,7 +124,7 @@ SQLx 负责异步数据库 I/O。[同步入队](../crates/xihe-sqlite/src/worker
 
 ### 4.2 不能丢失的行为
 
-- **启动恢复与建表分开。** [看板恢复脚本](../crates/xihe-sqlite/migrations/desk/recover.sql)负责恢复任务和清理验收资料。[消息库](../crates/xihe-studio/src/workspace/mail.rs)也在打开时修正中断状态。建表按版本执行，恢复在取得所有权后每次启动执行一次，连接池新建连接不得再次运行恢复流程。
+- **启动恢复与建表分开。** [看板恢复脚本](../crates/xihe-sqlite/migrations/desk/recover.sql)负责恢复任务和清理验收资料。[消息库](../crates/xihe-studio/src/workspace/mail/mod.rs)也在打开时修正中断状态。建表按版本执行，恢复在取得所有权后每次启动执行一次，连接池新建连接不得再次运行恢复流程。
 - **检查点保留原有验证顺序。** [本地快照](../crates/xihe-ecs-agent/src/agent/react/snapshot/storage.rs)覆盖前必须验证已有受保护内容。可向存储操作传入仅接收旧字节的同步校验函数，校验、替换与标记清理在同一事务执行。密钥及编解码留在 ECS。校验失败时保留原快照和标记。
 - **跨数据库操作显式恢复。** 使用稳定的操作 ID。在 `library.sqlite` 中与业务结果一同记录待投递意图，转交 `dispatch.sqlite` 时按该 ID 去重，再确认转交。进程中断后只补未确认的内部转交。外部发送结果未知时沿用原有对账策略。文件变更继续采用暂存、提交、失败恢复。每个数据库事务只保证本库内的原子性。
 - **业务状态与提交结果一致。** 应用按工作空间或会话修订号校验写入，提交成功后发布缓存、修订号和 UI 通知。写入失败时回滚临时变更并保留错误提示。网络发送、模型调用及等待用户操作均在事务外完成。
