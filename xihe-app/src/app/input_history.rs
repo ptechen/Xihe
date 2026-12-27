@@ -24,6 +24,7 @@ impl BrowseHistory for Ui {
             || event.meta_key()
             || self.menu.get_untracked() != Menu::Closed
             || self.pending.get_untracked()
+            || untrack(|| self.sending())
         {
             return;
         }
@@ -34,7 +35,7 @@ impl BrowseHistory for Ui {
         if input.selection_end().ok().flatten() != Some(caret) {
             return;
         }
-        let id = self.room.get_untracked();
+        let id = self.session.room.get_untracked();
         let state = self.state.read_untracked();
         let Some(room) = state.data.rooms.iter().find(|room| room.id == id) else {
             return;
@@ -42,20 +43,21 @@ impl BrowseHistory for Ui {
         if state.archived.contains(&id) {
             return;
         }
-        let live = self.live.read_untracked();
+        let live = self.session.live.read_untracked();
         let current = live.as_ref().filter(|_| state.busy.contains(&id));
-        let next = self.history.write_value().step(
+        let next = self.composer.history.write_value().step(
             direction,
             &room.turns,
             current,
-            &self.draft.read_untracked(),
+            &self.composer.text.read_untracked(),
             caret,
         );
         if let Some((value, position)) = next {
             event.prevent_default();
             input.set_value(&value);
             let _ = input.set_selection_range(position, position);
-            self.draft.set(value);
+            self.edited();
+            self.composer.text.set(value);
         }
     }
 }

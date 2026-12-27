@@ -74,9 +74,11 @@ pub(super) fn memory(ui: Ui, search: RwSignal<String>, connected: bool) -> impl 
 pub(super) fn review(ui: Ui, search: RwSignal<String>) -> impl IntoView {
     let d = ui.board();
     let learn = d.learn;
-    let paused = ui
-        .state
-        .with(|s| s.learning.get(&ui.agent.get()).is_some_and(|p| p.paused));
+    let paused = ui.state.with(|s| {
+        s.learning
+            .get(&ui.session.agent.get())
+            .is_some_and(|p| p.paused)
+    });
     view! {
         <div class="desk-line">
             <div><h3>{icon("brain")}{tr(TextKey::FeedbackReview)}</h3>

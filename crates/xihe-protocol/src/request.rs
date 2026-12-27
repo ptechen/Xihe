@@ -115,6 +115,18 @@ pub enum Request {
         chat: String,
     },
 
+    /// Project snapshot responses onto the focused room, keeping other rooms as headers.
+    View {
+        room: String,
+        #[serde(default)]
+        runtime: String,
+        request: Box<Request>,
+    },
+    /// Bounded long poll. Returns promptly on a changed frame or completion.
+    Observe {
+        room: String,
+        since: Option<String>,
+    },
     Load,
     Changes {
         revision: u64,

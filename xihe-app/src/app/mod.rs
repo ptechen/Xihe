@@ -13,9 +13,11 @@ mod learning;
 mod market;
 mod modes;
 mod navigation;
+mod services;
 mod shell;
 mod sidebar;
 mod skills;
+mod state;
 mod trajectory;
 mod updater;
 mod video;
@@ -40,27 +42,13 @@ use leptos::{prelude::*, task::spawn_local};
 use market::Market;
 use navigation::{Navigate, Route};
 use serde::{Serialize, de::DeserializeOwned};
+use services::{Channel, Observe, SyncWorkspace, call, invoke};
 use shell::{Appearance, Header};
 use sidebar::Sidebar;
 use skills::AgentExtensions;
+use state::{Compose, SelectSession};
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(catch,js_namespace=["window","__TAURI__","core"])]
-    async fn invoke(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
-}
-
-async fn call<T: DeserializeOwned>(request: Request) -> Result<T, String> {
-    let args = serde_json::json!({"request":request})
-        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .map_err(|e| e.to_string())?;
-    let value = invoke("dispatch", args).await.map_err(|e| {
-        e.as_string()
-            .unwrap_or(tr(TextKey::DesktopAppRequired).into())
-    })?;
-    serde_wasm_bindgen::from_value(value).map_err(|e| e.to_string())
-}
 #[derive(Clone, PartialEq, Default)]
 enum Edit {
     #[default]
@@ -107,43 +95,25 @@ enum Menu {
 #[derive(Clone, Copy)]
 struct Ui {
     video: xihe_video_ui::Session,
+    video_guard: video::RestartGuard,
+    composer: state::Composer,
+    session: state::Session,
+    subscriptions: services::Subscriptions,
     menu: RwSignal<Menu>,
     section_links: NodeRef<leptos::html::Div>,
     files: documents::Files,
     compact: RwSignal<bool>,
     searching: RwSignal<bool>,
     state: RwSignal<Snapshot>,
+    previous_runtimes: StoredValue<std::collections::BTreeSet<String>>,
     page: RwSignal<Route>,
     dialog: RwSignal<Edit>,
-    agent: RwSignal<String>,
-    room: RwSignal<String>,
-    mode: RwSignal<Option<PermissionMode>>,
-    draft: RwSignal<String>,
-    history: StoredValue<input_history::History>,
-    image: RwSignal<String>,
     hook_info: RwSignal<String>,
     error: RwSignal<String>,
     mobile: RwSignal<bool>,
     pending: RwSignal<bool>,
-    live: RwSignal<Option<Turn>>,
 }
 impl Ui {
-    fn current(self) -> Agent {
-        let id = self.agent.get();
-        self.state.with(|s| {
-            s.data
-                .agents
-                .iter()
-                .find(|a| a.id == id)
-                .cloned()
-                .unwrap_or_default()
-        })
-    }
-    fn model(self) -> Option<Model> {
-        let id = self.current().model;
-        self.state
-            .with(|s| s.data.models.iter().find(|m| m.id == id).cloned())
-    }
     fn remember_button(self, id: String) -> impl IntoView + use<> {
         let remembered = self.state.with(|s| s.remembered.contains(&id));
         self.state.with(|s|s.desktop).then(||view!{
@@ -160,159 +130,6 @@ impl Ui {
         self.error.set(String::new());
         self.dialog.set(e);
     }
-    fn hydrate(self, id: String) {
-        if !self.state.with_untracked(|s| s.archived.contains(&id)) {
-            return;
-        }
-        let revision = self.state.with_untracked(|s| s.revision);
-        spawn_local(async move {
-            match call::<Vec<Room>>(Request::RoomPage { ids: vec![id] }).await {
-                Ok(rooms) => self.state.update(|s| {
-                    if s.revision != revision {
-                        return;
-                    }
-                    for room in rooms {
-                        if let Some(r) = s.data.rooms.iter_mut().find(|r| r.id == room.id) {
-                            s.archived.retain(|id| *id != room.id);
-                            *r = room;
-                        }
-                    }
-                }),
-                Err(e) => self.error.set(e),
-            }
-        });
-    }
-    fn set_room(self, id: String, live: Option<Turn>) {
-        self.room.set(id);
-        self.live.set(live);
-        self.history.set_value(Default::default());
-    }
-    fn open(self, id: String, agent: String) {
-        self.searching.set(false);
-        self.hydrate(id.clone());
-        self.agent.set(agent);
-        if self.state.with_untracked(|s| s.busy.contains(&id)) {
-            self.watch(id.clone());
-        }
-        self.mode.set(None);
-        self.set_room(id, None);
-        self.draft.set(String::new());
-        self.image.set(String::new());
-        self.goto(Route::Chat);
-        scroll();
-    }
-    fn refresh(self, s: Snapshot) {
-        if !s
-            .data
-            .agents
-            .iter()
-            .any(|a| a.id == self.agent.get_untracked())
-            && let Some(a) = s.data.agents.first()
-        {
-            self.agent.set(a.id.clone())
-        }
-        if !self.room.with_untracked(String::is_empty)
-            && !s
-                .data
-                .rooms
-                .iter()
-                .any(|r| r.id == self.room.get_untracked())
-        {
-            self.mode.set(None);
-            self.set_room(String::new(), None);
-        }
-        self.files.prune(&s.data.agents);
-        self.state.set(s);
-        self.hydrate(self.room.get_untracked());
-    }
-    fn apply(self, r: Request) {
-        if self.pending.get_untracked() {
-            return;
-        }
-        self.pending.set(true);
-        self.error.set(String::new());
-        spawn_local(async move {
-            let scheduling = matches!(
-                &r,
-                Request::Desk {
-                    action: DeskAction::Schedule { .. },
-                    ..
-                }
-            );
-            let next = match &r {
-                Request::Learning { agent, .. } if self.page.get_untracked() != Route::Learning => {
-                    Edit::Learning(agent.clone())
-                }
-                Request::Evolution {
-                    action: EvolutionAction::Capture { .. },
-                    ..
-                } => Edit::Closed,
-                Request::Evolution { model, .. } => Edit::Evolution(model.clone()),
-                _ => Edit::Closed,
-            };
-            match call::<Snapshot>(r).await {
-                Ok(data) => {
-                    if let Edit::Evolution(id) = &next
-                        && data.evolution.get(id).is_some_and(|s| s.running)
-                    {
-                        self.poll_training(id.clone());
-                    }
-                    self.refresh(data);
-                    self.edit(next);
-                    if scheduling && self.page.get_untracked().section() == Route::Overview {
-                        self.goto(Route::Plans);
-                    }
-                }
-                Err(e) => self.error.set(e),
-            }
-            self.pending.set(false);
-        });
-    }
-    fn watch(self, id: String) {
-        spawn_local(async move {
-            loop {
-                TimeoutFuture::new(220).await;
-                let result = call::<Option<Turn>>(Request::Status { room: id.clone() }).await;
-                match result {
-                    Ok(Some(t)) => {
-                        if self.room.get_untracked() == id
-                            && self.live.get_untracked().as_ref() != Some(&t)
-                        {
-                            self.live.set(Some(t));
-                            scroll();
-                        }
-                    }
-                    Ok(None) => {
-                        if let Ok(s) = call::<Snapshot>(Request::Load).await {
-                            self.refresh(s)
-                        }
-                        if self.room.get_untracked() == id {
-                            self.live.set(None);
-                            scroll();
-                        }
-                        return;
-                    }
-                    Err(e) => {
-                        self.error.set(e);
-                        return;
-                    }
-                }
-            }
-        });
-    }
-    fn choose(self, agent: String) {
-        self.menu.set(Menu::Closed);
-        if self.agent.get_untracked() == agent {
-            return;
-        }
-        if self.page.get_untracked() == Route::Chat {
-            self.open(String::new(), agent)
-        } else {
-            self.agent.set(agent);
-            self.mode.set(None);
-            self.set_room(String::new(), None)
-        }
-    }
 }
 fn reveal(id: &str) {
     if let Some(element) = document().get_element_by_id(id) {
@@ -322,22 +139,16 @@ fn reveal(id: &str) {
     }
 }
 
-fn scroll() {
-    spawn_local(async {
-        TimeoutFuture::new(16).await;
-        if let Some(el) = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|doc| doc.get_element_by_id("messages"))
-        {
-            el.set_scroll_top(el.scroll_height())
-        }
-    })
-}
 impl Ui {
     fn new() -> Self {
         Self {
             video: xihe_video_ui::Session::new(),
+            video_guard: Default::default(),
+            composer: Default::default(),
+            session: Default::default(),
+            subscriptions: Default::default(),
             state: RwSignal::new(Snapshot::default()),
+            previous_runtimes: Default::default(),
             page: RwSignal::new(Route::Chat),
             dialog: RwSignal::new(Edit::Closed),
             menu: RwSignal::new(Menu::Closed),
@@ -345,17 +156,10 @@ impl Ui {
             files: documents::Files::new(),
             compact: RwSignal::new(false),
             searching: RwSignal::new(false),
-            room: RwSignal::new(String::new()),
-            agent: RwSignal::new("main".into()),
-            image: RwSignal::new(String::new()),
             hook_info: RwSignal::new(String::new()),
-            mode: RwSignal::new(None),
-            draft: RwSignal::new(String::new()),
-            history: StoredValue::new(input_history::History::default()),
             mobile: RwSignal::new(false),
             error: RwSignal::new(String::new()),
             pending: RwSignal::new(false),
-            live: RwSignal::new(None),
         }
     }
 }
@@ -403,7 +207,7 @@ pub fn App() -> impl IntoView {
                 }
                 "n" => {
                     ev.prevent_default();
-                    ui.open(String::new(), ui.agent.get_untracked());
+                    ui.open(String::new(), ui.session.agent.get_untracked());
                 }
                 "k" => {
                     ev.prevent_default();
@@ -447,7 +251,7 @@ pub fn App() -> impl IntoView {
                 Language::track();
                 match page {
                     Route::Chat=>view!{<Chat ui/>}.into_any(),
-                    Route::Video=>xihe_video_ui::workspace(ui,ui.video,Language::current()==Language::English).into_any(),
+                    Route::Video=>video::workspace(ui).into_any(),
                     Route::Devices=>view!{<devices::DevicesPage ui/>}.into_any(),
                     Route::Market=>view!{<Market ui/>}.into_any(),
                     Route::Agents|Route::Models=>view!{<Manage ui/>}.into_any(),

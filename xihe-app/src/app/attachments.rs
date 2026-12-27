@@ -39,15 +39,15 @@ pub(super) fn speak(text: String) -> impl IntoView {
 }
 
 pub(super) fn preview(ui: Ui) -> impl IntoView {
-    view! {<Show when=move||!ui.image.get().is_empty()><div class="attachment">
-        <img width="64" src=move||ui.image.get() alt=tr(TextKey::ToolImage)/>
+    view! {<Show when=move||!ui.composer.image.get().is_empty()><div class="attachment">
+        <img width="64" src=move||ui.composer.image.get() alt=tr(TextKey::ToolImage)/>
         <small>{tr(TextKey::ImageScope)}</small>
-        <button on:click=move|_|ui.image.set(String::new())>"×"</button></div>
+        <button on:click=move|_|{ui.edited();ui.composer.image.set(String::new())}>"×"</button></div>
     </Show>}
 }
 
 pub(super) fn attach_file(ui: Ui) -> impl IntoView {
-    let attach = move |e| select_files(ui, ui.draft, e, true);
+    let attach = move |e| select_files(ui, ui.composer.text, e, true);
     view! {
         <label class="attach" title=tr(TextKey::AttachmentLimit)>
             {icon("plus")}
@@ -60,8 +60,8 @@ pub(super) fn dictation(ui: Ui) -> impl IntoView {
     let listening = RwSignal::new(false);
     let scope = move || {
         (
-            ui.room.get_untracked(),
-            ui.agent.get_untracked(),
+            ui.session.room.get_untracked(),
+            ui.session.agent.get_untracked(),
             ui.current().model,
         )
     };
@@ -73,7 +73,7 @@ pub(super) fn dictation(ui: Ui) -> impl IntoView {
                 let result=dictate().await.ok().and_then(|v|v.as_string());
                 listening.try_set(false);
                 if scope()!=here{return}
-                if let Some(words)=result{ui.draft.update(|v|v.push_str(&words))}else{ui.error.set(tr(TextKey::VoiceUnavailable).into())}
+                if let Some(words)=result{ui.edited();ui.composer.text.update(|v|v.push_str(&words))}else{ui.error.set(tr(TextKey::VoiceUnavailable).into())}
             })
         }>{icon("audio")}<span>{move||if listening.get(){"…"}else{tr(TextKey::Dictation)}}</span></button>
     }
@@ -94,8 +94,8 @@ fn select_files(ui: Ui, target: RwSignal<String>, e: web_sys::Event, chat: bool)
     input.set_value("");
     let scope = move || {
         (
-            ui.room.get_untracked(),
-            ui.agent.get_untracked(),
+            ui.session.room.get_untracked(),
+            ui.session.agent.get_untracked(),
             ui.current().model,
         )
     };
@@ -143,8 +143,11 @@ fn select_files(ui: Ui, target: RwSignal<String>, e: web_sys::Event, chat: bool)
             if size + text.len() > 64000 {
                 return issue();
             }
+            if chat {
+                ui.edited();
+            }
             if let Some(value) = image {
-                ui.image.set(value)
+                ui.composer.image.set(value)
             }
             target.update(|v| v.push_str(&text));
         }

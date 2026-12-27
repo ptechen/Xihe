@@ -6,6 +6,7 @@ mod delegation;
 mod generation;
 mod mcp;
 mod model;
+mod progress;
 mod provider;
 mod schema;
 mod team;
@@ -48,6 +49,7 @@ fn check_finish(reason: Option<FinishReason>, has_calls: bool) -> Result<()> {
 
 type BranchStops = Arc<Mutex<std::collections::HashMap<String, oneshot::Sender<()>>>>;
 pub(crate) struct Session {
+    baseline: progress::Baseline,
     branches: BranchStops,
     gate: Arc<approval::Gate>,
     progress: Arc<Mutex<Turn>>,
@@ -120,6 +122,7 @@ impl Session {
         }));
         (
             Self {
+                baseline: Default::default(),
                 branches: branches.clone(),
                 gate: gate.clone(),
                 progress: progress.clone(),

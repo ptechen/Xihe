@@ -7,7 +7,44 @@ use super::*;
 impl Workspace {
     /// Handle a trusted local request. Remote payloads must go through their own authorization paths.
     pub async fn dispatch(self: &Arc<Self>, request: Request) -> Result<Value> {
+        let (request, focus) = match request {
+            Request::View {
+                request,
+                room,
+                runtime,
+            } => {
+                let request = match *request {
+                    Request::Devices { .. } => {
+                        return Err("不支持嵌套工作台操作".into());
+                    }
+                    Request::Changes { .. } if !runtime.is_empty() && runtime != self.runtime => {
+                        Request::Load
+                    }
+                    request => request,
+                };
+                (request, Some(room))
+            }
+            request => (request, None),
+        };
         match request {
+            Request::View { .. } => return Err("不支持嵌套工作台操作".into()),
+            Request::Observe { room, since } => {
+                let mut remaining = 10;
+                loop {
+                    let update = {
+                        let mut state = self.lock()?;
+                        state
+                            .running
+                            .get_mut(&room)
+                            .map_or(Progress::Done, |session| session.observe(since.as_deref()))
+                    };
+                    if update != Progress::Idle || remaining == 0 {
+                        return Ok(json!(update));
+                    }
+                    remaining -= 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                }
+            }
             Request::OpenArtifact { room, id } => {
                 return self.artifact_url(room, id).await.map(Value::String);
             }
@@ -31,8 +68,8 @@ impl Workspace {
                 if ids.len() > history::PAGE_SIZE {
                     return Err(format!("每次最多读取 {} 个会话", history::PAGE_SIZE));
                 }
-                let s = self.lock()?;
-                return Ok(json!(self.page(&s.saved.data.rooms, &ids)?));
+                let rooms = self.page(&self.lock()?.saved.data.rooms, &ids)?;
+                return Ok(json!(rooms));
             }
             Request::SearchRooms { query } => {
                 return Ok(json!(
@@ -284,6 +321,6 @@ impl Workspace {
             | Request::Learning { .. }
             | Request::Delete { .. }) => self.change(change)?,
         }
-        self.snapshot()
+        self.snapshot_for(focus.as_deref())
     }
 }

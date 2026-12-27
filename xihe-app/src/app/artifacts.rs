@@ -27,7 +27,7 @@ pub(super) fn card(ui: Ui, item: &Artifact) -> impl IntoView + use<> {
     let error = RwSignal::new(String::new());
     let open = move |_| {
         let id = id.clone();
-        let room = ui.room.get_untracked();
+        let room = ui.session.room.get_untracked();
         pending.set(true);
         error.set(String::new());
         spawn_local(async move {

@@ -110,6 +110,8 @@ impl Drop for WorkspaceLock {
 
 /// Single writer and scheduler for a studio directory.
 pub struct Workspace {
+    runtime: String,
+    metrics: Mutex<Option<(u64, Vec<SkillStats>)>>,
     streams: tokio::sync::OnceCell<crate::artifacts::Streams>,
     vault: Box<dyn Vault>,
     root: PathBuf,
@@ -270,6 +272,8 @@ impl Workspace {
             .transfer_deliveries(&db)
             .map_err(|e| e.to_string())?;
         let workspace = Self {
+            runtime: Uuid::new_v4().to_string(),
+            metrics: Mutex::default(),
             streams: Default::default(),
             vault: Box::new(vault),
             library: Mutex::new(library),
@@ -311,13 +315,31 @@ impl Workspace {
         }
     }
 
+    #[cfg(test)]
     fn snapshot(&self) -> Result<Value> {
+        self.snapshot_for(None)
+    }
+
+    fn snapshot_for(&self, focus: Option<&str>) -> Result<Value> {
         let s = self.skill_state()?;
         let revision = self.version();
-        let (data, archived) = self.visible(&s.saved.data)?;
+        let learning: HashMap<_, _> = s
+            .saved
+            .learning
+            .iter()
+            .map(|(id, p)| (id.clone(), p.summary()))
+            .collect();
+        let digests = if focus.is_some() {
+            s.saved.data.digests(&learning)
+        } else {
+            Default::default()
+        };
+        let (data, archived) = self.visible(&s.saved.data, focus)?;
         let (grants, deliveries) = self.mail_snapshot()?;
         let pending_mail = self.mail()?.pending_events([])?;
-        Ok(json!(Snapshot {
+        let snapshot = Snapshot {
+            runtime: self.runtime.clone(),
+            digests,
             pending_mail,
             grants,
             deliveries,
@@ -363,12 +385,9 @@ impl Workspace {
                 .iter()
                 .map(|(id, w)| (id.clone(), w.status()))
                 .collect(),
-            learning: s
-                .saved
-                .learning
-                .iter()
-                .map(|(id, p)| (id.clone(), p.summary()))
-                .collect(),
-        }))
+            learning,
+        };
+        drop(s);
+        Ok(json!(snapshot))
     }
 }

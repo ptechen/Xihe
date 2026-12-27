@@ -199,7 +199,7 @@ fn agent_form(ui: Ui, a: Agent) -> impl IntoView {
     let english = RwSignal::new(a.english_name);
     let main = a.id == "main";
     let id = a.id;
-    let editing_current = !id.is_empty() && id == ui.agent.get_untracked();
+    let editing_current = !id.is_empty() && id == ui.session.agent.get_untracked();
     let initial = a.model.clone();
     let models = ui.state.get_untracked().data.models;
     let model = RwSignal::new(if a.model.is_empty() {

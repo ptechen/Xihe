@@ -86,7 +86,7 @@ fn automation(ui: Ui) -> impl IntoView {
             if enabled&&!window().confirm_with_message(tr(TextKey::HookWarning)).unwrap_or(false){return}
             let a=ui.current();spawn_local(async move{
                 match call::<Option<String>>(Request::Hook{agent:a.id,model:a.model,enabled}).await{
-                    Ok(v)=>{info.set(v.unwrap_or_default());if let Ok(s)=call::<Snapshot>(Request::Load).await{ui.state.set(s)}},
+                    Ok(v)=>{info.set(v.unwrap_or_default());match ui.fetch::<Snapshot>(Request::Load).await{Ok(s)=>ui.refresh(s),Err(e)=>ui.error.set(e)}},
                     Err(e)=>ui.error.set(e)
                 }
             })

@@ -27,19 +27,17 @@ impl Link {
                 .data
                 .rooms
                 .iter()
-                .filter(|r| r.agent == a.id)
-                .map(|r| {
-                    (
-                        r.title.clone(),
-                        r.turns
-                            .iter()
-                            .filter(|t| t.error.is_empty() && t.model == a.model)
-                            .map(|t| format!("{}\n{}", t.question, t.answer))
-                            .collect::<Vec<_>>()
-                            .join("\n\n"),
-                    )
+                .filter(|r| {
+                    r.agent == a.id
+                        && (s
+                            .digests
+                            .get(&r.id)
+                            .is_some_and(|d| d.shareable.contains(&a.model))
+                            || r.turns
+                                .iter()
+                                .any(|t| t.error.is_empty() && t.model == a.model))
                 })
-                .filter(|(_, text)| !text.is_empty())
+                .map(|r| (r.title.clone(), r.id.clone()))
                 .collect(),
             Kind::Memory | Kind::Skill => s
                 .data
@@ -57,6 +55,57 @@ impl Link {
                 .unwrap_or_default(),
             _ => Vec::new(),
         })
+    }
+
+    fn load_chat(
+        self,
+        id: String,
+        reading: RwSignal<bool>,
+        title: RwSignal<String>,
+        text: RwSignal<String>,
+    ) {
+        let agent = self.ui.current();
+        let version = self
+            .ui
+            .state
+            .with_untracked(|s| (s.runtime.clone(), s.revision));
+        let original = (title.get_untracked(), text.get_untracked());
+        reading.set(true);
+        spawn_local(async move {
+            let page = call::<Vec<Room>>(Request::RoomPage {
+                ids: vec![id.clone()],
+            })
+            .await;
+            if reading.try_set(false).is_some()
+                || self.ui.current() != agent
+                || self
+                    .ui
+                    .state
+                    .with_untracked(|s| s.runtime != version.0 || s.revision != version.1)
+                || original != (title.get_untracked(), text.get_untracked())
+            {
+                return;
+            }
+            match page {
+                Ok(rooms) => {
+                    if let Some(room) = rooms
+                        .into_iter()
+                        .find(|r| r.id == id && r.agent == agent.id)
+                    {
+                        let body = room
+                            .turns
+                            .iter()
+                            .filter(|t| t.error.is_empty() && t.model == agent.model)
+                            .map(|t| format!("{}\n{}", t.question, t.answer))
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        title.set(room.title);
+                        text.set(body);
+                    }
+                }
+                Err(e) => self.ui.error.set(e),
+            }
+        });
     }
 
     pub(super) fn composer(self) -> impl IntoView {
@@ -156,10 +205,14 @@ impl Link {
                 </Show>
                 <small>{move||tr(if mode.get()==Kind::Review{MeshRemote}else{MeshHint})}</small>
                 <Show when=move||!sources.with(Vec::is_empty)>
-                  <select aria-label=tr(MeshPick) on:change=move|e|{
+                  <select disabled=move||reading.get() aria-label=tr(MeshPick) on:change=move|e|{
                       let input=event_target::<web_sys::HtmlSelectElement>(&e);
                       if let Ok(idx)=input.value().parse::<usize>() && let Some((label,body))=sources.get_untracked().get(idx){
-                          title.set(label.clone());text.set(body.clone());
+                          if mode.get_untracked()==Kind::Chat {
+                              self.load_chat(body.clone(),reading,title,text);
+                          }else{
+                              title.set(label.clone());text.set(body.clone());
+                          }
                       }
                       input.set_value("");
                   }>

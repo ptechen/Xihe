@@ -14,6 +14,8 @@ mod conversation;
 pub use conversation::*;
 mod skill;
 pub use skill::*;
+mod view;
+pub use view::*;
 mod workspace;
 pub use workspace::*;
 mod learning;

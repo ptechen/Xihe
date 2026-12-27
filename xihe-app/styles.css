@@ -331,6 +331,7 @@ aside {
   flex-wrap:wrap;
   overflow:hidden;
 }
+.room-link.draft .cut::before {content:"";display:inline-block;width:6px;height:6px;margin:0 7px 2px 0;border-radius:50%;background:var(--grad)}
 .room-link .cut,.room-link small {line-height:34px}
 .room-link i + .cut {max-width:calc(100% - 22px)}
 .room-link i svg,.room-actions svg {width:15px;height:15px}
@@ -1495,18 +1496,25 @@ button:disabled.send:hover {
   display: none;
 }
 .chat:not(.empty) {
+  position: relative;
   display: flex;
   align-items: center;
   flex-direction: column;
   overflow: hidden;
 }
 #messages {
+  overflow-anchor: none;
   flex: 1;
   overflow: auto;
   width: 100%;
   min-height: 0;
   scroll-padding: 20px;
 }
+.older-messages,.latest-message {display:flex;align-items:center;gap:6px;margin:0 auto 12px;color:var(--sub);font-size:13px}
+/* Keep the jump button just above the dock as attachments change its height. */
+.latest-message {position:relative;flex:none;height:32px;margin:-38px auto 6px;z-index:2;background:var(--elev);border:1px solid var(--b2);border-radius:18px;padding:6px 12px;box-shadow:0 2px 8px #0002}
+.older-messages:hover,.latest-message:hover,.sync-issue button {color:var(--lit)}
+.sync-issue {display:flex;justify-content:space-between;gap:8px;align-items:center}
 .measure {
   width: min(744px, calc(100% - 90px));
   padding: 25px 3px 0;

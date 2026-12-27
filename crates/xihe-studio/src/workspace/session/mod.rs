@@ -309,6 +309,7 @@ impl StartConversation for Workspace {
             s.bootstrapping.insert(agent.clone());
         }
         s.running.insert(room.clone(), session);
+        self.changed();
         let turn = ActiveTurn {
             host: self.clone(),
             id: room.clone(),

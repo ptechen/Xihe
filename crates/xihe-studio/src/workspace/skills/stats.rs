@@ -9,6 +9,12 @@ pub(in crate::workspace) trait SkillMetrics {
 
 impl SkillMetrics for Workspace {
     fn skill_stats(&self) -> Result<Vec<SkillStats>> {
+        let revision = self.version();
+        if let Some((cached, stats)) = self.metrics.lock().map_err(|e| e.to_string())?.as_ref()
+            && *cached == revision
+        {
+            return Ok(stats.clone());
+        }
         let mut groups = BTreeMap::new();
         let usage = self.library()?.skill_usage()?;
         for (agent, fields) in usage {
@@ -37,7 +43,7 @@ impl SkillMetrics for Workspace {
                 }
             }
         }
-        Ok(groups
+        let stats = groups
             .into_iter()
             .map(|((agent, model, name, version), counts)| SkillStats {
                 agent,
@@ -46,6 +52,8 @@ impl SkillMetrics for Workspace {
                 version,
                 counts,
             })
-            .collect())
+            .collect::<Vec<_>>();
+        *self.metrics.lock().map_err(|e| e.to_string())? = Some((revision, stats.clone()));
+        Ok(stats)
     }
 }

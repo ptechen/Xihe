@@ -131,6 +131,8 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::FallbackHint => {
             "纯文本请求临时失败时，只将本次问题发到备用模型，不含历史或记忆，可能额外计费。"
         }
+        TextKey::OlderMessages => "加载更早消息",
+        TextKey::LatestMessage => "回到最新消息",
         TextKey::OlderRooms => "加载更多会话",
         TextKey::CronMode => "每周或自定义 Cron",
         TextKey::ZoneName => "时区（留空使用本机时区）",
@@ -282,7 +284,9 @@ pub(super) fn text(key: TextKey) -> &'static str {
         TextKey::AppUpdateAvailable => "发现新版本",
         TextKey::AppUpdateCheckFailed => "暂时无法检查更新，请确认网络连接或稍后重试。",
         TextKey::AppUpdatePackagedOnly => "请使用正式安装包进行更新。",
-        TextKey::AppUpdateDrafts => "重启会丢失草稿。请先保存文档，发送或清空聊天输入框中的内容。",
+        TextKey::AppUpdateDrafts => {
+            "重启会丢失草稿。请先保存文档和视频工程，并发送或清空各会话的草稿和附件。"
+        }
         TextKey::AppUpdateBackground => "请先到「任务中心 → 任务看板」关闭后台运行，再安装更新。",
         TextKey::AppUpdateBusy => "请等待对话或模型训练完成，再安装更新。",
         TextKey::AppUpdateNotice => {

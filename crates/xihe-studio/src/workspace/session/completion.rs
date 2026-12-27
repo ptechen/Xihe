@@ -149,6 +149,7 @@ impl ActiveTurn {
                 }
             }
             s.running.remove(&id);
+            host.changed();
         }
         if let Some((channel, text)) = send {
             let event = if let Origin::Incoming(_, _, event) = &origin {

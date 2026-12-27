@@ -68,13 +68,16 @@ jobs:
           export XIHE_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
           export XIHE_TEST_WORKER="$PWD/target/release/xihe-app"
           python3 -B scripts/bench_runtime.py "$XIHE_TEST_WORKER" --runs 1
+          python3 -B scripts/bench_history.py "$XIHE_TEST_WORKER" --dist dist
           python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
           python3 -B scripts/remote_jobs.py "$XIHE_TEST_WORKER"
           python3 -B scripts/studio_flows.py "$XIHE_TEST_WORKER"
           # Keep the system browser for browser-tool tests and use the matched shell for UI tests.
           node "$NODE_PATH/playwright/cli.js" install chromium-headless-shell
           env -u XIHE_CHROME node scripts/ui.cjs
+          env -u XIHE_CHROME XIHE_CHAT_ONLY=1 node scripts/ui.cjs
           env -u XIHE_CHROME XIHE_DEVICES_ONLY=1 node scripts/ui.cjs
+          env -u XIHE_CHROME XIHE_VIDEO_ONLY=1 node scripts/ui.cjs
           cargo test --locked --manifest-path ../Cargo.toml -p xihe-extensions --lib browser_recipe -- --ignored
           cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib chat_board_flow -- --ignored
   studio-native:

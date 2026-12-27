@@ -58,7 +58,7 @@ pub(super) fn Sidebar(ui: Ui) -> impl IntoView {
                         {move||icon(if ui.searching.get(){"close"}else{"search"})}
                     </button>
                     <button class="side-action" hidden=chat aria-label=tr(TextKey::NewChat) title=tr(TextKey::NewChat)
-                        on:click=move|_|ui.open(String::new(),ui.agent.get_untracked())>{icon("plus")}</button>
+                        on:click=move|_|ui.open(String::new(),ui.session.agent.get_untracked())>{icon("plus")}</button>
                     <button class="fold" aria-label=tr(TextKey::CollapseSidebar) title=tr(TextKey::CollapseSidebar)
                         on:click=move|_|{ui.compact.set(true);ui.mobile.set(false)}>{icon("panel")}</button>
                 </div>

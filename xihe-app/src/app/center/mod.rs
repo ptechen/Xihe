@@ -90,6 +90,11 @@ impl Ui {
         self.pending.set(true);
         self.error.set(String::new());
         let a = self.current();
+        let origin = (
+            self.scope(),
+            self.page.get_untracked(),
+            self.dialog.get_untracked(),
+        );
         spawn_local(async move {
             match call::<String>(Request::RunTask {
                 agent: a.id.clone(),
@@ -100,12 +105,17 @@ impl Ui {
             {
                 Err(e) => self.error.set(e),
                 Ok(room) => {
-                    self.edit(Edit::Closed);
-                    self.open(room.clone(), a.id);
-                    if let Ok(s) = call::<Snapshot>(Request::Load).await {
-                        self.refresh(s)
+                    if origin
+                        == (
+                            self.scope(),
+                            self.page.get_untracked(),
+                            self.dialog.get_untracked(),
+                        )
+                    {
+                        self.edit(Edit::Closed);
+                        self.open(room.clone(), a.id);
                     }
-                    self.watch(room);
+                    self.track_run(room);
                 }
             }
             self.pending.set(false);
@@ -132,7 +142,7 @@ pub(super) fn editor(ui: Ui, panel: Panel) -> (&'static str, AnyView) {
             <button class="primary save">{tr(TextKey::ConfirmDelete)}</button></form>}.into_any()),
         Panel::Connect=>(tr(TextKey::ConfigureTools),connect(ui).into_any()),
         Panel::Channel=>(tr(TextKey::ConnectMessagingChannel),channel(ui).into_any()),
-        Panel::Remove(id,model)=>(tr(TextKey::DeleteSchedule),view!{<form on:submit=move|ev|{ev.prevent_default();ui.apply(Request::Desk{agent:ui.agent.get_untracked(),model:model.clone(),action:DeskAction::Manage{id:id.clone(),delete:true,run_now:false,confirmed_destination:None}})}>
+        Panel::Remove(id,model)=>(tr(TextKey::DeleteSchedule),view!{<form on:submit=move|ev|{ev.prevent_default();ui.apply(Request::Desk{agent:ui.session.agent.get_untracked(),model:model.clone(),action:DeskAction::Manage{id:id.clone(),delete:true,run_now:false,confirmed_destination:None}})}>
             <p>{tr(TextKey::DeleteScheduleWarning)}</p>
             <button class="primary save">{tr(TextKey::ConfirmDelete)}</button></form>}.into_any())
     }
@@ -175,10 +185,11 @@ impl Ui {
             while visible() {
                 TimeoutFuture::new(4000).await;
                 if idle()
-                    && let Ok(Some(s)) = call::<Option<Snapshot>>(Request::Changes {
-                        revision: self.state.with_untracked(|s| s.revision),
-                    })
-                    .await
+                    && let Ok(Some(s)) = self
+                        .fetch::<Option<Snapshot>>(Request::Changes {
+                            revision: self.state.with_untracked(|s| s.revision),
+                        })
+                        .await
                     && idle()
                     && self.state.with_untracked(|old| *old != s)
                 {

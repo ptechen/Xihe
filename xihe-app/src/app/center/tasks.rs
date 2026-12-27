@@ -109,7 +109,7 @@ pub(super) fn schedules(ui: Ui) -> impl IntoView {
                 <small>{tr(FormatKey::Collaborators { count: t.plan.peers.len(), delivery: if t.plan.deliver{tr(TextKey::DeliverResultsSuffix)}else{""} })}</small>
                 {peers.into_iter().map(|peer|view!{<small>{peer}</small>}).collect_view()}
                 <div class="desk-buttons">
-                    {(!room.is_empty()).then(||view!{<button on:click=move|_|ui.open(room.clone(),ui.agent.get_untracked())>{tr(TextKey::ViewChat)}</button>})}
+                    {(!room.is_empty()).then(||view!{<button on:click=move|_|ui.open(room.clone(),ui.session.agent.get_untracked())>{tr(TextKey::ViewChat)}</button>})}
                     <button on:click=move|_|manage(false)>
                         {if t.enabled{tr(TextKey::PauseSchedule)}else if t.plan.deliver{tr(TextKey::ResumeWithDelivery)}else{tr(TextKey::ResumeSchedule)}}</button>
                     {catch_up.then(||view!{<button on:click=move|_|resume_now(true)>{tr(TextKey::RunOnResume)}</button>})}
@@ -180,21 +180,18 @@ impl TaskHistory for Snapshot {
                     }
                     None => return None,
                 };
-                let attempt = room
-                    .turns
-                    .iter()
-                    .enumerate()
-                    .take_while(|(i, t)| *i == 0 || t.resumed_from == i.checked_sub(1))
-                    .last();
-                let retryable =
-                    attempt.is_some_and(|(i, t)| t.retry_team && room.turns.len() == i + 1);
-                let attempt = attempt.map(|(_, turn)| turn);
-                let status = match attempt {
-                    Some(_) if retryable && self.busy.contains(&room.id) => RunStatus::Retrying,
-                    Some(_) if retryable => RunStatus::Retryable,
-                    Some(t) if !t.error.is_empty() => RunStatus::Failed,
+                let attempt = self
+                    .digests
+                    .get(&room.id)
+                    .and_then(|d| d.attempt.clone())
+                    .or_else(|| room.attempt());
+                let running = self.busy.contains(&room.id);
+                let status = match &attempt {
+                    Some(a) if a.retryable && running => RunStatus::Retrying,
+                    Some(a) if a.retryable => RunStatus::Retryable,
+                    Some(a) if a.failed => RunStatus::Failed,
                     Some(_) => RunStatus::Completed,
-                    None if self.busy.contains(&room.id) => RunStatus::Running,
+                    None if running => RunStatus::Running,
                     None => RunStatus::Interrupted,
                 };
                 Some(Run {
@@ -203,7 +200,7 @@ impl TaskHistory for Snapshot {
                     scheduled,
                     started,
                     status,
-                    peers: attempt.map_or(0, |t| t.consulted.len()),
+                    peers: attempt.map_or(0, |a| a.peers),
                 })
             })
             .collect()
@@ -226,7 +223,7 @@ pub(super) fn session(ui: Ui, run: Run) -> impl IntoView {
         tr(FormatKey::CollaboratorCountSuffix(run.peers))
     };
     view! {
-        <button class="run-line" on:click=move|_|ui.open(run.room.clone(),ui.agent.get_untracked())>
+        <button class="run-line" on:click=move|_|ui.open(run.room.clone(),ui.session.agent.get_untracked())>
             <span><b class="cut">{run.title}</b><small>{format!("{origin}{peers}{date}")}</small></span>
             <span>{run.status.label()}{icon("right")}</span>
         </button>

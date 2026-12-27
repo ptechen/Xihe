@@ -43,13 +43,14 @@ impl Ui {
     // the last sent mode, including when older turns load asynchronously.
     pub(super) fn permission_mode(self) -> PermissionMode {
         if let Some(mode) = self
+            .session
             .live
             .with(|t| t.as_ref().map(|t| t.mode))
-            .or_else(|| self.mode.get())
+            .or_else(|| self.composer.mode.get())
         {
             return mode;
         }
-        let room = self.room.get();
+        let room = self.session.room.get();
         self.state.with(|s| {
             s.data
                 .rooms
@@ -64,7 +65,9 @@ impl Ui {
         let current = untrack(|| self.permission_mode());
         let modes = PermissionMode::OPTIONS;
         let index = modes.iter().position(|m| *m == current).unwrap_or_default();
-        self.mode.set(Some(modes[(index + 1) % modes.len()]));
+        self.composer
+            .mode
+            .set(Some(modes[(index + 1) % modes.len()]));
         self.menu.set(Menu::Closed);
     }
 }
@@ -72,7 +75,7 @@ impl Ui {
 #[component]
 pub(super) fn ModePicker(ui: Ui, text: NodeRef<leptos::html::Textarea>) -> impl IntoView {
     let selected = Memo::new(move |_| ui.permission_mode());
-    let locked = move || ui.pending.get() || ui.state.with(|s| s.busy.contains(&ui.room.get()));
+    let locked = move || ui.pending.get() || ui.sending() || ui.busy();
     view! {
         <button class="mode-trigger menu-trigger" disabled=locked
             title=move||format!("{} · Shift+Tab\n{}", tr(TextKey::PermissionMode), selected.get().hint())
@@ -87,7 +90,7 @@ pub(super) fn ModePicker(ui: Ui, text: NodeRef<leptos::html::Textarea>) -> impl 
                 {PermissionMode::OPTIONS.into_iter().map(|mode|view!{
                     <button disabled=locked aria-pressed=move||(selected.get()==mode).to_string()
                         on:click=move|_|{
-                            ui.mode.set(Some(mode));
+                            ui.composer.mode.set(Some(mode));
                             ui.menu.set(Menu::Closed);
                             if let Some(input) = text.get_untracked() {
                                 let _ = input.focus();
@@ -118,7 +121,7 @@ fn archived_mode_is_ready_for_submission_before_the_transcript_arrives() {
         });
         let selected = || untrack(|| ui.permission_mode());
         assert_eq!(selected(), PermissionMode::Plan);
-        ui.mode.set(Some(PermissionMode::AcceptEdits));
+        ui.composer.mode.set(Some(PermissionMode::AcceptEdits));
         ui.state.update(|s| {
             s.archived.clear();
             let room = &mut s.data.rooms[0];
@@ -128,7 +131,7 @@ fn archived_mode_is_ready_for_submission_before_the_transcript_arrives() {
             });
         });
         assert_eq!(selected(), PermissionMode::AcceptEdits);
-        ui.mode.set(None);
+        ui.composer.mode.set(None);
         assert_eq!(selected(), PermissionMode::Plan);
         ui.set_room(String::new(), None);
         assert_eq!(selected(), PermissionMode::Manual);
