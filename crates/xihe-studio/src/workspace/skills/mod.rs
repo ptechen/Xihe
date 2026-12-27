@@ -417,10 +417,7 @@ impl LibraryFile {
     ) -> Result<()> {
         let local = desk.entries.iter().find(|e| e.skill && e.title == name);
         let active = local.is_some_and(|e| e.active && !e.body.is_empty())
-            && !self
-                .learning
-                .get(&agent.id)
-                .is_some_and(|p| p.summary().paused);
+            && !self.learning.get(&agent.id).is_some_and(|p| p.paused());
         if active
             || packages
                 .iter()
@@ -536,10 +533,7 @@ impl LibraryFile {
                 }
             }
             if let Some(d) = desk
-                && !self
-                    .learning
-                    .get(&agent.id)
-                    .is_some_and(|p| p.summary().paused)
+                && !self.learning.get(&agent.id).is_some_and(|p| p.paused())
             {
                 for e in d.entries.iter().filter(|e| e.active && e.skill) {
                     let issue = e

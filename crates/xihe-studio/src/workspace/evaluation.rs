@@ -39,7 +39,7 @@ impl Workspace {
                 .cloned()
                 .unwrap_or_default();
             let p = s.saved.learning.get(&agent).cloned().unwrap_or_default();
-            if p.summary().paused {
+            if p.paused() {
                 return Err("请先恢复学习".into());
             }
             d.history(self, "")?;

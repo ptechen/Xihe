@@ -1,17 +1,21 @@
 use super::FileIssue;
 use std::io::{self, ErrorKind};
 
-pub(crate) type FileResult<T> = Result<T, FileError>;
+/// File operation outcome with an optional diagnostic code.
+pub type FileResult<T> = Result<T, FileError>;
 
 /// Only the category is safe to persist. The message is for this tool call only.
 #[derive(Debug)]
-pub(crate) struct FileError {
+pub struct FileError {
+    /// Stable category suitable for a timeline.
     pub issue: Option<FileIssue>,
+    /// Transient diagnostic for this operation.
     pub message: String,
 }
 
 impl FileError {
-    pub(super) fn new(issue: FileIssue, message: impl Into<String>) -> Self {
+    /// Attach a safe category to a detailed message.
+    pub fn new(issue: FileIssue, message: impl Into<String>) -> Self {
         Self {
             issue: Some(issue),
             message: message.into(),

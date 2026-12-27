@@ -1,4 +1,5 @@
 use super::*;
+use futures::StreamExt;
 
 pub(crate) struct Advisor {
     pub system: String,

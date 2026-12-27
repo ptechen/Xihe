@@ -159,9 +159,7 @@ impl System for LearningSystem {
                         && let Some(answer) = agent.answer()
                     {
                         let question = if matches!(self.evaluator, Some(Assessment::Panel { .. }))
-                            || (self.training.is_some()
-                                && sample.tool_errors == 0
-                                && sample.spend.denied == 0)
+                            || (self.training.is_some() && sample.tools_succeeded())
                         {
                             agent.conversation().task_question().map(str::to_owned)
                         } else {

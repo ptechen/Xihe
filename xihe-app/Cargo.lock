@@ -8974,7 +8974,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
- "xihe-ecs-agent",
  "xihe-protocol",
  "xihe-studio",
 ]
@@ -9054,6 +9053,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xihe-evolution"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "xihe-ecs-agent",
+ "xihe-protocol",
+]
+
+[[package]]
 name = "xihe-extensions"
 version = "0.1.0"
 dependencies = [
@@ -9073,6 +9085,18 @@ dependencies = [
  "xihe-ecs-agent",
  "xihe-protocol",
  "yaml_serde",
+]
+
+[[package]]
+name = "xihe-files"
+version = "0.1.0"
+dependencies = [
+ "cap-std",
+ "serde",
+ "serde_json",
+ "uuid",
+ "xihe-ecs-agent",
+ "xihe-protocol",
 ]
 
 [[package]]
@@ -9103,6 +9127,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xihe-scheduler"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "cron",
+ "reqwest 0.12.28",
+ "sha2 0.10.9",
+ "tokio",
+ "xihe-protocol",
+]
+
+[[package]]
 name = "xihe-sqlite"
 version = "0.1.0"
 dependencies = [
@@ -9118,10 +9155,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
- "cap-std",
  "chrono",
- "chrono-tz",
- "cron",
  "deunicode",
  "futures",
  "reqwest 0.12.28",
@@ -9134,9 +9168,12 @@ dependencies = [
  "xihe-channels",
  "xihe-documents",
  "xihe-ecs-agent",
+ "xihe-evolution",
  "xihe-extensions",
+ "xihe-files",
  "xihe-p2p",
  "xihe-protocol",
+ "xihe-scheduler",
  "xihe-sqlite",
  "yaml_serde",
 ]

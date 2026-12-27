@@ -413,7 +413,7 @@ impl Workspace {
             let Some(d) = s.saved.data.desk(&r.agent, &t.model).filter(|d| d.learn) else {
                 return Ok(());
             };
-            let Some(summary) = s.saved.learning.get(&r.agent).map(|p| p.summary()) else {
+            let Some(profile) = s.saved.learning.get(&r.agent) else {
                 return Ok(());
             };
             let current = t
@@ -421,16 +421,11 @@ impl Workspace {
                 .iter()
                 .all(|id| d.entries.iter().any(|e| e.reference() == *id));
             let eligible = if review == Review::Helpful {
-                summary.entries.iter().any(|e| {
-                    Some(e.sequence) == t.experience
-                        && e.finished
-                        && e.tool_errors == 0
-                        && e.denied == 0
-                })
+                profile.approved_sample(t.experience)
             } else {
                 !t.procedures.is_empty()
             };
-            if summary.paused || !current || !eligible {
+            if profile.paused() || !current || !eligible {
                 return Ok(());
             }
             // Feedback has already been saved. A switched or locked model must not undo it.
@@ -468,10 +463,7 @@ impl Workspace {
             .rooms
             .iter()
             .any(|r| r.id == room && r.turns.get(index) == Some(&turn))
-            || s.saved
-                .learning
-                .get(&agent)
-                .is_none_or(|p| p.summary().paused)
+            || s.saved.learning.get(&agent).is_none_or(|p| p.paused())
             || s.bound(&agent, &turn.model).is_err()
             || s.saved
                 .data

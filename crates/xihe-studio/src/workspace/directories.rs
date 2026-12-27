@@ -18,30 +18,25 @@ pub(super) fn ensure_work_folder(root: &Path) -> Result<()> {
     ensure_directory(&root.join("workspace"))
 }
 
+pub(super) fn create_directory(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    let result = {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    };
+    #[cfg(not(unix))]
+    let result = fs::create_dir(path);
+    result.map_err(|e| e.to_string())
+}
+
 pub(super) fn ensure_directory(path: &Path) -> Result<()> {
     if !directory(path)? {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(path).map_err(|e| e.to_string())?;
+        create_directory(path)?;
     }
     Ok(())
 }
 
-pub(super) fn valid(name: &str) -> bool {
-    name.len() <= 64
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name.split('-').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        })
-        && !matches!(name, "con" | "prn" | "aux" | "nul")
-        && !(name.len() == 4
-            && (name.starts_with("com") || name.starts_with("lpt"))
-            && name.ends_with(|c: char| c.is_ascii_digit()))
-}
+pub(super) use xihe_files::valid_agent_name as valid;
 
 fn slug(text: &str) -> String {
     text.split(|c: char| !c.is_ascii_alphanumeric())

@@ -23,7 +23,6 @@ tauri = { version = "2", features = ["tray-icon"] }
 [dependencies]
 xihe-studio = { path = "../../crates/xihe-studio" }
 xihe-protocol = { path = "../../crates/xihe-protocol" }
-xihe-ecs-agent = { path = "../../crates/xihe-ecs-agent", features = ["tasks"] }
 tauri = { version = "2", features = [] }
 
 serde_json = "1"

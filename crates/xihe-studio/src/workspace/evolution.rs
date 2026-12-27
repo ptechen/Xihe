@@ -1,6 +1,6 @@
 use super::*;
-use crate::evolution::ToolTraining;
 use std::path::Path;
+use xihe_evolution::WorkerCommand;
 
 impl State {
     pub(super) fn model(&self, id: &str) -> Result<&Model> {
@@ -36,7 +36,7 @@ impl State {
         Ok((room, room.turns.get(index).ok_or("找不到回答")?))
     }
 
-    fn sample(&self, model: &str, room: &str, index: usize) -> Result<Value> {
+    fn sample(&self, model: &str, room: &str, index: usize) -> Result<WorkerCommand> {
         let (room, turn) = self.turn(room, index)?;
         let allowed = self.saved.data.evolution.get(model).is_some_and(|config| {
             config.enabled
@@ -47,21 +47,18 @@ impl State {
                     .as_ref()
                     .is_some_and(|e| !e.submitted && e.epoch == config.epoch)
         });
-        let reviewed = self.saved.learning.get(&room.agent).is_some_and(|p| {
-            let summary = p.summary();
-            !summary.paused
-                && summary.entries.iter().any(|e| {
-                    Some(e.sequence) == turn.experience
-                        && e.finished
-                        && e.review == Some(Review::Helpful)
-                        && e.tool_errors == 0
-                        && e.denied == 0
-                })
-        });
+        let reviewed = self
+            .saved
+            .learning
+            .get(&room.agent)
+            .is_some_and(|p| p.approved_sample(turn.experience));
         if !allowed || !reviewed {
             return Err("仅能提交本次开启后由此模型完成、无工具错误且已获好评的回答".into());
         }
-        Ok(json!({"op":"capture","question":turn.question,"answer":turn.answer}))
+        Ok(WorkerCommand::Capture {
+            question: turn.question.clone(),
+            answer: turn.answer.clone(),
+        })
     }
 }
 
@@ -71,7 +68,7 @@ impl Workspace {
         room: &str,
         index: usize,
         review: Review,
-    ) -> Result<Option<(Arc<Worker>, Value)>> {
+    ) -> Result<Option<(Arc<Worker>, WorkerCommand)>> {
         let mut s = self.lock()?;
         self.hydrate(&mut s, room)?;
         let (_, turn) = s.turn(room, index)?;
@@ -90,7 +87,10 @@ impl Workspace {
         {
             return Ok(None);
         }
-        let cmd = json!({"op":"review","turn":origin.id,"accepted":review==Review::Helpful});
+        let cmd = WorkerCommand::Review {
+            turn: origin.id.clone(),
+            accepted: review == Review::Helpful,
+        };
         let id = turn.model.clone();
         Ok(s.worker(&self.root, &id)?.map(|w| (w, cmd)))
     }
@@ -133,7 +133,7 @@ impl Workspace {
                     }
                 }
                 let w = Worker::new(path.clone(), config.clone());
-                w.request(json!({"op":"status"})).await?;
+                w.apply(WorkerCommand::Status).await?;
                 worker = Some(w);
                 Some(config)
             }
@@ -200,19 +200,19 @@ impl Workspace {
             let worker = s.worker(&self.root, id)?.ok_or("此模型未开启进化")?;
             let cmd = match &action {
                 Import { jsonl } if jsonl.len() <= 4 * 1024 * 1024 => {
-                    json!({"op":"import","jsonl":jsonl.as_str().examples()?})
+                    WorkerCommand::Import(jsonl.clone())
                 }
                 Capture { room, index } => {
                     self.hydrate(&mut s, room)?;
                     s.sample(id, room, *index)?
                 }
-                Refresh => json!({"op":"status"}),
-                Rollback => json!({"op":"rollback"}),
+                Refresh => WorkerCommand::Status,
+                Rollback => WorkerCommand::Rollback,
                 _ => return Err("请检查操作，单次导入限 4 MB".into()),
             };
             (worker, cmd)
         };
-        worker.request(cmd).await?;
+        worker.apply(cmd).await?;
         if let Capture { room, index } = action {
             let mut s = self.lock()?;
             if let Some(source) = s

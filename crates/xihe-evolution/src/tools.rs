@@ -72,7 +72,8 @@ fn prompt(question: &str, names: &mut Vec<String>) -> String {
     )
 }
 impl Worker {
-    pub(crate) async fn suggest(
+    /// Generate advice only for tools available on this request.
+    pub async fn suggest(
         self: &Arc<Self>,
         session: &str,
         turn: &str,

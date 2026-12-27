@@ -348,10 +348,7 @@ impl MetaRouter {
             if !trial.recorded.insert(e.id) {
                 continue;
             }
-            let success = e.finished
-                && e.feedback == Some(Feedback::Accepted)
-                && e.spend.denied == 0
-                && e.tool_errors == 0;
+            let success = e.accepted_sample();
             let arms = self.stats.entry(trial.domain.clone()).or_default();
             for s in arms.values_mut() {
                 s.trials *= 0.97;

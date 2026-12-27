@@ -11,23 +11,23 @@ publish = false
 [dependencies]
 xihe-channels.workspace = true
 xihe-documents.workspace = true
-xihe-extensions.workspace = true
-xihe-protocol.workspace = true
-xihe-sqlite.workspace = true
 xihe-ecs-agent = { workspace = true, features = ["openai", "anthropic", "persist", "desk"] }
+xihe-evolution.workspace = true
+xihe-extensions.workspace = true
+xihe-files.workspace = true
 xihe-p2p = { workspace = true, features = ["runtime"] }
+xihe-protocol.workspace = true
+xihe-scheduler.workspace = true
+xihe-sqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 futures.workspace = true
 tokio = { workspace = true, features = ["process", "time", "io-util", "net", "rt-multi-thread"] }
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
-chrono-tz = "0.10"
-cron = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 base64 = "0.22"
 deunicode = "1.6"
-cap-std = "3.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "gzip"] }
 yaml_serde = "0.10"
 axum = "0.8"

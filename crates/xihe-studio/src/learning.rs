@@ -120,6 +120,8 @@ impl Profile {
 }
 
 pub(crate) trait DesktopLearning {
+    fn paused(&self) -> bool;
+    fn approved_sample(&self, sequence: Option<u64>) -> bool;
     fn begin(&mut self) -> Option<HostTask>;
     fn finish(&mut self, task: HostTask, turn: &mut Turn);
     fn review(&mut self, sequence: u64, review: Review) -> Result<()>;
@@ -128,6 +130,17 @@ pub(crate) trait DesktopLearning {
 }
 
 impl DesktopLearning for Profile {
+    fn paused(&self) -> bool {
+        self.paused
+    }
+
+    fn approved_sample(&self, sequence: Option<u64>) -> bool {
+        !self.paused
+            && sequence
+                .and_then(|id| self.memory.experience_by_sequence(id))
+                .is_some_and(|record| record.accepted_sample())
+    }
+
     fn begin(&mut self) -> Option<HostTask> {
         (!self.paused).then(|| self.memory.begin_host_task())
     }
@@ -149,9 +162,7 @@ impl DesktopLearning for Profile {
         // 运行时凭据在重启和克隆后会更新，只从当前组件按持久序号重新取得。
         let key = self
             .memory
-            .experiences()
-            .iter()
-            .find(|e| e.sequence() == sequence)
+            .experience_by_sequence(sequence)
             .ok_or("该回答的学习记录已过期")?
             .key();
         if !self.memory.feedback(key, review.feedback()) {
@@ -227,6 +238,30 @@ impl DesktopLearning for Profile {
 mod tests {
     use super::*;
     use xihe_ecs_agent::agent_llm::{GenerationRequest, ToolDescriptor};
+
+    #[test]
+    fn approved_samples_require_feedback_and_active_learning() {
+        let mut profile = Profile::default();
+        let mut turn = Turn::default();
+        let task = profile.begin().unwrap();
+        profile.finish(task, &mut turn);
+        let seq = turn.experience.unwrap();
+        assert!(!profile.approved_sample(Some(seq)));
+        profile.review(seq, Review::Helpful).unwrap();
+        assert!(profile.approved_sample(Some(seq)));
+        profile.manage(LearningAction::Pause).unwrap();
+        assert!(!profile.approved_sample(Some(seq)));
+        profile.manage(LearningAction::Resume).unwrap();
+        let mut denied = profile.begin().unwrap();
+        denied.record_denial();
+        profile.finish(denied, &mut turn);
+        profile
+            .review(turn.experience.unwrap(), Review::Helpful)
+            .unwrap();
+        assert!(!profile.approved_sample(turn.experience));
+        profile.manage(LearningAction::Clear).unwrap();
+        assert!(!profile.approved_sample(Some(seq)));
+    }
 
     #[test]
     fn strategy_events_follow_actual_validation_and_rollback() {

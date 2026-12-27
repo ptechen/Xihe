@@ -1,0 +1,23 @@
+[package]
+name = "xihe-files"
+description = "Capability-based file operations, workspace mounts and directory grants"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.91"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+xihe-ecs-agent.workspace = true
+xihe-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid = { version = "1", features = ["v4"] }
+cap-std = "3.4"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

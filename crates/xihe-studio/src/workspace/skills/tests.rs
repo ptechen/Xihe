@@ -1,6 +1,9 @@
 use super::*;
-use crate::tests::{read_request, send_and_wait};
+#[cfg(target_os = "macos")]
+use crate::tests::read_request;
+use crate::tests::send_and_wait;
 use std::path::Path;
+#[cfg(target_os = "macos")]
 use tokio::io::AsyncWriteExt;
 use xihe_ecs_agent::agent_llm::{ToolCall, ToolDescriptor};
 

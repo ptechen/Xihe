@@ -112,10 +112,7 @@ impl FolderChanges {
         if exists(&path)? {
             return Err("扩展目标目录已存在，请核对工作空间".into());
         }
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&path).map_err(|e| e.to_string())?;
+        directories::create_directory(&path)?;
         self.created.push(path.clone());
         Ok(path)
     }

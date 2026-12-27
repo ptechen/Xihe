@@ -5,9 +5,12 @@ members = [
     "crates/xihe-demo",
     "crates/xihe-documents",
     "crates/xihe-ecs-agent",
+    "crates/xihe-evolution",
     "crates/xihe-extensions",
+    "crates/xihe-files",
     "crates/xihe-p2p",
     "crates/xihe-protocol",
+    "crates/xihe-scheduler",
     "crates/xihe-sqlite",
     "crates/xihe-studio",
 ]
@@ -24,9 +27,12 @@ repository = "https://github.com/ptechen/Xihe"
 xihe-channels = { path = "crates/xihe-channels", version = "0.1.0" }
 xihe-documents = { path = "crates/xihe-documents", version = "0.1.0" }
 xihe-ecs-agent = { path = "crates/xihe-ecs-agent", version = "0.1.0" }
+xihe-evolution = { path = "crates/xihe-evolution", version = "0.1.0" }
 xihe-extensions = { path = "crates/xihe-extensions", version = "0.1.0" }
+xihe-files = { path = "crates/xihe-files", version = "0.1.0" }
 xihe-p2p = { path = "crates/xihe-p2p", version = "0.1.0", default-features = false }
 xihe-protocol = { path = "crates/xihe-protocol", version = "0.1.0" }
+xihe-scheduler = { path = "crates/xihe-scheduler", version = "0.1.0" }
 xihe-sqlite = { path = "crates/xihe-sqlite", version = "0.1.0" }
 
 # --- external ---

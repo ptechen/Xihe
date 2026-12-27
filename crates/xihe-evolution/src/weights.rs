@@ -3,13 +3,19 @@ use std::{env, fs};
 
 const GLIMMER: &str = "meta-models/Muse-Glimmer-1.5-30B";
 
-pub(crate) trait TrainingTarget: LocalEvolution {
+/// Locate matching weights and bind a training configuration.
+pub trait TrainingTarget: LocalEvolution {
+    /// Check the local model cache for compatible files.
     fn inspect_weights(&self) -> Result<EvolutionHint>;
+    /// Create a fresh training epoch for a verified weights directory.
     fn bind_weights(&self, target: &str, mps: bool) -> Result<EvolutionConfig>;
 }
 
-pub(crate) trait WeightTarget {
+/// Check compatibility between model metadata and local weights.
+pub trait WeightTarget {
+    /// Whether the model requires the Glimmer 1.5 architecture.
     fn is_glimmer_15(&self) -> bool;
+    /// Reject incompatible configurations or mismatched model identities.
     fn match_target(&self, dir: &Path) -> Result<()>;
 }
 

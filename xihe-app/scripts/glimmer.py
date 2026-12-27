@@ -13,7 +13,7 @@ from transformers import MuseGlimmerConfig, MuseGlimmerForConditionalGeneration,
 
 app = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(app.parent / "sdk/python"))
-sys.path.insert(0, str(app.parent / "crates/xihe-studio/src/evolution"))
+sys.path.insert(0, str(app.parent / "crates/xihe-evolution/src"))
 from worker import Desktop
 from xihe_transformer import answer_end, load_local, prompt_ids, sample
 

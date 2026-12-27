@@ -64,7 +64,7 @@ impl AssessAnswer for Assessment {
                 if no >= *quorum {
                     Some(Feedback::Rejected)
                 } else if required_passed && yes >= *quorum {
-                    Some(if sample.tool_errors == 0 && sample.spend.denied == 0 {
+                    Some(if sample.tools_succeeded() {
                         Feedback::Accepted
                     } else {
                         Feedback::Rejected

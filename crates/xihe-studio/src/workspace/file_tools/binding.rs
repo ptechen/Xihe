@@ -87,7 +87,7 @@ impl FileTools {
         root: &str,
         path: &'p str,
     ) -> (Option<&'a str>, &'p str) {
-        let (name, tail) = if let Some(relative) = catalog::mount_path(root, path) {
+        let (name, tail) = if let Some(relative) = mount_path(root, path) {
             let relative = relative.trim_end_matches('/');
             relative.split_once('/').unwrap_or((relative, ""))
         } else if let Some(name) = root.strip_prefix("agent:") {
@@ -123,12 +123,12 @@ impl FileTools {
         if name == "create"
             && args["kind"] == "directory"
             && args["content"].is_null()
-            && let Some(relative) = catalog::mount_path(root, path)
+            && let Some(relative) = mount_path(root, path)
             && directories::valid(relative.strip_suffix('/').unwrap_or(relative))
         {
             return (ApprovalScope::AgentCreation, json!(self.access.scope));
         }
-        let directory = grants::directory(&self.access.roots, root);
+        let directory = xihe_files::directory(&self.access.roots, root);
         let (target, tail) = self.agent_path(data, root, path);
         if matches!(name, "create" | "write" | "edit") {
             if let Some(directory) = directory {
@@ -140,7 +140,7 @@ impl FileTools {
             if let Some(id) = target
                 && !tail.is_empty()
             {
-                return self.agent_edit_scope(id, tail.eq_ignore_ascii_case(profiles::CONFIG));
+                return self.agent_edit_scope(id, tail.eq_ignore_ascii_case(xihe_files::PROFILE));
             }
         }
         // Path grants must not follow a directory name to its next owner.

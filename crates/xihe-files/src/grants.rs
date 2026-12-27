@@ -1,7 +1,9 @@
-use super::*;
+use super::{Result, allowed_name};
+use std::path::PathBuf;
 use std::path::{Component, Path};
 
-pub(in crate::workspace) fn validate_grants(studio: &Path, roots: &mut [String]) -> Result<()> {
+/// Check, canonicalize and deduplicate external roots before saving a grant.
+pub fn validate_grants(studio: &Path, roots: &mut [String]) -> Result<()> {
     if roots.len() > 16 {
         return Err("最多授权 16 个外部目录".into());
     }
@@ -19,7 +21,8 @@ pub(in crate::workspace) fn validate_grants(studio: &Path, roots: &mut [String])
     Ok(())
 }
 
-pub(super) fn directory<'a>(roots: &'a [String], root: &str) -> Option<&'a str> {
+/// Map a one-based dir:N slot to the corresponding saved root.
+pub fn directory<'a>(roots: &'a [String], root: &str) -> Option<&'a str> {
     let slot = root.strip_prefix("dir:")?.parse::<usize>().ok()?;
     roots.get(slot.checked_sub(1)?).map(String::as_str)
 }

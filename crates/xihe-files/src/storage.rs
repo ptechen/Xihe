@@ -9,19 +9,35 @@ use xihe_ecs_agent::agent_workspace::WorkspaceFile;
 const MAX_TEXT: u64 = 64 * 1024;
 const TRASH: &str = ".xihe-trash";
 
-pub(super) struct Files {
-    pub dir: Dir,
-    pub agent: bool,
+/// Directory capability selected by a trusted host. Tool requests supply relative paths only.
+pub struct Files {
+    dir: Dir,
+    agent: bool,
 }
 
-pub(super) enum Change {
+/// A bounded change to a UTF-8 document.
+pub enum Change {
+    /// Create a new file without overwriting.
     Create(String),
-    Write { content: String, append: bool },
-    Edit { old_text: String, content: String },
+    /// Write or append content.
+    Write {
+        /// Text to write.
+        content: String,
+        /// Preserve the old prefix when set.
+        append: bool,
+    },
+    /// Replace one matching span.
+    Edit {
+        /// Exactly one match is required.
+        old_text: String,
+        /// Replacement text.
+        content: String,
+    },
 }
 
 impl Change {
-    pub(super) fn apply(self, before: Option<&str>) -> Result<String> {
+    /// Calculate the updated text without changing the filesystem.
+    pub fn apply(self, before: Option<&str>) -> Result<String> {
         Ok(match self {
             Change::Create(content) if before.is_none() => content,
             Change::Create(_) => return Err(Error::new(ErrorKind::AlreadyExists, "文件已存在")),
@@ -47,11 +63,17 @@ impl Change {
     }
 }
 
-pub(super) trait FileOperations {
+/// File operations scoped to a single directory handle.
+pub trait FileOperations {
+    /// List entries or search for a query recursively.
     fn list(&self, path: &str, query: Option<&str>) -> Result<Value>;
+    /// Read a bounded UTF-8 file.
     fn read(&self, path: &str) -> Result<Value>;
+    /// Create a directory without creating its parents.
     fn create_dir(&self, path: &str) -> Result<Value>;
+    /// Validate and apply an edit to a relative path.
     fn save(&self, path: &str, change: Change) -> Result<Value>;
+    /// Move within the root or send to trash when destination is absent.
     fn relocate(&self, path: &str, destination: Option<&str>) -> Result<Value>;
 }
 
@@ -124,7 +146,7 @@ fn relative(path: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn read_text(dir: &Dir, name: &str) -> Result<String> {
+fn read_text(dir: &Dir, name: &str) -> Result<String> {
     let meta = inspect(dir, name)?.ok_or_else(|| Error::new(ErrorKind::NotFound, "文件不存在"))?;
     if !meta.is_file() || meta.len() > MAX_TEXT {
         return Err(Error::other("仅支持 64 KiB 以内的文本文件"));
@@ -157,16 +179,61 @@ fn role(path: &str) -> Option<WorkspaceFile> {
 }
 
 fn mkdir(dir: &Dir, name: &str) -> Result<()> {
-    let mut options = cap_std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use cap_std::fs::DirBuilderExt;
-        options.mode(0o700);
+        dir.create_dir_with(name, cap_std::fs::DirBuilder::new().mode(0o700))
     }
-    dir.create_dir_with(name, &options)
+    #[cfg(not(unix))]
+    dir.create_dir(name)
 }
 
 impl Files {
+    fn open(path: &std::path::Path, agent: bool) -> Result<Self> {
+        let dir = Dir::open_ambient_dir(path, cap_std::ambient_authority())?;
+        Ok(Self { dir, agent })
+    }
+
+    /// Open the agent directory already selected and authorized by the host.
+    pub fn workspace(path: &std::path::Path) -> Result<Self> {
+        Self::open(path, true)
+    }
+
+    /// Resolve a saved grant again and reject a changed target before opening.
+    pub fn external(studio: &std::path::Path, roots: &[String], slot: &str) -> super::Result<Self> {
+        let saved = super::directory(roots, slot).ok_or("未授权此外部目录")?;
+        let path = super::grants::external(studio, saved)?;
+        if path.to_str() != Some(saved) {
+            return Err("授权目录已变化，请重新授权".into());
+        }
+        Self::open(&path, false).map_err(|_| "无法打开授权目录".into())
+    }
+
+    /// Whether workspace-specific restrictions apply.
+    pub fn is_workspace(&self) -> bool {
+        self.agent
+    }
+
+    /// Read the editable agent profile, distinguishing a missing file from a broken one.
+    pub fn profile(&self) -> Result<Option<String>> {
+        match self.dir.symlink_metadata(super::PROFILE) {
+            Ok(_) => read_text(&self.dir, super::PROFILE).map(Some),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Undo the initial creation of an agent profile after a failed host transaction.
+    pub fn rollback_new_profile(&self) -> Result<()> {
+        if !self.agent {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "不是智能体工作空间",
+            ));
+        }
+        self.dir.remove_file(super::PROFILE)
+    }
+
     fn directory(&self, path: &str) -> Result<Dir> {
         let mut dir = self.dir.try_clone()?;
         if !matches!(path, "" | ".") {

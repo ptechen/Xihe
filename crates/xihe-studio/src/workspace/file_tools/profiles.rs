@@ -2,9 +2,7 @@
 //! IDs, permissions, installed plugins and model credentials stay with the host.
 use super::*;
 use std::path::Path;
-use storage::Change;
-
-pub(super) const CONFIG: &str = "agent.json";
+use xihe_files::{Change, PROFILE as CONFIG};
 
 pub(in crate::workspace) trait WorkspaceProfiles {
     fn refresh_profiles(&self, legacy: &[String]) -> Result<()>;
@@ -38,18 +36,11 @@ fn apply(agent: &mut Agent, content: &str, data: &Library) -> Result<()> {
 }
 
 fn open(path: &Path) -> Result<Files> {
-    let dir = Dir::open_ambient_dir(path, ambient_authority()).map_err(|e| e.to_string())?;
-    Ok(Files { dir, agent: true })
+    Files::workspace(path).map_err(|e| e.to_string())
 }
 
 fn read(files: &Files) -> Result<Option<String>> {
-    match files.dir.symlink_metadata(CONFIG) {
-        Ok(_) => storage::read_text(&files.dir, CONFIG)
-            .map(Some)
-            .map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+    files.profile().map_err(|e| e.to_string())
 }
 
 fn replace(files: &Files, content: String) -> Result<()> {
@@ -69,7 +60,7 @@ fn restore(files: &Files, before: Option<String>) -> Result<()> {
     if let Some(content) = before {
         replace(files, content)
     } else {
-        files.dir.remove_file(CONFIG).map_err(|e| e.to_string())
+        files.rollback_new_profile().map_err(|e| e.to_string())
     }
 }
 
@@ -133,7 +124,7 @@ fn discover(root: &Path, data: &Library, name: String) -> Result<Option<Agent>> 
     if config.is_none()
         && !["AGENTS.md", "IDENTITY.md"]
             .iter()
-            .any(|doc| storage::read_text(&files.dir, doc).is_ok())
+            .any(|doc| files.read(doc).is_ok())
     {
         return Ok(None);
     }

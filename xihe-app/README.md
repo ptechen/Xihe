@@ -736,7 +736,7 @@ cargo tauri dev
 cargo tauri build --bundles app
 ```
 
-常规测试使用临时目录。工具调用测试需 Node.js，在线市场和本机 SDK 验收单独运行。UI 测试通过测试专用标准输入输出连接真实 Rust 后端。浏览器需可用的 Playwright 和 Chromium，可用 XIHE_CHROME 指定 Chrome 路径。
+常规测试使用临时目录。工具调用测试需 Node.js，在线市场和本机 SDK 验收单独运行。UI 测试通过测试专用标准输入输出连接真实 Rust 后端。UI 测试默认使用与 Playwright 配套的 Chrome Headless Shell，可用 `XIHE_CHROME` 指定本机浏览器。浏览器工具验收仍使用本机 Chrome。
 
 ```sh
 cargo fmt --all --check
@@ -744,7 +744,9 @@ cargo test --locked -p xihe-app-ui
 cargo clippy --locked -p xihe-app --tests -- -D warnings
 cargo clippy --locked --target wasm32-unknown-unknown -p xihe-app-ui -- -D warnings
 cargo test --locked -p xihe-app --lib
-cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio -p xihe-extensions -p xihe-channels -p xihe-documents -p xihe-protocol
+cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio -p xihe-extensions -p xihe-channels -p xihe-documents -p xihe-protocol -p xihe-files -p xihe-scheduler -p xihe-evolution
+npm install --prefix "$HOME/.local/share/xihe/browser" --no-save --ignore-scripts playwright@1.65.2
+export NODE_PATH="$HOME/.local/share/xihe/browser/node_modules"
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-studio --lib official_sdk_tool -- --ignored
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-extensions --lib browser_recipe -- --ignored
 cargo test --locked --manifest-path ../Cargo.toml -p xihe-extensions --lib live_catalog_pages -- --ignored
@@ -755,6 +757,10 @@ trunk build --release
 cargo build --locked --release -p xihe-app
 export XIHE_TEST_WORKER="$PWD/target/release/xihe-app"
 python3 -B scripts/runtime.py "$XIHE_TEST_WORKER"
+python3 -B scripts/remote_jobs.py "$XIHE_TEST_WORKER"
+python3 -B scripts/studio_flows.py "$XIHE_TEST_WORKER"
+# 与 CI 保持相同的浏览器版本。设置过 XIHE_CHROME 时，取消该变量即可使用配套浏览器。
+node "$NODE_PATH/playwright/cli.js" install chromium-headless-shell
 node scripts/ui.cjs
 XIHE_DEVICES_ONLY=1 node scripts/ui.cjs
 # 需要支持组播的局域网，使用临时工作空间验证真实发现和传输

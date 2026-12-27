@@ -4,7 +4,9 @@ use super::{
 };
 use crate::tests::{read_request, send_and_wait};
 use tokio::io::AsyncWriteExt;
-use xihe_ecs_agent::agent_llm::{ToolCall, ToolDescriptor};
+#[cfg(target_os = "macos")]
+use xihe_ecs_agent::agent_llm::ToolCall;
+use xihe_ecs_agent::agent_llm::ToolDescriptor;
 
 async fn builtin(host: &Arc<Workspace>, name: &str) -> Addon {
     let a = install(

@@ -30,15 +30,15 @@ impl Bridge {
             ("worker.py", include_str!("worker.py")),
             (
                 "xihe_samples.py",
-                include_str!("../../../../sdk/python/xihe_samples.py"),
+                include_str!("../../../sdk/python/xihe_samples.py"),
             ),
             (
                 "xihe_pipeline.py",
-                include_str!("../../../../sdk/python/xihe_pipeline.py"),
+                include_str!("../../../sdk/python/xihe_pipeline.py"),
             ),
             (
                 "xihe_transformer.py",
-                include_str!("../../../../sdk/python/xihe_transformer.py"),
+                include_str!("../../../sdk/python/xihe_transformer.py"),
             ),
         ] {
             fs::write(scripts.path().join(name), source).map_err(|e| e.to_string())?;

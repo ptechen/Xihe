@@ -396,10 +396,7 @@ impl Learning {
             return false;
         };
         let Some(sample) = self.records.iter().find(|e| {
-            e.key() == id
-                && e.feedback == Some(Feedback::Accepted)
-                && e.tool_errors == 0
-                && e.spend.denied == 0
+            e.key() == id && e.feedback == Some(Feedback::Accepted) && e.tools_succeeded()
         }) else {
             return false;
         };

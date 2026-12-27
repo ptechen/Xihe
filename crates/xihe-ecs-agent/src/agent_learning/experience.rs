@@ -95,6 +95,16 @@ pub struct Experience {
 }
 
 impl Experience {
+    /// 工具调用没有发生错误或审批拒绝。是否完成、是否获验收需分别判断。
+    pub fn tools_succeeded(&self) -> bool {
+        self.tool_errors == 0 && self.spend.denied == 0
+    }
+
+    /// 可作为正向学习样本的已验收回答，排除失败、中断及被拒绝的操作。
+    pub fn accepted_sample(&self) -> bool {
+        self.finished && self.feedback == Some(Feedback::Accepted) && self.tools_succeeded()
+    }
+
     /// 本组件内按启动顺序分配的持久序号。反馈仍须使用当前实例的 [Experience::key]。
     pub fn sequence(&self) -> u64 {
         self.id
@@ -118,6 +128,13 @@ impl Experience {
 }
 
 impl Learning {
+    /// 按当前组件的持久序号查找仍保留的记录。写反馈时还需用该记录的实例标识。
+    pub fn experience_by_sequence(&self, sequence: u64) -> Option<&Experience> {
+        self.experiences()
+            .iter()
+            .find(|record| record.sequence() == sequence)
+    }
+
     /// 从最早到最近的任务记录。
     pub fn experiences(&self) -> &VecDeque<Experience> {
         &self.records

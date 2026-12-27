@@ -1,8 +1,8 @@
 use crate::{Result, shared::Model};
 use std::time::Duration;
 use xihe_ecs_agent::agent_llm::{
-    AnthropicConfig, AnthropicProvider, ChatClient, EndpointError, ImageCompletion, LlmError,
-    ModelEndpoint, RetryPolicy,
+    AnthropicConfig, AnthropicProvider, ChatClient, ImageCompletion, LlmError, ModelEndpoint,
+    RetryPolicy,
 };
 pub(crate) trait ModelConnection {
     fn validate(&self) -> Result<bool>;
@@ -24,25 +24,8 @@ impl ModelConnection for Model {
         Ok(self.endpoint()?.is_local())
     }
     fn endpoint(&self) -> Result<ModelEndpoint> {
-        if !(1024..=4_194_304).contains(&self.window()) || self.reserve() > self.window() - 256 {
-            return Err(
-                "上下文窗口应为 1024 到 4194304 个 token，至少为输入留出 256 个 token".into(),
-            );
-        }
-        const INVALID_SERVICE: &str =
-            "请填写模型 ID 和 HTTPS 服务地址，本机可用 HTTP。地址填写到 /v1，不含凭据和接口名。";
-        let endpoint = ModelEndpoint::parse(&self.base).map_err(|error| match error {
-            EndpointError::InvalidUrl => "请填写完整服务地址",
-            EndpointError::Disallowed => INVALID_SERVICE,
-        })?;
-        if self.name.is_empty()
-            || self.name.len() > 256
-            || self.base.len() > 1024
-            || endpoint.base().ends_with("/messages")
-        {
-            return Err(INVALID_SERVICE.into());
-        }
-        Ok(endpoint)
+        ModelEndpoint::for_chat(&self.base, &self.name, self.window(), self.reserve())
+            .map_err(|e| e.to_string())
     }
     async fn vision(
         &self,

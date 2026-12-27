@@ -88,7 +88,7 @@ crates/xihe-sqlite/
 
 - ECS 的 `checkpoints`、`cluster`、`learning`、`mcp`、`native_desk`、`native_host` 集成测试，以及各包内嵌测试改用公开行为验证。需要伪造旧库、构造损坏行和制造锁冲突的用例放到新 crate 的测试中。跨包测试若需夹具，仅通过开发依赖开启专用测试支持。
 - [runtime.py](../xihe-app/scripts/runtime.py) 在临时目录写入旧格式测试夹具，首次启动验证迁移。[remote_jobs.py](../xihe-app/scripts/remote_jobs.py) 的只读看板校验保留为跨语言兼容检查。测试脚本不承担正式迁移。
-- [Python SDK](../sdk/python/xihe_pipeline.py)、[训练进程](../crates/xihe-studio/src/evolution/worker.py)和[推送网关](../xihe-app/scripts/push_gateway.py)独立运行，保留原有 Python 数据访问方式。将来如需统一到 Rust 进程，另行设计跨进程接口。
+- [Python SDK](../sdk/python/xihe_pipeline.py)、[训练进程](../crates/xihe-evolution/src/worker.py)和[推送网关](../xihe-app/scripts/push_gateway.py)独立运行，保留原有 Python 数据访问方式。将来如需统一到 Rust 进程，另行设计跨进程接口。
 
 ## 4. 接口与事务边界
 

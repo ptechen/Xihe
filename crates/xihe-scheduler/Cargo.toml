@@ -1,0 +1,25 @@
+[package]
+name = "xihe-scheduler"
+description = "Calendar, trigger and recovery policies for workspace schedules"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.91"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+xihe-protocol.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sha2 = "0.10"
+tokio = { workspace = true, features = ["time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip"] }
+cron = "0.17"
+chrono-tz = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

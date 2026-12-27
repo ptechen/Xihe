@@ -85,8 +85,7 @@ impl Learning {
             .filter(|e| {
                 e.feedback == Some(Feedback::Accepted)
                     && e.workflow_version.is_none()
-                    && e.tool_errors == 0
-                    && e.spend.denied == 0
+                    && e.tools_succeeded()
                     && !e.control
             })
             .peekable();

@@ -28,7 +28,24 @@ pub enum EndpointError {
     InvalidUrl,
     /// 地址不满足服务协议、凭据或路径要求。
     Disallowed,
+    /// 上下文容量过小或输出预留超出窗口。
+    InvalidWindow,
 }
+
+impl std::fmt::Display for EndpointError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidWindow => {
+                "上下文窗口应为 1024 到 4194304 个 token，至少为输入留出 256 个 token"
+            }
+            Self::InvalidUrl => "请填写完整服务地址",
+            Self::Disallowed => {
+                "请填写模型 ID 和 HTTPS 服务地址，本机可用 HTTP。地址填写到 /v1，不含凭据和接口名。"
+            }
+        })
+    }
+}
+impl std::error::Error for EndpointError {}
 
 /// 用户配置的服务根地址。仅允许 HTTPS 或本机 HTTP，禁止在 URL 中携带凭据。
 pub struct ModelEndpoint {
@@ -37,6 +54,27 @@ pub struct ModelEndpoint {
 }
 
 impl ModelEndpoint {
+    /// 校验工作台的模型连接及上下文预算，推理与本地训练共用同一规则。
+    pub fn for_chat(
+        base: &str,
+        name: &str,
+        window: u32,
+        reserve: u32,
+    ) -> Result<Self, EndpointError> {
+        if !(1024..=4_194_304).contains(&window) || reserve > window - 256 {
+            return Err(EndpointError::InvalidWindow);
+        }
+        let endpoint = Self::parse(base)?;
+        if name.is_empty()
+            || name.len() > 256
+            || base.len() > 1024
+            || endpoint.base().ends_with("/messages")
+        {
+            return Err(EndpointError::Disallowed);
+        }
+        Ok(endpoint)
+    }
+
     /// 验证地址，拒绝已经包含聊天补全路径的 URL。
     pub fn parse(base: &str) -> Result<Self, EndpointError> {
         let url = reqwest::Url::parse(base.trim()).map_err(|_| EndpointError::InvalidUrl)?;
