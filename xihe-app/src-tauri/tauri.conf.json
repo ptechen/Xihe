@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: https://clawhub.ai/api/v1/skill-icons/; style-src 'self' 'unsafe-inline'; media-src 'self' data:; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: http://127.0.0.1:* https://clawhub.ai/api/v1/skill-icons/; style-src 'self' 'unsafe-inline'; media-src 'self' data: http://127.0.0.1:*; object-src 'none'; base-uri 'none'"
     }
   },
   "plugins": {

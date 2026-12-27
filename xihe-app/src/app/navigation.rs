@@ -5,6 +5,7 @@ use wasm_bindgen::JsCast;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Route {
     Chat,
+    Video,
     Overview,
     Board,
     Plans,
@@ -29,8 +30,9 @@ pub(super) enum Route {
 use Route::*;
 
 impl Route {
-    pub const SIDEBAR: [(Self, TextKey, &'static str); 7] = [
+    pub const SIDEBAR: [(Self, TextKey, &'static str); 8] = [
         (Chat, TextKey::Chat, "chat"),
+        (Video, TextKey::Video, "film"),
         (Overview, TextKey::TaskCenter, "bolt"),
         (Devices, TextKey::DeviceHub, "devices"),
         (Agents, TextKey::Agents, "bot"),
@@ -44,7 +46,7 @@ impl Route {
             Overview | Board | Plans | Runs => Overview,
             Agents | Profile | Workspace | Skills | Tools | Channels => Agents,
             Memory | SharedMemory | Journal | Learning | Review | Evaluation => Memory,
-            Chat | Devices | Market | Models => self,
+            Chat | Video | Devices | Market | Models => self,
         }
     }
 

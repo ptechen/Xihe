@@ -61,6 +61,8 @@ impl Host {
 #[derive(Clone, Copy)]
 /// Host-provided collaboration operations, separate from package tools.
 pub enum AgentTool {
+    /// Host-managed file exchange using scoped IDs.
+    Artifact,
     /// List accessible collaborators.
     List,
     /// Invite a collaborator.

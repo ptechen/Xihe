@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+xihe-video.workspace = true
 xihe-channels.workspace = true
 xihe-documents.workspace = true
 xihe-ecs-agent = { workspace = true, features = ["openai", "anthropic", "persist", "desk"] }
@@ -21,8 +22,10 @@ xihe-scheduler.workspace = true
 xihe-sqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+jsonschema = { version = "0.61.2", default-features = false }
 futures.workspace = true
-tokio = { workspace = true, features = ["process", "time", "io-util", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["process", "time", "io-util", "net", "rt-multi-thread", "fs"] }
+tokio-util = { version = "0.7", features = ["io"] }
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

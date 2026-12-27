@@ -114,7 +114,7 @@ impl McpItem {
                     .as_str()
                     .ok_or_else(|| invalid("missing MCP text"))?
                     .to_owned(),
-                Some("image" | "audio")
+                Some("image" | "audio" | "video")
                     if block["data"].is_string() && block["mimeType"].is_string() =>
                 {
                     format!("[{}]", block["mimeType"].as_str().unwrap())

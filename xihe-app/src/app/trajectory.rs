@@ -56,17 +56,37 @@ impl DisplayLabel for FileIssue {
     }
 }
 
+pub(super) trait BranchPath {
+    fn branch_path(&self, index: usize) -> Option<String>;
+}
+
+impl BranchPath for [Consultation] {
+    fn branch_path(&self, mut index: usize) -> Option<String> {
+        let mut branch = self.get(index)?;
+        let mut path = vec![branch.name.as_str()];
+        // Parents precede their children. Ignore malformed links in imported history.
+        while let Some(parent) = branch.parent.filter(|&parent| parent < index) {
+            index = parent;
+            branch = &self[index];
+            path.push(&branch.name);
+        }
+        path.reverse();
+        Some(path.join(" → "))
+    }
+}
+
 pub(crate) trait EventDescription {
     fn describe(&self, turn: &Turn) -> (&'static str, String);
 }
 
 impl EventDescription for RunEvent {
     fn describe(&self, turn: &Turn) -> (&'static str, String) {
-        let tool_label =
-            |name: &str, branch: &Option<usize>| match branch.and_then(|i| turn.consulted.get(i)) {
-                Some(peer) => format!("{} · {name}", peer.name),
-                None => name.to_owned(),
-            };
+        let tool_label = |name: &str, branch: &Option<usize>| match branch
+            .and_then(|i| turn.consulted.branch_path(i))
+        {
+            Some(path) => format!("{path} · {name}"),
+            None => name.to_owned(),
+        };
         match self {
             Self::Started { model, scene } => (
                 tr(TextKey::Model),
@@ -190,7 +210,7 @@ impl EventDescription for RunEvent {
                 let detail = turn.consulted.get(*index).map(|c| {
                     format!(
                         "{} · {}",
-                        c.name,
+                        turn.consulted.branch_path(*index).unwrap_or_default(),
                         if *reused {
                             tr(TextKey::ReusedFeedback)
                         } else if c.status == BranchStatus::Completed {
@@ -337,14 +357,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nested_tool_labels_show_the_path_and_accept_legacy_branches() {
+        let mut turn: Turn = serde_json::from_value(serde_json::json!({
+            "consulted":[
+                {"name":"作者", "assignment":"", "reply":"", "peer":"a:p"},
+                {"name":"编辑", "assignment":"", "reply":"", "peer":"b:p", "parent":0},
+                {"name":"校对", "assignment":"", "reply":"", "peer":"c:p", "parent":1}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(turn.consulted[0].stop_key(), "a:p");
+        let event: RunEvent =
+            serde_json::from_str(r#"{"kind":"tool","name":"read","branch":2,"state":"completed"}"#)
+                .unwrap();
+        assert!(
+            event
+                .describe(&turn)
+                .1
+                .starts_with("作者 → 编辑 → 校对 · read")
+        );
+        turn.consulted[1].parent = Some(2);
+        assert_eq!(turn.consulted.branch_path(2).unwrap(), "编辑 → 校对");
+    }
+
+    #[test]
     fn contributor_events_are_attributed_without_relabeling_legacy_calls() {
         let turn = Turn {
             consulted: vec![Consultation {
                 peer: "a:p".into(),
+                parent: None,
                 name: "作者".into(),
                 status: BranchStatus::Interrupted,
                 stoppable: false,
                 assignment: String::new(),
+                output_schema: None,
+                artifacts: vec![],
+                result_ref: None,
                 reply: String::new(),
                 tools: vec!["write".into()],
             }],

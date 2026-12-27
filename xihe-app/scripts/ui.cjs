@@ -65,13 +65,23 @@ async function run() {
     fs.createReadStream(file).pipe(res);
   });
   const requests = [];
+  const sampleImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  // One second of silence and two blank WebM frames exercise native players.
+  const silence = Buffer.alloc(8044, 128);
+  silence.write("RIFF",0); silence.writeUInt32LE(8036,4);
+  silence.write("WAVEfmt ",8); silence.writeUInt32LE(16,16);
+  silence.writeUInt16LE(1,20); silence.writeUInt16LE(1,22);
+  silence.writeUInt32LE(8000,24); silence.writeUInt32LE(8000,28);
+  silence.writeUInt16LE(1,32); silence.writeUInt16LE(8,34);
+  silence.write("data",36); silence.writeUInt32LE(8000,40);
+  let sampleVideo;
   let mcpCalls = 0, connections = 0;
   const demo = createServer(async (req, res) => {
     let raw = "";
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
-    if (req.url === "/mcp") {
-      assert.equal(req.headers.authorization, "Bearer demo-session");
+    if (req.url === "/mcp" || req.url === "/calendar") {
+      assert.equal(req.headers.authorization, req.url === "/calendar" ? "Bearer calendar-session" : "Bearer demo-session");
       if (!body.id) return res.writeHead(202).end();
       let result;
       if (body.method === "initialize") connections++;
@@ -82,6 +92,11 @@ async function run() {
       if (body.method === "tools/call") {
         mcpCalls++;
         result = { content: [{ type: "text", text: "已收到回显 " + body.params.arguments.value }] };
+        if (req.url === "/calendar") {
+          result.content.push({type:"image",mimeType:"image/png",data:sampleImage});
+          result.content.push({type:"audio",mimeType:"audio/wav",data:silence.toString("base64")});
+          result.content.push({type:"video",mimeType:"video/webm",data:sampleVideo});
+        }
       }
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify({jsonrpc:"2.0",id:body.id,result}));
@@ -99,8 +114,10 @@ async function run() {
     if (body.messages[0].content.includes("根据协作者名称把任务分工"))
       message.content = JSON.stringify(["列出风险"]);
     const text = body.messages.at(-1).content;
-    if (text.includes("审查上线风险") && text.includes("assignment"))
-      message.content = "核对预发布环境的验收记录，并确认回滚方案已演练。";
+    if (text.includes("审查上线风险") && text.startsWith("{") && text.includes("assignment")) {
+      assert.equal(JSON.parse(text).output_schema.type,"object");
+      message.content = JSON.stringify({risk:"核对预发布环境的验收记录，并确认回滚方案已演练。"});
+    }
     if (text.includes("协作材料"))
       message.content = "上线前先核查蓝色预发布环境的验收记录，再确认回滚演练结果。";
     if (tool && body.messages.at(-1).role !== "tool" && /现在几点|查询时间/.test(text))
@@ -165,8 +182,19 @@ async function run() {
     }
     if (text === JSON.stringify({assignment:"核对周五的交付日期"})) {
       assert(body.messages[0].content.includes("保留原意，逐条核实数字。"));
-      assert(!body.tools?.some(t=>t.function.name==="delegate_tasks"));
-      message.content = "周五与计划一致";
+      assert(body.tools?.some(t=>t.function.name==="delegate_tasks"));
+      assert(!body.tools.some(t=>t.function.name.startsWith("mcp_")));
+      message = {role:"assistant",content:"",tool_calls:[{id:"nested-invite",type:"function",
+        function:{name:"delegate_tasks",arguments:JSON.stringify({tasks:[{agent:"layout",task:"查看排版日程",
+          output_schema:{type:"object",required:["schedule"],properties:{schedule:{type:"string"}}}}]})}}]};
+    }
+    if (text.startsWith("{") && text.includes('"assignment":"查看排版日程"')) {
+      assert.deepEqual(JSON.parse(text).output_schema.required,["schedule"]);
+      assert(!raw.includes("保留原意，逐条核实数字。"));
+      assert(body.tools.some(t=>t.function.name==="mcp_calendar_echo"));
+      assert(!body.tools.some(t=>t.function.name==="mcp_docs_echo" || t.function.name==="desktop_open"));
+      message={role:"assistant",content:"",tool_calls:[{id:"calendar-call",type:"function",
+        function:{name:"mcp_calendar_echo",arguments:JSON.stringify({value:"排版在周四完成"})}}]};
     }
     if (text === "拟定校稿计划") {
       assert(body.messages[0].content.includes("Plan 模式"));
@@ -209,15 +237,33 @@ async function run() {
       assert(body.messages.slice(-3).every(m=>JSON.parse(m.content).saved));
       message.content = "排版助手已创建，配置和角色文件已写入。";
     }
+    if (prior === "calendar-call") {
+      assert(text.includes("已收到回显 排版在周四完成"));
+      assert(!raw.includes(sampleImage));
+      assert.equal(JSON.parse(text).content[1].artifact.mime, "image/png");
+      assert(!raw.includes(sampleVideo));
+      message.content = JSON.stringify({schedule:"排版在周四完成"});
+    }
+    if (prior === "nested-invite") {
+      assert.deepEqual(JSON.parse(text).results[0].result, {schedule:"排版在周四完成"});
+      assert.equal(JSON.parse(text).results[0].artifacts[0].mime,"image/png");
+      assert(!raw.includes(sampleImage));
+      message.content = "周五与计划一致";
+    }
     if (prior === "invite") {
       const reply = JSON.parse(text);
       assert.equal(reply.isError, false);
+      assert.equal(reply.results.length, 1);
+      assert(!text.includes("排版在周四完成"));
       message.content = "校稿结果 · " + reply.results[0].reply;
     }
     if (body.stream) {
-      assert(!message.tool_calls);
+      if (message.tool_calls) {
+        assert.equal(message.tool_calls[0].id, "nested-invite");
+        message.tool_calls = message.tool_calls.map((call, index) => ({ ...call, index }));
+      }
       res.setHeader("content-type", "text/event-stream");
-      const chunk = {model:"demo",choices:[{index:0,delta:message,finish_reason:"stop"}]};
+      const chunk = {model:"demo",choices:[{index:0,delta:message,finish_reason:message.tool_calls?"tool_calls":"stop"}]};
       return res.end("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n");
     }
     res.end(
@@ -431,6 +477,12 @@ async function run() {
     await p.getByText("羲和助手", { exact: true }).first().waitFor();
     await p.locator("xihe-orbit[rendered]").waitFor();
     assert.equal(await p.locator("html").getAttribute("lang"), "zh-CN");
+    if (process.env.XIHE_VIDEO_ONLY) {
+      await require("./video-ui.cjs")(p, click, shot);
+      assert.deepEqual(errors, []);
+      console.log("PASS video studio");
+      return;
+    }
     if (process.env.XIHE_DEVICES_ONLY) {
       assert.equal(await p.locator(".check-update").count(), 0);
       await require("./device-ui.cjs")(binary, p, click, shot);
@@ -478,7 +530,7 @@ async function run() {
     assert(await p.getByRole("button", {name: "Install and restart"}).isDisabled());
     await click("Close");
     assert.deepEqual(await p.locator("nav button").evaluateAll(nodes=>nodes.map(b=>b.getAttribute("aria-label"))),
-      ["Chat", "Tasks", "Devices", "Agents", "Memory & learning", "Marketplace", "Models"]);
+      ["Chat", "Video studio", "Tasks", "Devices", "Agents", "Memory & learning", "Marketplace", "Models"]);
     await click("Tasks");
     await click("Add model");
     await p.getByLabel("Model ID").fill("test");
@@ -529,7 +581,7 @@ async function run() {
     await divider.dblclick();
     assert.equal((await pane.boundingBox()).width, 216);
     assert.deepEqual(await p.locator("nav button").evaluateAll(nodes=>nodes.map(b=>b.getAttribute("aria-label"))),
-      ["对话","任务中心","设备互联","智能体","记忆与学习","扩展市场","模型服务"]);
+      ["对话","视频制作","任务中心","设备互联","智能体","记忆与学习","扩展市场","模型服务"]);
     await click("记忆与学习");
     await click("长期记忆");
     await p.getByLabel("文件内容").waitFor();
@@ -1476,10 +1528,12 @@ async function run() {
     await click("新建任务");
     await p.getByLabel("任务内容").fill("审查上线风险");
     await p.getByLabel("分析师 · demo").check();
+    await p.getByLabel("协作者结果 Schema").fill('{"type":"object","required":["risk"]}');
     await click("立即执行");
     await dialog();
     await p.getByText("分析师 · 查看协作意见").waitFor();
-    await p.locator("details.consult summary").click();
+    await p.locator("details.consult > summary").click();
+    await p.locator("details.consult > pre").filter({hasText:"回滚方案"}).waitFor();
     await p.getByText("列出风险",{exact:true}).waitFor();
     await p.locator(".feedback").waitFor();
     await p.locator(".answer").filter({hasText:"再确认回滚演练结果"}).waitFor();
@@ -1537,6 +1591,8 @@ async function run() {
     await click("工具与权限");
     await click("配置工具");
     assert(await p.getByLabel("主动邀请其他智能体").isChecked());
+    assert(!await p.getByLabel("受邀时允许使用外接工具").isChecked());
+    await p.getByLabel("受邀时允许使用外接工具").check();
     assert.equal(await p.getByLabel("对话和手动任务文件权限").inputValue(), "ask");
     await p.getByLabel("对话和手动任务文件权限").selectOption("all");
     assert.equal(await p.getByLabel("无人值守文件权限").inputValue(), "own");
@@ -1687,14 +1743,71 @@ async function run() {
     assert.equal(await setupTrace.getByText("write · 成功 · 已自动复用授权",{exact:true}).count(),3);
     await setupTrace.locator("li").last().scrollIntoViewIfNeeded();
     await shot("agent-approval-reuse");
+    sampleVideo = await p.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width=64; canvas.height=48;
+      const ctx=canvas.getContext("2d");
+      const stream=canvas.captureStream(12);
+      const recorder=new MediaRecorder(stream, {mimeType:"video/webm;codecs=vp8"});
+      const data=new Promise(resolve=>recorder.ondataavailable=e=>resolve(e.data));
+      recorder.start();
+      ctx.fillRect(0,0,64,48);
+      await new Promise(resolve=>setTimeout(resolve,150));
+      ctx.fillRect(0,0,64,48);
+      await new Promise(resolve=>setTimeout(resolve,150));
+      recorder.stop();
+      const bytes=await (await data).arrayBuffer();
+      stream.getTracks().forEach(track=>track.stop());
+      return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+    });
+    assert(sampleVideo.length > 100);
+    await p.evaluate(async () => {
+      const {data} = (await window.rust({op:"load"})).Ok;
+      const peer = data.agents.find(a=>a.english_name==="layout");
+      const {connections} = data.desks.find(d=>d.agent==="main" && d.model===peer.model);
+      if (!connections.delegated_tools) throw new Error("Delegated tool permission was not saved");
+      const url = connections.servers.find(s=>s.name==="docs").url.replace("/mcp","/calendar");
+      const config = JSON.stringify({mcpServers:{calendar:{url,headers:{Authorization:"Bearer calendar-session"}}}});
+      const [server] = (await window.rust({op:"import_mcp",config})).Ok;
+      server.tools = (await window.rust({op:"inspect_mcp",server})).Ok.items;
+      server.enabled = true;
+      const result = await window.rust({op:"desk",agent:peer.id,model:peer.model,
+        action:{kind:"connect", connections:{delegated_tools:true,desktop:true,servers:[server]}}});
+      if (result.Err) throw new Error(result.Err);
+    });
     for (const question of ["@校稿员 核对周五的交付日期","找一位合适的同伴核对周五的交付日期"]) {
       await click("新对话");
       await p.getByLabel("消息").fill(question);
       await click("发送");
+      await approval.getByText(/排版助手 .*calendar · echo/).waitFor();
+      await decideApproval("允许一次");
       await p.getByText("校稿结果 · 周五与计划一致",{exact:true}).waitFor();
       assert.equal(await p.locator(".mcp-approval").count(),0);
-      await p.locator("details.consult summary").click();
+      await p.locator("details.consult summary").filter({hasText:/^校稿员 ·/}).click();
       await p.locator("details.consult").getByText("周五与计划一致",{exact:true}).waitFor();
+      await p.locator("details.consult summary").filter({hasText:"校稿员 → 排版助手"}).click();
+      await p.locator("details.consult > pre").filter({hasText:"排版在周四完成"}).waitFor();
+      await p.locator("details.consult-schema summary").click();
+      await p.locator("details.consult-schema pre").filter({hasText:"schedule"}).waitFor();
+      const attachment = p.locator("details.consult .artifact").filter({hasText:"image/png"});
+      await attachment.getByRole("button",{name:"打开产物"}).click();
+      await attachment.locator("img").evaluate(img=>img.decode());
+      const [download] = await Promise.all([
+        p.waitForEvent("download"),
+        attachment.getByRole("link",{name:"下载文件"}).click()
+      ]);
+      assert.equal(fs.readFileSync(await download.path()).toString("base64"),sampleImage);
+      for (const tag of ["audio","video"]) {
+        const card=p.locator("details.consult .artifact").filter({hasText:tag+"/"});
+        await card.getByRole("button",{name:"打开产物"}).click();
+        await card.locator(tag).evaluate(async el=>{
+          if (el.error) throw new Error(el.error.message);
+          if (el.readyState<1) await new Promise((resolve,reject)=>{
+            el.onloadedmetadata=resolve;
+            el.onerror=()=>reject(new Error(el.error.message));
+          });
+        });
+      }
     }
     await click("新对话");
     // One choice covers a mixed write/create/edit batch, then a different
@@ -1747,7 +1860,7 @@ async function run() {
     assert.match(savedConfig, /MCP docs · 上次核对/);
     assert.match(savedConfig, /docs \/ echo · 逐次审批/);
     assert.doesNotMatch(savedConfig, /demo-session/);
-    assert.equal(mcpCalls,3);
+    assert.equal(mcpCalls,5);
     assert.equal(connections,wasConnected);
     await shot("capabilities");
     await click("消息渠道");

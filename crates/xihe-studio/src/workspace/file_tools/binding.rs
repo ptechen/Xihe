@@ -40,6 +40,24 @@ pub(crate) trait UseFiles {
 }
 
 impl FileTools {
+    /// Recheck grants after approval. External directories are only used for
+    /// publishing, and an agent can never use a peer's workspace as a root.
+    pub(crate) fn artifact_files(&self, root: Option<&str>) -> Result<Files> {
+        let state = self.host.lock()?;
+        let actor = state.bound(&self.actor, &self.model)?;
+        if self.mode == PermissionMode::Plan
+            || Self::access(&state.saved.data, actor, self.interactive).as_ref()
+                != Some(&self.access)
+        {
+            return Err("文件权限已变化，请重新发起".into());
+        }
+        match root {
+            None | Some("self") => Files::workspace(self.host.files(actor)?.path())
+                .map_err(|_| "无法打开工作空间".into()),
+            Some(slot) => Files::external(&self.host.root, &self.access.roots, slot),
+        }
+    }
+
     pub(crate) fn set_mode(&mut self, mode: PermissionMode) {
         self.mode = mode;
     }

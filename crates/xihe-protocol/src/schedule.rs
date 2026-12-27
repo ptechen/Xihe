@@ -6,6 +6,14 @@ use super::*;
 pub struct Plan {
     pub review_last: bool,
     pub execute_peers: bool,
+    /// Shared by contributors. The final reviewer keeps its PASS protocol.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        alias = "outputSchema",
+        alias = "result_schema",
+        alias = "resultSchema"
+    )]
+    pub output_schema: Option<serde_json::Value>,
     pub text: String,
     pub peers: Vec<String>,
     pub deliver: bool,

@@ -51,7 +51,12 @@ async fn failed_history_lookup_pauses_a_schedule_without_claiming_it() {
 
 #[tokio::test]
 async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
-    let (dir, server) = fixture(vec![r#"["检查交付物"]"#, "缺少验收证据", "补齐验收证据"]).await;
+    let (dir, server) = fixture(vec![
+        r#"["检查交付物"]"#,
+        r#"{"gap":"缺少验收证据"}"#,
+        "补齐验收证据",
+    ])
+    .await;
     let host = open(&dir);
     host.dispatch(desk(DeskAction::Write {
         id: String::new(),
@@ -68,6 +73,7 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
         peers: vec!["peer:m".into()],
         review_last: false,
         execute_peers: false,
+        output_schema: Some(json!({"type":"object","required":["gap"]})),
         deliver: false,
     };
     host.dispatch(desk(DeskAction::Schedule {
@@ -116,6 +122,11 @@ async fn scheduled_team_claims_once_and_keeps_notes_on_the_leader() {
     assert!(run.started > 0);
     let turn = &snap.data.rooms[0].turns[0];
     assert_eq!(turn.consulted[0].assignment, "检查交付物");
+    assert_eq!(turn.consulted[0].output_schema, task.plan.output_schema);
+    assert_eq!(
+        turn.consulted[0].result(),
+        Some(json!({"gap":"缺少验收证据"}))
+    );
     assert_eq!(turn.answer, "补齐验收证据");
     assert!(!calls[1].to_string().contains("主助手专有"));
     assert!(calls[1].to_string().contains("检查交付物"));

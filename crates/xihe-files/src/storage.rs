@@ -199,6 +199,49 @@ impl Files {
         Self::open(path, true)
     }
 
+    /// Open an existing output under workspace/ or an explicit external grant.
+    pub fn artifact_source(&self, path: &str) -> Result<impl Read + use<>> {
+        if self.agent && !path.starts_with("workspace/") {
+            return Err(Error::other("产物只能来自自己的 workspace/"));
+        }
+        let (dir, name) = self.parent(path)?;
+        if !inspect(&dir, name)?.is_some_and(|meta| meta.is_file()) {
+            return Err(Error::other("产物文件不存在"));
+        }
+        let file = dir.open(name)?;
+        checked(&file.metadata()?)?;
+        Ok(file)
+    }
+
+    /// Atomically create a workspace copy. Never replace a user file.
+    pub fn save_artifact(&self, path: &str, mut input: impl Read) -> Result<u64> {
+        if !self.agent || !path.starts_with("workspace/") {
+            return Err(Error::other("产物只能保存到自己的 workspace/"));
+        }
+        let (dir, name) = self.parent(path)?;
+        if inspect(&dir, name)?.is_some() {
+            return Err(Error::other("文件已存在"));
+        }
+        let temp = format!(".xihe-{}", Uuid::new_v4());
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut output = dir.open_with(&temp, &options)?;
+        let result = (|| {
+            let size = io::copy(&mut input, &mut output)?;
+            output.sync_all()?;
+            drop(output);
+            dir.hard_link(&temp, &dir, name)?;
+            Ok(size)
+        })();
+        let _ = dir.remove_file(temp);
+        result
+    }
+
     /// Resolve a saved grant again and reject a changed target before opening.
     pub fn external(studio: &std::path::Path, roots: &[String], slot: &str) -> super::Result<Self> {
         let saved = super::directory(roots, slot).ok_or("未授权此外部目录")?;

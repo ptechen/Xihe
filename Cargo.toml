@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
+exclude = ["specialists/video/ui"]
 members = [
+    "specialists/video/protocol",
+    "specialists/video/core",
     "crates/xihe-channels",
     "crates/xihe-demo",
     "crates/xihe-documents",
@@ -24,6 +27,8 @@ repository = "https://github.com/ptechen/Xihe"
 
 [workspace.dependencies]
 # --- in-crate ---
+xihe-video = { path = "specialists/video/core", version = "0.1.0" }
+xihe-video-protocol = { path = "specialists/video/protocol", version = "0.1.0" }
 xihe-channels = { path = "crates/xihe-channels", version = "0.1.0" }
 xihe-documents = { path = "crates/xihe-documents", version = "0.1.0" }
 xihe-ecs-agent = { path = "crates/xihe-ecs-agent", version = "0.1.0" }

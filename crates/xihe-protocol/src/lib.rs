@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use xihe_p2p::device;
+pub use xihe_video_protocol as video;
 
 mod agent;
 pub use agent::*;

@@ -257,6 +257,31 @@ impl StartConversation for Workspace {
             job.image = Some(image.clone())
         }
         job.system = system;
+        if !incoming && !isolated {
+            job.store = Some(crate::artifacts::Store::new(&self.root, &room));
+            job.allow_artifacts = private && !planning && !plan.review_last;
+            if job.allow_artifacts
+                && !fresh
+                && let Some(saved) = s
+                    .saved
+                    .data
+                    .rooms
+                    .iter()
+                    .find(|r| r.id == room && r.agent == agent)
+            {
+                for turn in saved.turns.iter().filter(|t| t.model == m.id) {
+                    job.inputs.extend(turn.artifacts.iter().cloned());
+                    for branch in turn
+                        .consulted
+                        .iter()
+                        .filter(|b| b.parent.is_none() && b.status == BranchStatus::Completed)
+                    {
+                        job.inputs
+                            .extend(branch.artifacts.iter().chain(&branch.result_ref).cloned());
+                    }
+                }
+            }
+        }
         job.desk = desk;
         job.can_retry_team = matches!(origin, Origin::Manual(_) | Origin::Retry(..))
             && !plan.execute_peers

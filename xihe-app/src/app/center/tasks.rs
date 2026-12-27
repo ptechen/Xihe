@@ -105,6 +105,7 @@ pub(super) fn schedules(ui: Ui) -> impl IntoView {
                 <p>{t.plan.text}</p>
                 {t.watch.map(|w|view!{<small>{format!("{} · {} {}",tr(TextKey::WatchSource),w.source,w.contains)}</small>})}
                 {t.plan.review_last.then(||view!{<small>{tr(TextKey::ReviewLast)}</small>})}
+                {t.plan.output_schema.map(|schema|view!{<details class="consult-schema"><summary>{tr(TextKey::OutputSchema)}</summary><pre>{format!("{schema:#}")}</pre></details>})}
                 <small>{tr(FormatKey::Collaborators { count: t.plan.peers.len(), delivery: if t.plan.deliver{tr(TextKey::DeliverResultsSuffix)}else{""} })}</small>
                 {peers.into_iter().map(|peer|view!{<small>{peer}</small>}).collect_view()}
                 <div class="desk-buttons">

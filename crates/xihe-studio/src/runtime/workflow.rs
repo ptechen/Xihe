@@ -115,10 +115,6 @@ impl Job {
         if run.route() != Route::Passed {
             return Err("资料读取未完成".into());
         }
-        let batch = Invocation::executed(Ok(Value::Array(values)));
-        if batch.failed() {
-            return Err("批量读取结果超过 96 KB，请减少文件数量".into());
-        }
-        Ok(batch)
+        Ok(self.output(Ok(Value::Array(values))))
     }
 }

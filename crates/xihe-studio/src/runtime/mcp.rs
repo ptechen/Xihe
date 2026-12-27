@@ -1,6 +1,6 @@
 use super::approval::{Operation, Permit};
 use super::*;
-use crate::extensions::{CollectMedia, ToolSelection};
+use crate::extensions::{AgentTool, ToolSelection};
 use crate::workspace::FileDecision;
 use xihe_ecs_agent::agent_llm::ToolCall;
 
@@ -12,6 +12,30 @@ impl Job {
     ) -> std::result::Result<Permit, ToolState> {
         if !tools.accepts_call(call) {
             return Err(ToolState::Refused);
+        }
+        if matches!(tools.agent_tools.get(&call.name), Some(AgentTool::Artifact)) {
+            if !self.allow_artifacts || self.mode == PermissionMode::Plan {
+                return Err(ToolState::Refused);
+            }
+            if let Some(action @ ("save" | "publish")) = call.arguments["action"].as_str() {
+                let files = self.file_tools.as_ref().ok_or(ToolState::Refused)?;
+                // Task-center runs can require per-write approval even though
+                // only interactive Manual chats have a remembered grant set.
+                let operation = if action == "save" { "create" } else { "read" };
+                let decision = files.permission(operation, call);
+                if decision == FileDecision::Deny {
+                    return Err(ToolState::Refused);
+                }
+                if decision == FileDecision::Ask || self.manual.is_some() {
+                    let scope = files
+                        .approval_scope(action, &call.arguments)
+                        .map_err(|_| ToolState::Unavailable)?;
+                    return self
+                        .approve(Operation::File(&scope), &call.name, call)
+                        .await;
+                }
+            }
+            return Ok(Permit::Once);
         }
         if self.mode == PermissionMode::Plan
             && !tools.local_tools.contains_key(&call.name)
@@ -54,7 +78,7 @@ impl Job {
             return Ok(Permit::Once);
         };
         let ask = if self.manual.is_some() {
-            !route.read_only
+            !route.read_only || (!self.interactive && !route.automatic)
         } else {
             !route.automatic
         };
@@ -96,16 +120,13 @@ impl Job {
 
     async fn dispatch_tool(&self, tools: &Toolbox, call: &ToolCall) -> Result<Value> {
         let Some(route) = tools.route(&call.name) else {
-            if call.name == "read_page" {
-                let mut data = tools.execute(call).await?;
-                self.progress.lock().unwrap().media.collect_media(&mut data);
-                return Ok(data);
-            }
-            return if tools.script(&call.name).is_some() {
+            let mut data = if tools.script(&call.name).is_some() {
                 tools.execute_approved(call).await
             } else {
                 tools.execute(call).await
-            };
+            }?;
+            self.extract_media(&mut data);
+            return Ok(data);
         };
         let mut status = route.client.progress();
         let task = tools.execute_approved(call);
@@ -120,11 +141,15 @@ impl Job {
                 }
             }
         };
-        let mut turn = self.progress.lock().unwrap();
-        turn.progress.clear();
+        self.progress.lock().unwrap().progress.clear();
         match &mut result {
-            Err(e) => turn.mcp_log.push(format!("{} · {e}", route.label)),
-            Ok(payload) => turn.media.collect_media(payload),
+            Err(e) => self
+                .progress
+                .lock()
+                .unwrap()
+                .mcp_log
+                .push(format!("{} · {e}", route.label)),
+            Ok(payload) => self.extract_media(payload),
         }
         result
     }
@@ -153,10 +178,7 @@ impl Invocation {
     }
 
     pub(super) fn executed(result: Result<Value>) -> Self {
-        let mut output = result.unwrap_or_else(|e| json!({"error":e}));
-        if output.to_string().len() > 96000 {
-            output = json!({"error":"工具输出超过 96 KB"});
-        }
+        let output = result.unwrap_or_else(|e| json!({"error":e}));
         let state = if output.get("error").is_some() || output["isError"] == true {
             ToolState::Failed
         } else {
@@ -298,7 +320,7 @@ impl Job {
             (Err(state), _) => Invocation::blocked(state),
             (Ok(permit), Some((access, name))) => {
                 self.tool_log.running(authorization == Ok(Permit::Reused));
-                Invocation::executed(
+                self.output(
                     access
                         .execute(name, call, file_approval.as_ref())
                         .map(|out| {
@@ -322,7 +344,7 @@ impl Job {
                         .await
                         .unwrap_or_else(|e| Invocation::executed(Err(e)))
                 } else {
-                    Invocation::executed(self.dispatch_tool(tools, call).await)
+                    self.output(self.dispatch_tool(tools, call).await)
                 }
             }
         };

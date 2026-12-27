@@ -58,7 +58,7 @@ impl ProviderRound {
 
 impl Job {
     fn prepare_request(
-        &self,
+        &mut self,
         steps: &mut Steps,
         tools: &Toolbox,
         window: &mut context::Window,
@@ -69,7 +69,8 @@ impl Job {
             self.trace(RunEvent::Overflow);
         }
         steps.budget.start_round(tools, request)?;
-        self.trace(window.fit(request, &self.model, retry)?);
+        let event = window.fit_for_job(self, tools, request, retry)?;
+        self.trace(event);
         Ok(())
     }
 

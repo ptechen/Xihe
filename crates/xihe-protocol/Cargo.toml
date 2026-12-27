@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+xihe-video-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 xihe-p2p.workspace = true

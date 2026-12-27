@@ -166,7 +166,13 @@ fn transfer(source: &Path, target: &Path, restore: bool) -> Outcome<()> {
     let stage = tempfile::tempdir_in(parent)?;
     let out = stage.path();
     let mut files = Files::new();
-    for folder in ["agents", "packages", "boards"] {
+    for folder in [
+        "agents",
+        "packages",
+        "boards",
+        "artifacts",
+        "video-projects",
+    ] {
         if root.join(folder).try_exists()? {
             copy_tree(&root, out, Path::new(folder), &mut files, restore)?;
         }
@@ -331,6 +337,84 @@ fn v1_readers_can_decode_delegations_and_current_restores_keep_exact_outcomes() 
     transfer(&backup, &dest, true).unwrap();
     let restored = Workspace::open(dest).unwrap();
     assert_eq!(restored.lock().unwrap().saved.data.rooms, saved.data.rooms);
+}
+
+#[test]
+fn backup_restores_video_projects_and_referenced_artifacts_and_checks_both() {
+    use crate::artifacts::{ArtifactStorage, Store};
+    use xihe_video::{Catalog, Projects};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("studio");
+    let backup = dir.path().join("backup");
+    let dest = dir.path().join("restored");
+    let host = Workspace::open(source.clone()).unwrap();
+    let video::Reply::Project(project) = Catalog::new(&source)
+        .execute(video::Action::Create {
+            draft: video::Draft {
+                title: "灯塔".into(),
+                brief: "海边".into(),
+                seconds: 20,
+                ..Default::default()
+            },
+        })
+        .unwrap()
+    else {
+        panic!("missing project")
+    };
+    let text = "a".repeat(70_000);
+    let item = Store::new(&source, "room")
+        .put("result.txt", text.as_bytes())
+        .unwrap();
+    let mut saved = host.lock().unwrap().saved.clone();
+    saved.data.rooms.push(Room {
+        id: "room".into(),
+        agent: "main".into(),
+        turns: vec![Turn {
+            consulted: vec![
+                serde_json::from_value(json!({
+                    "name":"writer", "assignment":"draft", "reply":"",
+                    "status":"completed", "result_ref":item
+                }))
+                .unwrap(),
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    host.store(&saved).unwrap();
+    drop(host);
+
+    transfer(&source, &backup, false).unwrap();
+    transfer(&backup, &dest, true).unwrap();
+    let restored = Workspace::open(dest.clone()).unwrap();
+    let room = &restored.lock().unwrap().saved.data.rooms[0];
+    let reference = room.turns[0].consulted[0].result_ref.as_ref().unwrap();
+    let (metadata, file) = Store::new(&dest, &room.id).open(&reference.id).unwrap();
+    assert_eq!(metadata, item);
+    assert_eq!(std::io::read_to_string(file).unwrap(), text);
+    let reopened = Catalog::new(&dest)
+        .execute(video::Action::Open {
+            id: project.summary.id.clone(),
+        })
+        .unwrap();
+    assert!(matches!(reopened, video::Reply::Project(p) if p == project));
+
+    let manifest: Files =
+        serde_json::from_slice(&fs::read(backup.join("xihe-backup-v1.json")).unwrap()).unwrap();
+    for path in [
+        PathBuf::from("video-projects").join(format!("{}.json", project.summary.id)),
+        manifest
+            .keys()
+            .find(|p| p.ends_with("content") && p.starts_with("artifacts"))
+            .unwrap()
+            .clone(),
+    ] {
+        assert!(manifest.contains_key(&path));
+        fs::write(backup.join(&path), b"changed").unwrap();
+        assert!(transfer(&backup, &dir.path().join("invalid"), true).is_err());
+        fs::copy(source.join(&path), backup.join(&path)).unwrap();
+    }
 }
 
 #[test]

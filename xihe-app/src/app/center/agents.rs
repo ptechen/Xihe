@@ -59,6 +59,7 @@ pub(super) fn tools(ui: Ui, c: Connections) -> impl IntoView {
         <button class="on" on:click=move|_|ui.panel(Panel::Connect)>{tr(TextKey::ConfigureTools)}</button></div>
         {[
             ("bot",tr(TextKey::AgentDelegation),c.delegation.label().into()),
+            ("plug",tr(TextKey::DelegatedTools),tr(if c.delegated_tools{TextKey::On}else{TextKey::Off}).into()),
             ("bot",tr(TextKey::ChatFileAccess),c.chat_files.label().into()),
             ("bot",tr(TextKey::AutomaticAgentWrites),c.agent_writes.label().into()),
             ("code",tr(TextKey::FileRoots),if c.file_roots.is_empty(){tr(TextKey::Unauthorized).into()}else{c.file_roots.join(tr(TextKey::ListSeparator))}),
@@ -204,6 +205,9 @@ fn capabilities(ui: Ui, agent: &Agent) -> impl IntoView + use<> {
                 tr(TextKey::AgentDelegation),
                 c.delegation.label()
             ));
+            if c.delegated_tools {
+                rows.push(tr(TextKey::DelegatedTools).into());
+            }
             if c.chat_files != ChatFileScope::Ask {
                 rows.push(format!(
                     "{} · {}",

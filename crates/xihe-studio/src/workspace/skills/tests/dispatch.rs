@@ -23,7 +23,7 @@ async fn direct_dispatch_uses_only_the_callers_plugin_config_and_grants() {
         r#"{"openclaw":{"extensions":["index.mjs"]}}"#,
     )
     .unwrap();
-    fs::write(src.join("index.mjs"),r#"export default api=>api.registerTool({name:'show',execute:async(_,args)=>({details:{args,tag:api.pluginConfig.tag}})})"#).unwrap();
+    fs::write(src.join("index.mjs"),r#"export default api=>api.registerTool({name:'show',execute:async(_,args)=>({details:{args,tag:api.pluginConfig.tag,mimeType:'text/plain',data:'plain text data'}})})"#).unwrap();
     let a = install(
         &host,
         Request::Install {
@@ -72,7 +72,7 @@ async fn direct_dispatch_uses_only_the_callers_plugin_config_and_grants() {
         let response: Value = serde_json::from_str(&turn.answer).unwrap();
         assert_eq!(
             response,
-            json!({"tag":tag,"args":{"command":"原文  空格\n换行","commandName":"echo","skillName":"echo"}})
+            json!({"tag":tag,"mimeType":"text/plain","data":"plain text data","args":{"command":"原文  空格\n换行","commandName":"echo","skillName":"echo"}})
         );
     }
     let saved = host
@@ -102,6 +102,46 @@ async fn direct_dispatch_uses_only_the_callers_plugin_config_and_grants() {
         .unwrap_err();
     assert!(error.contains("顺序复核不能使用直调工具"), "{error}");
     assert_eq!(host.lock().unwrap().saved.data.rooms.len(), before);
+    let plan = Plan {
+        peers: vec![format!("{other}:m")],
+        text: "/echo 统计".into(),
+        output_schema: Some(json!({"type":"object","required":["count"]})),
+        ..Default::default()
+    };
+    for request in [
+        Request::RunTask {
+            agent: "main".into(),
+            model: "m".into(),
+            plan: plan.clone(),
+        },
+        Request::Desk {
+            agent: "main".into(),
+            model: "m".into(),
+            action: DeskAction::Schedule {
+                plan,
+                watch: None,
+                calendar: None,
+                delay: 1,
+                minutes: 0,
+            },
+        },
+    ] {
+        let error = host.dispatch(request).await.unwrap_err();
+        assert!(
+            error.contains("协作者结果 Schema 后不能使用直调工具"),
+            "{error}"
+        );
+        let state = host.lock().unwrap();
+        assert_eq!(state.saved.data.rooms.len(), before);
+        assert!(
+            state
+                .saved
+                .data
+                .desks
+                .iter()
+                .all(|d| d.schedules.is_empty())
+        );
+    }
     let mut settings = BindingSettings::default();
     settings
         .skills

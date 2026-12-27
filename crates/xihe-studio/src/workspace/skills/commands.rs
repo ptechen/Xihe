@@ -69,7 +69,7 @@ impl LibraryFile {
             {
                 // Direct dispatch returns before team consultation. Reject it before
                 // claiming a schedule, creating a room or preparing delivery.
-                if plan.review_last
+                if (plan.review_last || plan.output_schema.is_some())
                     && packages.iter().any(|(addon, _)| {
                         addon
                             .index
@@ -77,7 +77,12 @@ impl LibraryFile {
                             .any(|skill| skill.name == name && skill.dispatch.is_some())
                     })
                 {
-                    return Err(format!("顺序复核不能使用直调工具的技能 /{name}"));
+                    let requirement = if plan.review_last {
+                        "顺序复核"
+                    } else {
+                        "设置协作者结果 Schema 后"
+                    };
+                    return Err(format!("{requirement}不能使用直调工具的技能 /{name}"));
                 }
                 self.check_name(agent, desk, packages, name, sequence.queries.len() > 1)?;
             }

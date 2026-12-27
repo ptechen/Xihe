@@ -1,7 +1,11 @@
+mod artifacts;
 mod cancellation;
 mod directory;
+mod external;
 mod mentions;
+mod nested;
 mod permissions;
+mod results;
 
 use super::*;
 use crate::tests::read_request;
@@ -44,6 +48,22 @@ impl Studio {
             host,
             service,
         }
+    }
+
+    fn add_peers(&self, count: usize) -> Vec<Agent> {
+        let mut state = self.host.lock().unwrap();
+        (1..=count)
+            .map(|i| {
+                let agent = Agent {
+                    name: format!("协作者{i}"),
+                    english_name: format!("peer{i}"),
+                    model: "p".into(),
+                    scene: Scene::Knowledge,
+                    ..Default::default()
+                };
+                self.host.save_agent(&mut state, agent).unwrap()
+            })
+            .collect()
     }
 
     fn start(&self) -> String {

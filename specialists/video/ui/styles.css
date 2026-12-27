@@ -1,0 +1,81 @@
+.xv {
+  --ink: #f5f4ee;
+  --sub: #acbbc6;
+  --line: #30404d;
+  --lit: #ffcf91;
+  --hover: #ffffff10;
+  color-scheme: dark;
+  display:flex; flex:1; min-height:0; flex-direction:column;
+  background:#101720; color:var(--ink); font-size:14px;
+}
+.xv :is(button,select) {font:inherit; color:inherit; border-radius:7px; min-height:36px; padding:0 14px;}
+.xv button:hover {background:#ffffff14}
+.xv .xv-primary {background:var(--lit); color:#211c19; font-weight:650; padding:0 21px; height:41px}
+.xv .xv-primary:hover {background:#ffdcad}
+.xv :is(input,textarea,select) {background:#121b26dc; border:1px solid #455461; padding:12px 14px; border-radius:7px; color:var(--ink); width:100%}
+.xv :is(input,textarea,select):focus {border-color:var(--lit); box-shadow:0 0 0 2px #f3b87424}
+.xv ::placeholder {color:#9baab5}
+.xv textarea {display:block; resize:vertical; min-height:92px; line-height:1.75}
+.xv-row,.xv-top,.xv-time,.xv-aspects,.xv-tabs,.xv-notice,.xv-item {display:flex; align-items:center; gap:12px}
+.xv-top {height:62px; padding:0 clamp(18px,4vw,64px); border-bottom:1px solid var(--line); flex:none}
+.xv-top svg {color:var(--lit); width:23px; height:23px}
+.xv-top b {font-size:17px; font-weight:600}
+.xv-where {padding-left:14px; border-left:1px solid #425260; font-size:13px; color:var(--sub)}
+.xv-top button:last-child,.xv-end {margin-left:auto; color:var(--sub)}
+.xv .xv-menu {display:none; padding:0; font-size:19px}
+.xv-notice {color:#ffcfb4; background:#402c27; justify-content:space-between; padding:5px 18px; overflow-wrap:anywhere}
+.xv-scroll {overflow:auto; flex:1; min-height:0; scrollbar-color:#485b68 transparent}
+.xv-home,.xv-editor {width:min(100%,1440px); margin:auto; padding:clamp(22px,3.5vw,54px) clamp(18px,4vw,64px) 48px}
+.xv-hero {position:relative; isolation:isolate; border-radius:16px; overflow:hidden; background:#172635; border:1px solid #354251}
+.xv-coast,.xv-coast::after {position:absolute; inset:0; z-index:-1}
+.xv-coast svg {width:100%; height:100%}
+.xv-coast::after {content:""; z-index:1; background:linear-gradient(90deg,#101a26 0%,#101a26df 25%,#111d2b99 43%,transparent 65%)}
+.xv-hero form {width:min(52%,590px); padding:clamp(30px,4.5vw,72px) 0 clamp(30px,4.5vw,72px) clamp(25px,4vw,60px)}
+.xv h1 {font-size:clamp(26px,2.5vw,40px); font-weight:580; letter-spacing:.025em; margin:0 0 24px}
+.xv .xv-fields {display:grid; min-width:0; margin:0 0 22px; gap:12px; padding:0; border:none}
+.xv-fields .xv-row {flex-wrap:wrap; justify-content:space-between; gap:10px}
+.xv-aspects,.xv-time {background:#111b27ee; border:1px solid #455461; padding:3px; border-radius:8px; color:#d0dce4; gap:2px}
+.xv-aspects button {min-height:33px; padding:0 11px; font-size:13px; gap:7px}
+.xv-aspects [aria-pressed=true] {background:#354551; color:var(--lit)}
+.xv [data-aspect] {display:inline-block; width:16px; height:10px; border:1.4px solid; border-radius:2px}
+.xv [data-aspect="9:16"] {width:10px; height:16px}
+.xv [data-aspect="1:1"] {width:13px; height:13px}
+.xv .xv-time input {background:transparent; width:70px; padding:5px; text-align:center; font-variant-numeric:tabular-nums; height:33px; border:none}
+.xv-time {padding-right:12px; font-size:13px}
+.xv-tabs {margin:34px 0 12px; border-bottom:1px solid var(--line); color:var(--sub); gap:26px}
+.xv-tabs button {padding:0 0 14px; border-radius:0; border-bottom:2px solid transparent}
+.xv-tabs button[aria-pressed=true] {color:var(--ink); border-bottom-color:var(--lit); font-weight:600}
+.xv-tabs button:hover {color:var(--lit); background:transparent}
+.xv-empty {text-align:center; color:var(--sub); padding:42px 0}
+.xv-item {border-bottom:1px solid #293540; padding:9px 0; color:var(--sub)}
+.xv-open {flex:1; min-width:0; min-height:48px; gap:20px}
+.xv-open [data-aspect] {color:var(--lit); flex:none}
+.xv strong {flex:1; text-align:left; min-width:0; font-size:16px; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.xv-open span,.xv-open time {font-size:13px; font-variant-numeric:tabular-nums}
+.xv-editor {padding-top:18px}
+.xv-controls {padding-bottom:16px; border-bottom:1px solid var(--line)}
+.xv-controls span {color:var(--sub); font-size:13px}
+.xv-project {max-width:680px; margin:38px auto}
+.xv h2 {font-weight:580; font-size:21px; margin:0 0 22px}
+@media(max-width:960px) {
+ .xv .xv-menu {display:inline-flex}
+ .xv-hero form {width:60%}
+ .xv-open time {display:none}
+}
+@media(max-width:740px) {
+ .xv-top {height:52px; gap:9px}
+ .xv-hero form {width:100%; padding:128px 18px 21px}
+ .xv-coast {height:220px}
+ .xv-coast svg {position:absolute; width:570px; max-width:none; right:-47px}
+ .xv-coast::after {background:linear-gradient(0deg,#172635,transparent 67%)}
+ .xv h1 {font-size:24px; margin-bottom:14px; text-shadow:0 1px 6px #101720}
+ .xv-aspects button {padding:0 9px}
+ .xv-tabs {margin-top:26px}
+ .xv-open {padding:0 5px; gap:12px}
+ .xv .xv-controls button {padding:0 9px}
+ .xv-controls {gap:6px}
+ .xv-controls strong {font-size:14px}
+ .xv-controls span {font-size:11px}
+ .xv .xv-fields .xv-row {justify-content:start}
+}
+@media(prefers-reduced-motion:reduce) {.xv * {transition:none}}

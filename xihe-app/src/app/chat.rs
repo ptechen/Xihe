@@ -1,6 +1,7 @@
 use super::*;
 use i18n::LogText;
 use input_history::{BrowseHistory, Direction};
+use trajectory::BranchPath;
 
 impl Ui {
     fn submit(self) {
@@ -293,14 +294,29 @@ fn entry(turn: Turn, index: Option<usize>, ui: Ui) -> impl IntoView {
                     _=>None,
                 }
             }).collect_view()}
+            {turn.artifacts.iter().map(|a|artifacts::card(ui,a)).collect_view()}
             {(!recalled.is_empty()).then(||view!{<small class="trace">{icon("book")}{tr(FormatKey::RecalledItems(&recalled))}</small>})}
-            {turn.consulted.into_iter().map(|v|view!{<details class="consult"><summary>{format!("{} · {}",v.name,v.status.label())}</summary><b>{v.assignment}</b>
-                {(active&&v.status==BranchStatus::Running&&v.stoppable).then(||view!{
-                    <button on:click=move|_|{
-                        let room=ui.room.get_untracked();let peer=v.peer.clone();
+            {turn.consulted.iter().enumerate().map(|(index, v)| {
+                let path = turn.consulted.branch_path(index).unwrap_or_default();
+                let stop = (active && v.status == BranchStatus::Running && v.stoppable).then(|| {
+                    let key = v.stop_key();
+                    view!{<button on:click=move|_|{
+                        let room=ui.room.get_untracked();let peer=key.clone();
                         spawn_local(async move{if let Err(e)=call::<()>(Request::StopBranch{room,peer}).await{ui.error.set(e)}})
-                    }>{tr(TextKey::StopBranch)}</button>})}
-                <small>{v.tools.join(" → ")}</small><p>{v.reply}</p></details>}).collect_view()}
+                    }>{tr(TextKey::StopBranch)}</button>}
+                });
+                view!{<details class="consult"><summary>{format!("{path} · {}",v.status.label())}</summary>
+                    <b>{v.assignment.clone()}</b>{stop}<small>{v.tools.join(" → ")}</small>
+                    {v.artifacts.iter().chain(&v.result_ref).map(|a|artifacts::card(ui,a)).collect_view()}
+                    {v.output_schema.as_ref().map(|schema|view!{
+                        <details class="consult-schema"><summary>{tr(TextKey::OutputSchema)}</summary><pre>{format!("{schema:#}")}</pre></details>
+                    })}
+                    {match v.result() {
+                        Some(value) => view!{<pre>{format!("{value:#}")}</pre>}.into_any(),
+                        None => view!{<p>{if v.status == BranchStatus::Failed { i18n::message(&v.reply) } else { v.reply.clone() }}</p>}.into_any()
+                    }}
+                </details>}
+            }).collect_view()}
             {(!active&&!turn.answer.is_empty()).then(||attachments::speak(turn.answer.clone()))}
             <div class="answer">{turn.answer}{active.then(||view!{<i class="cursor"></i>})}</div>
             {has_error.then(||view!{<div class="issue">{i18n::message(&turn.error)}<button on:click=move|_|ui.draft.set(retry.clone())>{tr(TextKey::EditMessage)}</button></div>})}

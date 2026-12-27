@@ -110,6 +110,7 @@ impl Drop for WorkspaceLock {
 
 /// Single writer and scheduler for a studio directory.
 pub struct Workspace {
+    streams: tokio::sync::OnceCell<crate::artifacts::Streams>,
     vault: Box<dyn Vault>,
     root: PathBuf,
     state: Mutex<State>,
@@ -125,6 +126,17 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    async fn artifact_url(&self, room: String, id: String) -> Result<String> {
+        use crate::artifacts::{ArtifactStorage, Store, Streams};
+        if !self.lock()?.saved.data.rooms.iter().any(|r| r.id == room) {
+            return Err("会话已移除".into());
+        }
+        let store = Store::new(&self.root, &room);
+        store.open(&id)?;
+        let streams = self.streams.get_or_try_init(Streams::start).await?;
+        Ok(streams.url(store, id))
+    }
+
     /// Open a workspace without a persistent system credential store.
     pub fn open(root: PathBuf) -> Result<Self> {
         Self::with_vault(root, vault::Unavailable)
@@ -258,6 +270,7 @@ impl Workspace {
             .transfer_deliveries(&db)
             .map_err(|e| e.to_string())?;
         let workspace = Self {
+            streams: Default::default(),
             vault: Box::new(vault),
             library: Mutex::new(library),
             db: Mutex::new(db),

@@ -54,6 +54,9 @@ pub struct Connections {
     pub chat_files: ChatFileScope,
     pub agent_writes: AgentWriteScope,
     pub delegation: DelegationScope,
+    /// Allow this agent/model's own external tools on dynamically delegated tasks.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub delegated_tools: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub file_roots: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

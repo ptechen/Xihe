@@ -154,6 +154,8 @@ pub struct Turn {
     pub skill_review: Option<Review>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<Media>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<Artifact>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<ToolApproval>,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -234,6 +236,16 @@ pub struct Media {
     pub data: String,
 }
 
+/// Metadata only. A model cannot grant access by inventing a URI or file path.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Artifact {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub uri: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BranchStatus {
@@ -248,6 +260,9 @@ pub enum BranchStatus {
 pub struct Consultation {
     #[serde(default)]
     pub peer: String,
+    /// Index of the delegating branch in this turn. Direct collaborators have no parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<usize>,
     #[serde(default)]
     pub status: BranchStatus,
     /// Only live progress can advertise a registered cancellation channel.
@@ -257,5 +272,30 @@ pub struct Consultation {
     pub tools: Vec<String>,
     pub name: String,
     pub assignment: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<Artifact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_ref: Option<Artifact>,
     pub reply: String,
+}
+
+impl Consultation {
+    /// A successful structured reply is stored once as complete, compact JSON.
+    pub fn result(&self) -> Option<serde_json::Value> {
+        self.output_schema.as_ref()?;
+        if self.status != BranchStatus::Completed {
+            return None;
+        }
+        serde_json::from_str(&self.reply).ok()
+    }
+
+    /// Address for StopBranch. Different parents may invite the same agent concurrently.
+    pub fn stop_key(&self) -> String {
+        match self.parent {
+            Some(parent) => format!("{parent}/{}", self.peer),
+            None => self.peer.clone(),
+        }
+    }
 }

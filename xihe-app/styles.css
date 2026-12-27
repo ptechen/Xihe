@@ -216,8 +216,8 @@ aside {
   background:var(--grad);
   border-radius:0 3px 3px 0;
 }
-.rail nav button:is(:nth-child(4),:nth-child(6)) {margin-top:14px}
-.rail nav button:is(:nth-child(4),:nth-child(6))::after {
+.rail nav button:is(:nth-child(5),:nth-child(7)) {margin-top:14px}
+.rail nav button:is(:nth-child(5),:nth-child(7))::after {
   content:"";
   position:absolute;
   inset:-10px 6px auto;
@@ -2273,6 +2273,8 @@ article {
 .consult summary {cursor:pointer;color:var(--lit);padding:5px 0}
 .consult[open] {border-left:2px solid var(--b2);padding:0 12px}
 .consult b {display:block; margin:6px 0}
+.consult-schema summary {cursor:pointer;padding:4px 0}
+.consult pre,.consult-schema pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;font-size:13px;line-height:1.6}
 .center button:focus-visible,.center input:focus-visible {outline:2px solid var(--lit);outline-offset:2px}
 @media(max-width:730px){
   .desk-top {padding:18px 0 8px}
@@ -2374,6 +2376,13 @@ article {
   .mcp-approval .approval-options {min-width:calc(50% - 3px)}
 }
 .mcp-media {display:block;max-width:100%;max-height:380px;margin:14px 0;object-fit:contain}
+.artifact {margin:10px 0; padding:12px 14px; border:1px solid var(--line); border-radius:12px; max-width:100%; min-width:0; overflow-wrap:anywhere}
+.artifact header {display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.artifact header div {flex:1 1 180px;min-width:0}
+.artifact strong {font-size:14px;color:var(--lit)}
+.artifact small {display:block;color:var(--sub);font-size:12px;margin:4px 0}
+.artifact a {color:var(--lit);text-decoration:underline;text-underline-offset:3px;font-size:13px}
+.artifact code {font-size:11px;user-select:all;white-space:normal}
 
 .skill-details {
   display: grid;
@@ -3094,3 +3103,6 @@ html.paper .mesh .mesh-start button.on {color:white}
   .tools .route .cut { display: none; }
   .compose .tools .route i[data-i="down"] { display: inline-flex; }
 }
+
+/* Video supplies its own project navigation. */
+.video-mode .side-pane {display:none}
