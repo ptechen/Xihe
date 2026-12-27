@@ -17,9 +17,9 @@ fn directory(path: &Path) -> Result<bool> {
 }
 
 fn create_private(path: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
     match builder.create(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::AlreadyExists && directory(path)? => Ok(()),
@@ -28,6 +28,11 @@ fn create_private(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn studio(home: &Path, app_data: &Path) -> Result<PathBuf> {
+    // A previous attached runtime releases its lease after six idle seconds.
+    resolve_studio(home, app_data, Duration::from_secs(8))
+}
+
+fn resolve_studio(home: &Path, app_data: &Path, wait: Duration) -> Result<PathBuf> {
     let base = home.join(".xihe");
     let root = base.join("studio");
     let old = app_data.join("studio");
@@ -52,7 +57,6 @@ pub(crate) fn studio(home: &Path, app_data: &Path) -> Result<PathBuf> {
             old.display()
         ));
     }
-    // A previous attached runtime releases its lease after six idle seconds.
     let lock = fs::File::options()
         .read(true)
         .write(true)
@@ -64,7 +68,7 @@ pub(crate) fn studio(home: &Path, app_data: &Path) -> Result<PathBuf> {
     loop {
         match lock.try_lock() {
             Ok(()) => break,
-            Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(8) => {
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < wait => {
                 std::thread::sleep(Duration::from_millis(100))
             }
             Err(fs::TryLockError::WouldBlock) => {
@@ -73,6 +77,11 @@ pub(crate) fn studio(home: &Path, app_data: &Path) -> Result<PathBuf> {
             Err(fs::TryLockError::Error(e)) => return Err(e.to_string()),
         }
     }
+    // Windows cannot rename a directory containing our open lease file.
+    // The outer migration guard still serializes launches. If an old runtime
+    // reopens the lease first, Windows will refuse the move and we can retry.
+    #[cfg(windows)]
+    drop(lock);
     // Keep databases, WAL files, device identity and workspaces together. Never
     // fall back to a new, empty studio if the filesystem refuses an atomic move.
     fs::rename(&old, &root)
@@ -83,6 +92,54 @@ pub(crate) fn studio(home: &Path, app_data: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_workspace_stays_in_place_until_the_legacy_owner_exits() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let app = home.join("old");
+        let old = app.join("studio");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("library.sqlite-wal"), b"pending").unwrap();
+        let owner = fs::File::create(old.join(".workspace.lock")).unwrap();
+        owner.lock().unwrap();
+        let error = resolve_studio(home, &app, Duration::ZERO).unwrap_err();
+        assert!(error.contains("请先退出旧版"), "{error}");
+        assert!(!home.join(".xihe/studio").exists());
+        assert_eq!(
+            fs::read(old.join("library.sqlite-wal")).unwrap(),
+            b"pending"
+        );
+
+        drop(owner);
+        let root = studio(home, &app).unwrap();
+        assert!(!old.exists());
+        assert_eq!(
+            fs::read(root.join("library.sqlite-wal")).unwrap(),
+            b"pending"
+        );
+    }
+
+    #[test]
+    fn concurrent_launches_resolve_the_same_migrated_studio() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let app = home.join("old");
+        let old = app.join("studio");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("library.json"), b"original").unwrap();
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let launch = || {
+                ready.wait();
+                studio(home, &app).unwrap()
+            };
+            let first = scope.spawn(launch);
+            let root = launch();
+            assert_eq!(root, first.join().unwrap());
+            assert_eq!(fs::read(root.join("library.json")).unwrap(), b"original");
+        });
+    }
 
     #[test]
     fn migration_moves_the_entire_studio_once_and_never_merges() {
